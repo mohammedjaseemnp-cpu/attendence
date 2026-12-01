@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Profile — Techythrone Academy</title>
+  <link rel="icon" href="../assets/logo.png?v=7.0" type="image/png">
+  <script src="../js/device-lock.js?v=35.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=35.0">
+  <style>
+    .profile-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .profile-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .profile-banner {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      padding: 1.25rem;
+      background: linear-gradient(135deg, #F8FAFC 0%, #EEF2F6 100%);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+    }
+    .profile-avatar-circle {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%);
+      color: #FFFFFF;
+      font-size: 1.85rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 10px rgba(124, 58, 237, 0.25);
+      flex-shrink: 0;
+    }
+    .password-input-wrap {
+      position: relative;
+    }
+    .password-input-wrap input {
+      width: 100%;
+      padding: 10px 40px 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.92rem;
+    }
+    .password-toggle-btn {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text-gray);
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .password-toggle-btn:hover {
+      color: var(--text-black);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <!-- Admin Sidebar -->
+    <aside class="sidebar" id="sidebar"></aside>
+
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+        <h1 class="page-title">Personal Profile</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Logged in as: <strong id="headerUserName">Admin</strong>
+        </div>
+        <button class="btn-logout" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <div class="profile-grid">
+        
+        <!-- ── Left Column: Profile Card ── -->
+        <div class="card">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <h3 style="display: flex; align-items: center; gap: 8px;">
+              <span>👤</span> My Profile Information
+            </h3>
+            <span class="badge badge-present" id="myProfileAccountStatus">ACTIVE</span>
+          </div>
+          <div class="card-body">
+            <!-- Profile Identity Header -->
+            <div class="profile-banner">
+              <div class="profile-avatar-circle" id="myProfileAvatar">U</div>
+              <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                  <h2 style="font-size: 1.35rem; font-weight: 700; color: #111827; margin: 0;" id="myProfileDisplayName">Loading...</h2>
+                  <span id="myProfileRoleBadge" style="font-size: 0.72rem; padding: 3px 10px; border-radius: 9999px; background: #EEF2FF; color: #4F46E5; font-weight: 700; border: 1px solid #C7D2FE; letter-spacing: 0.4px;">ROLE</span>
+                </div>
+                <div style="font-size: 0.88rem; color: #6B7280; margin-top: 4px;" id="myProfileDisplayEmail">loading@domain.com</div>
+              </div>
+            </div>
+
+            <!-- Profile Details Metadata Grid -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; background: #FAFAFA; border: 1px solid #E5E7EB; border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem;">
+              <div>
+                <div style="font-size: 0.75rem; color: #6B7280; text-transform: uppercase; font-weight: 700;">Employee ID</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: #111827; margin-top: 2px;" id="myProfileEmpId">--</div>
+              </div>
+              <div>
+                <div style="font-size: 0.75rem; color: #6B7280; text-transform: uppercase; font-weight: 700;">Department</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: #111827; margin-top: 2px;" id="myProfileDepartment">--</div>
+              </div>
+              <div>
+                <div style="font-size: 0.75rem; color: #6B7280; text-transform: uppercase; font-weight: 700;">Branch / Campus</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: #111827; margin-top: 2px;" id="myProfileBranch">--</div>
+              </div>
+              <div>
+                <div style="font-size: 0.75rem; color: #6B7280; text-transform: uppercase; font-weight: 700;">Contact Phone</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: #111827; margin-top: 2px;" id="myProfilePhone">--</div>
+              </div>
+            </div>
+
+            <div style="font-size: 0.82rem; color: #6B7280; display: flex; align-items: center; gap: 6px;">
+              <span>ℹ️</span> User names and core permissions are maintained by the Super Administrator.
+            </div>
+          </div>
+        </div>
+
+        <!-- ── Right Column: Change Password Card ── -->
+        <div class="card">
+          <div class="card-header">
+            <h3 style="display: flex; align-items: center; gap: 8px;">
+              <span>🔐</span> Change Account Password
+            </h3>
+          </div>
+          <div class="card-body">
+            <p style="font-size: 0.88rem; color: var(--text-gray); margin-bottom: 1.25rem;">
+              Keep your account secure by choosing a strong password of at least 6 characters.
+            </p>
+
+            <form id="changePasswordForm">
+              <div class="form-group" style="margin-bottom: 1.1rem;">
+                <label for="currentPassword" style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 6px;">Current Password *</label>
+                <div class="password-input-wrap">
+                  <input type="password" id="currentPassword" placeholder="Enter your current password" required autocomplete="current-password">
+                  <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('currentPassword')" title="Show/Hide Password">
+                    👁️
+                  </button>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 1.1rem;">
+                <label for="newPassword" style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 6px;">New Password * (Min 6 characters)</label>
+                <div class="password-input-wrap">
+                  <input type="password" id="newPassword" placeholder="Enter new strong password" required minlength="6" autocomplete="new-password">
+                  <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('newPassword')" title="Show/Hide Password">
+                    👁️
+                  </button>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 1.5rem;">
+                <label for="confirmPassword" style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 6px;">Confirm New Password *</label>
+                <div class="password-input-wrap">
+                  <input type="password" id="confirmPassword" placeholder="Re-type new password" required minlength="6" autocomplete="new-password">
+                  <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('confirmPassword')" title="Show/Hide Password">
+                    👁️
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" class="btn btn-primary" id="savePasswordBtn" style="padding: 0.75rem 1.75rem; font-weight: 600;">
+                Update Password
+              </button>
+            </form>
+          </div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=35.0"></script>
+  <script src="../js/sidebar.js?v=35.0"></script>
+  <script src="../js/admin.js?v=45.0"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      buildAdminSidebar('profile');
+      initProfilePage();
+    });
+  </script>
+</body>
+</html>

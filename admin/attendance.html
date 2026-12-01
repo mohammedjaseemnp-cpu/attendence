@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance Logs — Techythrone Academy</title>
+  <link rel="icon" href="../assets/logo.png" type="image/png">
+  <script src="../js/device-lock.js?v=35.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=35.0">
+  <style>
+    .att-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 1.5rem;
+      border-bottom: 2px solid #E5E7EB;
+      padding-bottom: 0px;
+    }
+
+    .att-tab-btn {
+      padding: 10px 20px;
+      border: none;
+      background: none;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #6B7280;
+      cursor: pointer;
+      position: relative;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -2px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.2s;
+    }
+
+    .att-tab-btn:hover {
+      color: #4F46E5;
+    }
+
+    .att-tab-btn.active {
+      color: #4F46E5;
+      border-bottom-color: #4F46E5;
+      font-weight: 700;
+    }
+
+    .photo-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 6px;
+      object-fit: cover;
+      cursor: pointer;
+      border: 1px solid #D1D5DB;
+      transition: transform 0.15s;
+    }
+
+    .photo-thumb:hover {
+      transform: scale(1.08);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    }
+
+    .loc-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #2563EB;
+      text-decoration: none;
+      font-size: 0.8rem;
+      background: #EFF6FF;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid #BFDBFE;
+      margin-top: 3px;
+      transition: background 0.15s;
+    }
+
+    .loc-badge:hover {
+      background: #DBEAFE;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app-layout">
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <!-- Admin Sidebar -->
+    <aside class="sidebar" id="sidebar"></aside>
+
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+        <h1 class="page-title">Attendance Logs & Proofs</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Logged in as: <strong id="headerUserName">Admin</strong>
+        </div>
+        <button class="btn-logout" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+
+      <!-- Top Navigation Tabs (My Attendance vs All Staff) -->
+      <div class="att-tabs">
+        <button class="att-tab-btn active" id="tabBtnMyAtt" onclick="switchAttendanceTab('my')">
+          <span>👤</span> My Attendance & GPS Locations
+        </button>
+        <button class="att-tab-btn" id="tabBtnAllAtt" onclick="switchAttendanceTab('all')">
+          <span>👥</span> All Staff Attendance Logs
+        </button>
+      </div>
+
+      <!-- ═════════════════════════════════════════════════════════ -->
+      <!-- SECTION 1: MY ATTENDANCE & LOCATION DETAILS (ALL TIERS) -->
+      <!-- ═════════════════════════════════════════════════════════ -->
+      <div id="myAttendanceSection">
+        <!-- Filter Bar for My Attendance -->
+        <div class="card" style="margin-bottom: 1.5rem; padding: 1.25rem;">
+          <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <label for="myAttMonth" style="font-weight: 600; font-size: 0.9rem;">Month:</label>
+              <select id="myAttMonth" class="form-control"
+                style="width: 140px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;">
+                <option value="1">January</option>
+                <option value="2">February</option>
+                <option value="3">March</option>
+                <option value="4">April</option>
+                <option value="5">May</option>
+                <option value="6">June</option>
+                <option value="7">July</option>
+                <option value="8">August</option>
+                <option value="9">September</option>
+                <option value="10">October</option>
+                <option value="11">November</option>
+                <option value="12">December</option>
+              </select>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <label for="myAttYear" style="font-weight: 600; font-size: 0.9rem;">Year:</label>
+              <select id="myAttYear" class="form-control"
+                style="width: 110px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;">
+                <option value="2025">2025</option>
+                <option value="2026">2026</option>
+                <option value="2027">2027</option>
+              </select>
+            </div>
+
+            <button class="btn btn-primary btn-sm" onclick="loadMyStaffAttendance()">Filter My Attendance</button>
+          </div>
+        </div>
+
+        <!-- Summary Stats for My Attendance -->
+        <div
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+          <div class="card stat-card" style="border-left: 4px solid var(--success); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">PRESENT DAYS</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--success);" id="myAttPresent">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--warning); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">LATE DAYS</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--warning);" id="myAttLate">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--danger); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">ABSENT DAYS</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--danger);" id="myAttAbsent">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--info); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">APPROVED LEAVES</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--info);" id="myAttLeaves">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--primary); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">ATTENDANCE RATIO</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--primary);" id="myAttRatio">0%</div>
+          </div>
+        </div>
+
+        <!-- Monthly Calendar View Card -->
+        <div class="card" style="margin-bottom: 1.5rem;">
+          <div class="card-header"
+            style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <h3>My Monthly Attendance Calendar</h3>
+            <div style="display: flex; gap: 0.75rem; font-size: 0.75rem; flex-wrap: wrap;">
+              <span style="display: flex; align-items: center; gap: 4px;"><span
+                  style="width: 10px; height: 10px; background: #10B981; border-radius: 2px;"></span> Present</span>
+              <span style="display: flex; align-items: center; gap: 4px;"><span
+                  style="width: 10px; height: 10px; background: #F59E0B; border-radius: 2px;"></span> Late</span>
+              <span style="display: flex; align-items: center; gap: 4px;"><span
+                  style="width: 10px; height: 10px; background: #EF4444; border-radius: 2px;"></span> Absent</span>
+              <span style="display: flex; align-items: center; gap: 4px;"><span
+                  style="width: 10px; height: 10px; background: #3B82F6; border-radius: 2px;"></span> Leave</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="myCalendarGrid" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;">
+              <!-- Rendered dynamically by loadMyStaffAttendance() -->
+            </div>
+          </div>
+        </div>
+
+        <!-- My Attendance Table with Location & Proof Details -->
+        <div class="card">
+          <div class="card-header">
+            <h3>My Monthly Attendance Records, Photos & Geo-Locations</h3>
+          </div>
+          <div class="card-body">
+            <div style="overflow-x: auto;">
+              <table class="data-table" style="width: 100%;">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th>Check-In & Photo</th>
+                    <th>Check-In Location (GPS & Address)</th>
+                    <th>Check-Out & Photo</th>
+                    <th>Check-Out Location (GPS & Address)</th>
+                    <th>Working Hours</th>
+                  </tr>
+                </thead>
+                <tbody id="myAttendanceBody">
+                  <tr>
+                    <td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);">Loading my
+                      records...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═════════════════════════════════════════════════════════ -->
+      <!-- SECTION 2: ALL STAFF ATTENDANCE LOGS (PERMISSION BASED)  -->
+      <!-- ═════════════════════════════════════════════════════════ -->
+      <div id="allStaffAttendanceSection" style="display: none;">
+        <!-- Filter Bar -->
+        <div class="card" style="margin-bottom: 1.5rem; padding: 1.25rem;">
+          <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <label for="filterDate" style="font-weight: 600; font-size: 0.9rem;">Select Date:</label>
+              <input type="date" id="filterDate"
+                style="padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px;">
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="loadAdminAttendance()">Filter Date</button>
+          </div>
+        </div>
+
+        <!-- Summary Stats -->
+        <div
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+          <div class="card stat-card" style="border-left: 4px solid var(--primary); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">TOTAL EMPLOYEES</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--text-black);" id="attTotalCount">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--success); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">PRESENT</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--success);" id="attPresentCount">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--warning); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">LATE</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--warning);" id="attLateCount">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--info); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">ON LEAVE</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--info);" id="attLeaveCount">0</div>
+          </div>
+          <div class="card stat-card" style="border-left: 4px solid var(--danger); padding: 1rem;">
+            <div style="font-size: 0.75rem; color: var(--text-gray); font-weight: 600;">ABSENT</div>
+            <div style="font-size: 1.6rem; font-weight: 700; color: var(--danger);" id="attAbsentCount">0</div>
+          </div>
+        </div>
+
+        <!-- Attendance Table -->
+        <div class="card">
+          <div class="card-header">
+            <h3>Staff Attendance Records with Photo & GPS Coordinates</h3>
+          </div>
+          <div class="card-body">
+            <div style="overflow-x: auto;">
+              <table class="data-table" style="width: 100%;">
+                <thead>
+                  <tr>
+                    <th>Employee / Student</th>
+                    <th>Department</th>
+                    <th>Check-In & Photo</th>
+                    <th>Check-In Location</th>
+                    <th>Check-Out & Photo</th>
+                    <th>Check-Out Location</th>
+                    <th>Total Hours</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="adminAttendanceBody">
+                  <tr>
+                    <td colspan="8" class="text-center" style="padding: 2rem; color: var(--text-gray);">Loading
+                      attendance...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Reusable Selfie Photo Preview Lightbox Modal -->
+  <div id="attendancePhotoModal"
+    style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 99999; align-items: center; justify-content: center; padding: 1rem;"
+    onclick="closeAttendancePhotoModal()">
+    <div
+      style="background: white; border-radius: 14px; max-width: 480px; width: 100%; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.35);"
+      onclick="event.stopPropagation()">
+      <div
+        style="padding: 1rem 1.25rem; border-bottom: 1px solid #E5E7EB; display: flex; justify-content: space-between; align-items: center;">
+        <h3 style="margin: 0; font-size: 1.1rem; font-weight: 700;" id="photoModalTitle">Selfie Verification Proof</h3>
+        <button onclick="closeAttendancePhotoModal()"
+          style="border: none; background: none; font-size: 1.6rem; cursor: pointer; color: #6B7280; line-height: 1;">&times;</button>
+      </div>
+      <div style="padding: 1.25rem; text-align: center; background: #F9FAFB;">
+        <img id="photoModalImg" src="" alt="Selfie Verification"
+          style="max-width: 100%; max-height: 380px; border-radius: 8px; object-fit: contain; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">
+        <div id="photoModalCaption" style="margin-top: 12px; font-size: 0.88rem; color: #374151; font-weight: 500;">
+        </div>
+        <div id="photoModalFallbackLink" style="margin-top: 8px; display: none;">
+          <a id="photoModalOriginalHref" href="#" target="_blank" rel="noopener noreferrer"
+            style="font-size: 0.82rem; color: var(--primary); font-weight: 600; text-decoration: underline;">Open
+            Original Photo ↗</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=35.0"></script>
+  <script src="../js/sidebar.js?v=35.0"></script>
+  <script src="../js/admin.js?v=48.0"></script>
+  <script>
+    function resolvePhotoPreviewUrl(url) {
+      if (!url) return '';
+      const s = String(url).trim();
+      if (s.startsWith('data:image/')) return s;
+      const m = s.match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
+      if (m && s.includes('drive.google.com')) {
+        return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1000`;
+      }
+      return s;
+    }
+
+    function viewAttendancePhoto(url, title, caption) {
+      const modal = document.getElementById('attendancePhotoModal');
+      const img = document.getElementById('photoModalImg');
+      const t = document.getElementById('photoModalTitle');
+      const c = document.getElementById('photoModalCaption');
+      const linkWrap = document.getElementById('photoModalFallbackLink');
+      const origLink = document.getElementById('photoModalOriginalHref');
+      if (modal && img) {
+        const previewUrl = resolvePhotoPreviewUrl(url);
+        img.onerror = () => {
+          const m = String(url || '').match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
+          if (m && !img.dataset.fallbackTried) {
+            img.dataset.fallbackTried = '1';
+            img.src = `https://lh3.googleusercontent.com/d/${m[1]}`;
+          }
+        };
+        img.dataset.fallbackTried = '';
+        img.src = previewUrl;
+        if (t) t.textContent = title || 'Selfie Verification Proof';
+        if (c) c.textContent = caption || '';
+        if (linkWrap && origLink) {
+          if (url && !String(url).startsWith('data:')) {
+            origLink.href = url;
+            linkWrap.style.display = 'block';
+          } else {
+            linkWrap.style.display = 'none';
+          }
+        }
+        modal.style.display = 'flex';
+      }
+    }
+
+    function closeAttendancePhotoModal() {
+      const modal = document.getElementById('attendancePhotoModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      buildAdminSidebar('attendance');
+      initAdminAttendancePage();
+    });
+  </script>
+</body>
+
+</html>

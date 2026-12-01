@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — Techythrone Academy</title>
+  <link rel="icon" href="../assets/logo.png?v=7.0" type="image/png">
+  <script src="../js/device-lock.js?v=1.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=21.0">
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Mobile Sidebar Backdrop Overlay -->
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <img src="../assets/logo.png?v=7.0" alt="Techythrone Academy">
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-label">Main Menu</div>
+        <a href="dashboard.html" class="nav-item active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          Dashboard
+        </a>
+        <a href="attendance.html" class="nav-item">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+          My Attendance
+        </a>
+        <a href="tasks.html" class="nav-item">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+          My Tasks
+        </a>
+        <a href="leave.html" class="nav-item">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+          Leave Requests
+        </a>
+        <a href="profile.html" class="nav-item">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+          My Profile
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="#" class="nav-item logout-item" onclick="logout(); return false;">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+          Sign Out
+        </a>
+      </div>
+    </aside>
+
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+        <h1 class="page-title">Dashboard</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Welcome, <strong id="headerUserName">Student</strong>
+        </div>
+        <button class="btn-logout" onclick="logout()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Welcome Banner -->
+      <div class="card" style="background: linear-gradient(135deg, var(--primary-dark) 0%, var(--primary) 100%); color: var(--white); margin-bottom: 1.5rem;">
+        <h2 style="font-size: 1.5rem; font-weight: 700; margin-bottom: 0.25rem;">
+          Welcome back, <span id="userName">Student</span>! 👋
+        </h2>
+        <p style="opacity: 0.85; font-size: 0.95rem;" id="todayDateDisplay">Loading today's date...</p>
+      </div>
+
+      <!-- Today's Attendance & Action Card -->
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <div class="card-header">
+          <h3>Today's Attendance Status</h3>
+          <span class="badge badge-absent" id="statusBadge">Checking...</span>
+        </div>
+        <div class="card-body">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem; margin-bottom: 1.5rem;">
+            <div style="padding: 1rem; border-radius: 8px; background: var(--off-white); border-left: 4px solid var(--primary);">
+              <div style="font-size: 0.8rem; color: var(--text-gray); text-transform: uppercase; font-weight: 600;">Check-In Time</div>
+              <div style="font-size: 1.4rem; font-weight: 700; color: var(--text-black); margin-top: 4px;" id="checkInTimeDisplay">--:--</div>
+            </div>
+            <div style="padding: 1rem; border-radius: 8px; background: var(--off-white); border-left: 4px solid var(--info);">
+              <div style="font-size: 0.8rem; color: var(--text-gray); text-transform: uppercase; font-weight: 600;">Check-Out Time</div>
+              <div style="font-size: 1.4rem; font-weight: 700; color: var(--text-black); margin-top: 4px;" id="checkOutTimeDisplay">--:--</div>
+            </div>
+          </div>
+
+          <div id="actionContainer" style="display: flex; gap: 1rem; flex-wrap: wrap;">
+            <!-- Check In Button -->
+            <button class="btn btn-primary" id="checkInBtn" onclick="handleCheckIn()" style="padding: 0.85rem 1.8rem; font-size: 1rem; display: none;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 8px;"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+              Check In (Selfie & GPS)
+            </button>
+
+            <!-- Check Out Button -->
+            <button class="btn btn-secondary" id="checkOutBtn" onclick="handleCheckOut()" style="padding: 0.85rem 1.8rem; font-size: 1rem; display: none;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 8px;"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+              Check Out (Selfie & GPS)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Stats Row -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+        <div class="card stat-card" style="border-left: 4px solid var(--success);">
+          <div style="font-size: 0.8rem; color: var(--text-gray); font-weight: 600;">PRESENT THIS MONTH</div>
+          <div style="font-size: 1.8rem; font-weight: 700; color: var(--text-black); margin-top: 4px;" id="statPresent">0</div>
+        </div>
+        <div class="card stat-card" style="border-left: 4px solid var(--warning);">
+          <div style="font-size: 0.8rem; color: var(--text-gray); font-weight: 600;">LATE ARRIVALS</div>
+          <div style="font-size: 1.8rem; font-weight: 700; color: var(--text-black); margin-top: 4px;" id="statLate">0</div>
+        </div>
+        <div class="card stat-card" style="border-left: 4px solid var(--info);">
+          <div style="font-size: 0.8rem; color: var(--text-gray); font-weight: 600;">LEAVES APPROVED</div>
+          <div style="font-size: 1.8rem; font-weight: 700; color: var(--text-black); margin-top: 4px;" id="statLeaves">0</div>
+        </div>
+        <div class="card stat-card" style="border-left: 4px solid var(--primary);">
+          <div style="font-size: 0.8rem; color: var(--text-gray); font-weight: 600;">ATTENDANCE RATIO</div>
+          <div style="font-size: 1.8rem; font-weight: 700; color: var(--primary); margin-top: 4px;" id="statRatio">0%</div>
+        </div>
+      </div>
+
+      <!-- Recent Attendance Table -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Recent Attendance History</h3>
+          <a href="attendance.html" class="btn btn-secondary btn-sm">View Full History</a>
+        </div>
+        <div class="card-body">
+          <div style="overflow-x: auto;">
+            <table class="data-table" style="width: 100%;">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Check-In</th>
+                  <th>Check-Out</th>
+                  <th>Total Hours</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="recentAttendanceBody">
+                <tr>
+                  <td colspan="5" class="text-center" style="padding: 1.5rem; color: var(--text-gray);">Loading records...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=31.0"></script>
+  <script src="../js/rbac.js?v=11.0"></script>
+  <script src="../js/camera.js?v=45.0"></script>
+  <script src="../js/location.js?v=47.0"></script>
+  <script src="../js/student.js?v=45.0"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      initStudentDashboard();
+    });
+  </script>
+</body>
+</html>

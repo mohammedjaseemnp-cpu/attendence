@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Asset Management — Techythrone Admin</title>
+  <link rel="icon" href="../assets/logo.png" type="image/png">
+  <script src="../js/device-lock.js?v=35.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=35.0">
+  <style>
+    /* ── Asset Management Styles ── */
+    .asset-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .asset-stat-card { background: white; border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow); border-left: 4px solid var(--primary); }
+    .asset-stat-card .stat-value { font-size: 1.8rem; font-weight: 700; color: var(--text-black); }
+    .asset-stat-card .stat-label { font-size: 0.82rem; color: var(--text-gray); margin-top: 2px; }
+
+    .asset-tabs { display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 2px solid var(--border); }
+    .asset-tab { padding: 10px 20px; font-size: 0.9rem; font-weight: 600; color: var(--text-gray); cursor: pointer; border-bottom: 3px solid transparent; transition: all 0.2s; background: none; border-top: none; border-left: none; border-right: none; }
+    .asset-tab:hover { color: var(--primary); }
+    .asset-tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+    .asset-tab-content { display: none; }
+    .asset-tab-content.active { display: block; }
+
+    .asset-category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .asset-category-card { background: white; border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow); cursor: pointer; transition: all 0.2s; border: 2px solid transparent; position: relative; }
+    .asset-category-card:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0,0,0,0.1); }
+    .asset-category-card.selected { border-color: var(--primary); background: var(--primary-light); }
+    .asset-category-card .cat-icon { font-size: 2rem; margin-bottom: 0.5rem; }
+    .asset-category-card .cat-name { font-weight: 700; font-size: 0.95rem; color: var(--text-black); }
+    .asset-category-card .cat-count { font-size: 0.8rem; color: var(--text-gray); margin-top: 4px; }
+    .asset-category-card .cat-actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+    .asset-category-card .cat-actions button { background: none; border: none; cursor: pointer; font-size: 0.85rem; padding: 2px 6px; border-radius: 4px; }
+    .asset-category-card .cat-actions button:hover { background: rgba(0,0,0,0.06); }
+
+    .asset-badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 0.75rem; font-weight: 600; }
+    .asset-badge.assigned { background: #DCFCE7; color: #166534; }
+    .asset-badge.available { background: #DBEAFE; color: #1E40AF; }
+    .asset-badge.returned { background: #F3F4F6; color: #6B7280; }
+    .asset-badge.damaged { background: #FEE2E2; color: #991B1B; }
+    .asset-badge.lost { background: #FEF3C7; color: #92400E; }
+
+    .modal-overlay, .modal-overlay.active {
+      position: fixed !important;
+      inset: 0 !important;
+      background: rgba(0,0,0,0.6) !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      z-index: 10000 !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+      padding: 1rem !important;
+    }
+    .modal-content {
+      background: white !important;
+      border-radius: 16px !important;
+      padding: 2rem !important;
+      width: 100% !important;
+      max-width: 560px !important;
+      max-height: 85vh !important;
+      overflow-y: auto !important;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.3) !important;
+      position: relative !important;
+      z-index: 10001 !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
+    .modal-content h2 { margin-bottom: 1.25rem; font-size: 1.3rem; }
+    .modal-content .form-group { margin-bottom: 1rem; }
+    .modal-content .form-group label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.88rem; }
+    .modal-content .form-group input,
+    .modal-content .form-group select,
+    .modal-content .form-group textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; font-family: inherit; }
+    .modal-content .form-group textarea { resize: vertical; min-height: 60px; }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 1.5rem; }
+
+    .search-bar-asset { display: flex; gap: 10px; margin-bottom: 1rem; flex-wrap: wrap; align-items: center; }
+    .search-bar-asset input, .search-bar-asset select { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.88rem; }
+    .search-bar-asset input { flex: 1; min-width: 200px; }
+
+    .asset-history-timeline { margin-top: 1rem; }
+    .timeline-item { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .timeline-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); margin-top: 5px; flex-shrink: 0; }
+    .timeline-info { flex: 1; }
+    .timeline-info .timeline-date { font-size: 0.78rem; color: var(--text-gray); }
+    .timeline-info .timeline-text { font-size: 0.88rem; color: var(--text-black); }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div id="sidebarOverlay" class="sidebar-overlay"></div>
+
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span><span></span><span></span>
+        </button>
+        <h1 class="page-title">📦 Asset Management</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Logged in as: <strong id="headerUserName">Admin</strong>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Stats Row -->
+      <div class="asset-stats" id="assetStatsRow">
+        <div class="asset-stat-card">
+          <div class="stat-value" id="statTotalAssets">0</div>
+          <div class="stat-label">Total Assets</div>
+        </div>
+        <div class="asset-stat-card" style="border-left-color: #10B981;">
+          <div class="stat-value" id="statAssigned">0</div>
+          <div class="stat-label">Currently Assigned</div>
+        </div>
+        <div class="asset-stat-card" style="border-left-color: #3B82F6;">
+          <div class="stat-value" id="statAvailable">0</div>
+          <div class="stat-label">Available</div>
+        </div>
+        <div class="asset-stat-card" style="border-left-color: #F59E0B;">
+          <div class="stat-value" id="statCategories">0</div>
+          <div class="stat-label">Categories</div>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="asset-tabs">
+        <button class="asset-tab active" onclick="switchAssetTab('inventory')">📋 Inventory</button>
+        <button class="asset-tab" onclick="switchAssetTab('assignments')">🔗 Assignments</button>
+        <button class="asset-tab" onclick="switchAssetTab('categories')">📂 Categories</button>
+      </div>
+
+      <!-- TAB 1: Inventory -->
+      <div class="asset-tab-content active" id="tab-inventory">
+        <div class="search-bar-asset">
+          <input type="text" id="assetSearchInput" placeholder="Search assets by name, serial, or assignee..." oninput="filterAssets()">
+          <select id="assetCategoryFilter" onchange="filterAssets()">
+            <option value="">All Categories</option>
+          </select>
+          <select id="assetStatusFilter" onchange="filterAssets()">
+            <option value="">All Statuses</option>
+            <option value="available">Available</option>
+            <option value="assigned">Assigned</option>
+            <option value="returned">Returned</option>
+            <option value="damaged">Damaged</option>
+            <option value="lost">Lost</option>
+          </select>
+          <button class="btn btn-primary" onclick="openAddAssetModal()" id="addAssetBtn">+ Add Asset</button>
+        </div>
+
+        <div class="card">
+          <div class="card-body" style="overflow-x: auto;">
+            <table class="data-table" style="width: 100%;">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Asset Name</th>
+                  <th>Category</th>
+                  <th>Serial / License</th>
+                  <th>Assigned To</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="assetsTableBody">
+                <tr><td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);">Loading assets...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Assignments -->
+      <div class="asset-tab-content" id="tab-assignments">
+        <div class="search-bar-asset">
+          <input type="text" id="assignmentSearchInput" placeholder="Search by employee name or asset..." oninput="filterAssignments()">
+          <select id="assignmentStatusFilter" onchange="filterAssignments()">
+            <option value="">All</option>
+            <option value="active">Active</option>
+            <option value="returned">Returned</option>
+          </select>
+          <button class="btn btn-primary" onclick="openAssignAssetModal()">🔗 Assign Asset</button>
+        </div>
+
+        <div class="card">
+          <div class="card-body" style="overflow-x: auto;">
+            <table class="data-table" style="width: 100%;">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Asset</th>
+                  <th>Category</th>
+                  <th>Assigned Date</th>
+                  <th>Return Date</th>
+                  <th>Status</th>
+                  <th>Notes</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="assignmentsTableBody">
+                <tr><td colspan="8" class="text-center" style="padding: 2rem; color: var(--text-gray);">Loading assignments...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Categories -->
+      <div class="asset-tab-content" id="tab-categories">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 10px;">
+          <h3 style="margin: 0; font-size: 1.1rem;">Asset Categories</h3>
+          <button class="btn btn-primary" onclick="openAddCategoryModal()">+ Add Category</button>
+        </div>
+        <div class="asset-category-grid" id="categoriesGrid">
+          <div style="padding: 2rem; color: var(--text-gray); text-align: center;">Loading categories...</div>
+        </div>
+      </div>
+
+      <!-- Modals rendered by JS -->
+      <div id="assetModalContainer"></div>
+    </main>
+  </div>
+
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=35.0"></script>
+  <script src="../js/sidebar.js?v=35.0"></script>
+  <script src="../js/admin.js?v=45.0"></script>
+  <script src="../js/assets.js?v=35.0"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      buildAdminSidebar('assets');
+      initAssetManagementPage();
+    });
+  </script>
+</body>
+</html>

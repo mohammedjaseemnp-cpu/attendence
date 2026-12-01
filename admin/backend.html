@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Backend API Configuration — Techythrone Super Admin</title>
+  <link rel="icon" href="../assets/logo.png" type="image/png">
+  <script src="../js/device-lock.js?v=35.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=35.0">
+  <style>
+    .backend-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    @media (max-width: 960px) {
+      .backend-grid { grid-template-columns: 1fr; }
+    }
+    .status-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+      color: white;
+      padding: 1.5rem;
+      border-radius: 14px;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 10px 25px rgba(79, 70, 229, 0.25);
+    }
+    .mono-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: #F3F4F6;
+      border: 1px solid #E5E7EB;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.82rem;
+      color: #1F2937;
+      word-break: break-all;
+    }
+    .step-item {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 1rem;
+      align-items: flex-start;
+    }
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: #EDE9FE;
+      color: #5B21B6;
+      font-weight: 800;
+      font-size: 0.82rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .test-result-box {
+      display: none;
+      margin-top: 1rem;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      line-height: 1.45;
+    }
+    .test-result-box.ok {
+      display: block;
+      background: #ECFDF5;
+      border: 1px solid #A7F3D0;
+      color: #065F46;
+    }
+    .test-result-box.err {
+      display: block;
+      background: #FEF2F2;
+      border: 1px solid #FECACA;
+      color: #991B1B;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div id="sidebarOverlay" class="sidebar-overlay"></div>
+
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span><span></span><span></span>
+        </button>
+        <h1 class="page-title">🔌 Backend API Configuration</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Logged in as: <strong id="headerUserName">Super Admin</strong>
+        </div>
+        <button class="btn-logout" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Top Hero Status Banner -->
+      <div class="status-banner">
+        <div>
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.9; margin-bottom: 4px;">
+            👑 Master Super Admin Control
+          </div>
+          <h2 style="margin: 0; font-size: 1.35rem; font-weight: 800;">Google Apps Script Backend Switcher</h2>
+          <p style="margin: 4px 0 0 0; font-size: 0.88rem; opacity: 0.92;">
+            Connect a new Google Sheet / Apps Script deployment anytime without editing code or needing a developer.
+          </p>
+        </div>
+        <div style="text-align: right;">
+          <div id="liveHealthPill" style="display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.2); padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 0.85rem;">
+            ⏳ Checking connection...
+          </div>
+          <div id="activeModeHint" style="font-size: 0.76rem; margin-top: 6px; opacity: 0.9;">Detecting environment...</div>
+        </div>
+      </div>
+
+      <div class="backend-grid">
+        <!-- Left Column: Switch Backend Form -->
+        <div class="card">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <h3 style="margin: 0;">🔄 Switch / Update Backend API</h3>
+            <span id="currentModeBadge" class="badge" style="background: #E0E7FF; color: #3730A3;">Loading...</span>
+          </div>
+          <div class="card-body">
+            <!-- Active Deployment Summary -->
+            <div style="margin-bottom: 1.25rem; padding: 12px 14px; background: #F9FAFB; border-radius: 10px; border: 1px solid #E5E7EB;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span style="font-size: 0.76rem; font-weight: 700; color: #6B7280; text-transform: uppercase;">Currently Active Deployment ID</span>
+                <span id="activeLabelDisplay" style="font-size: 0.78rem; font-weight: 700; color: var(--primary);">—</span>
+              </div>
+              <div class="mono-box" id="activeDeploymentIdBox">Loading...</div>
+              <div style="font-size: 0.75rem; color: #6B7280; margin-top: 6px;" id="activeLastUpdatedBox">Last updated: —</div>
+            </div>
+
+            <!-- Form to Test & Switch -->
+            <form id="backendSwitchForm" onsubmit="handleSaveBackendForm(event)">
+              <div class="form-group" style="margin-bottom: 1rem;">
+                <label for="newBackendInput" style="display: block; font-weight: 700; margin-bottom: 6px; font-size: 0.9rem;">
+                  New Apps Script Deployment ID or Web App URL *
+                </label>
+                <input
+                  type="text"
+                  id="newBackendInput"
+                  placeholder="Paste AKfycb... ID or https://script.google.com/macros/s/.../exec"
+                  required
+                  style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, monospace; font-size: 0.86rem;"
+                >
+                <small style="color: var(--text-gray); display: block; margin-top: 4px;">
+                  You can paste either the short Deployment ID (<code>AKfycb...</code>) or the full Web App URL.
+                </small>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 1rem;">
+                <label for="newBackendLabel" style="display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.88rem;">
+                  Label / Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  id="newBackendLabel"
+                  placeholder="e.g. 2027 Production Sheet, Branch 2 Database, v34 Deployment"
+                  style="width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.88rem;"
+                >
+              </div>
+
+              <div id="testResultBox" class="test-result-box"></div>
+
+              <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 1.25rem;">
+                <button type="button" class="btn btn-secondary" id="testConnBtn" onclick="handleTestConnectionClick()">
+                  🔍 Test Connection
+                </button>
+                <button type="submit" class="btn btn-primary" id="saveBackendBtn" style="flex: 1; justify-content: center;">
+                  🚀 Save &amp; Switch Backend
+                </button>
+                <button type="button" class="btn" id="resetBackendBtn" onclick="handleResetBackendClick()" style="background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; font-weight: 600;">
+                  🔄 Reset to Default
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Right Column: Step-by-Step Guide -->
+        <div class="card">
+          <div class="card-header">
+            <h3 style="margin: 0;">📘 How to Change Your Backend (No Code Needed)</h3>
+          </div>
+          <div class="card-body">
+            <div class="step-item">
+              <div class="step-num">1</div>
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem; color: #1F2937;">Open Your Google Sheet &rarr; Apps Script</div>
+                <div style="font-size: 0.83rem; color: #4B5563; margin-top: 2px;">
+                  In Google Sheets, click <strong>Extensions &rarr; Apps Script</strong>. Ensure your new sheet uses the Attendance <code>Code.gs</code> script.
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item">
+              <div class="step-num">2</div>
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem; color: #1F2937;">Deploy as Web App</div>
+                <div style="font-size: 0.83rem; color: #4B5563; margin-top: 2px;">
+                  Click <strong>Deploy &rarr; New deployment</strong> (or Manage deployments). Set <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong>.
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item">
+              <div class="step-num">3</div>
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem; color: #1F2937;">Copy Deployment ID or Web App URL</div>
+                <div style="font-size: 0.83rem; color: #4B5563; margin-top: 2px;">
+                  Copy either the <strong>Deployment ID</strong> (<code>AKfycb...</code>) or the full <code>/exec</code> URL and paste it on the left.
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item" style="margin-bottom: 0;">
+              <div class="step-num">4</div>
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem; color: #1F2937;">Test &amp; Switch Live</div>
+                <div style="font-size: 0.83rem; color: #4B5563; margin-top: 2px;">
+                  Click <strong>Test Connection</strong> to verify it responds properly, then click <strong>Save &amp; Switch Backend</strong>. All employees immediately use the new backend!
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Backup & Rollback History Table -->
+      <div class="card">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0;">🕒 Backup &amp; Rollback History</h3>
+          <span style="font-size: 0.8rem; color: var(--text-gray);">Restore any previous backend in 1 click</span>
+        </div>
+        <div class="card-body" style="padding: 0;">
+          <div style="overflow-x: auto;">
+            <table class="table" style="margin: 0;">
+              <thead>
+                <tr>
+                  <th>Label / Note</th>
+                  <th>Deployment ID</th>
+                  <th>Switched At</th>
+                  <th style="width: 140px; text-align: center;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="backendHistoryBody">
+                <tr>
+                  <td colspan="4" class="text-center text-muted" style="padding: 2rem;">Loading history...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=36.0"></script>
+  <script src="../js/sidebar.js?v=36.0"></script>
+  <script src="../js/admin.js?v=45.0"></script>
+  <script src="../js/backend-config.js?v=36.0"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      buildAdminSidebar('backend');
+      initBackendConfigPage();
+    });
+  </script>
+</body>
+</html>

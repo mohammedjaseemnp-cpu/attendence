@@ -1,0 +1,3082 @@
+ /**
+ * ============================================================
+ *  Techythrone Academy — Attendance Management System
+ *  Google Apps Script Backend (Web App)
+ * ============================================================
+ *
+ *  Deploy as:  Web App  →  Execute as "Me"  →  Access "Anyone"
+ *  Replace SPREADSHEET_ID with your Google Sheets ID.
+ * ============================================================
+ */
+
+// ─── Configuration & Secure Properties ──────────────────────
+var _scriptProps = PropertiesService.getScriptProperties();
+const SPREADSHEET_ID = _scriptProps.getProperty('SPREADSHEET_ID') || '1vg9E6jd2CcUNFO3_hhzwFajrlOYk8Z8JyC8PdNtWC6Q';
+const DRIVE_FOLDER_NAME = _scriptProps.getProperty('DRIVE_FOLDER_NAME') || 'TechythroneAttendance';
+
+// ─── Cybersecurity & Access Control Configuration ────────────
+// Server-side cryptographic secret for HMAC-SHA256 tokens (Never share or expose to frontend!)
+const SERVER_SECRET = _scriptProps.getProperty('SERVER_SECRET') || 'Techythrone_Attendance_SecKey_2026_!@#$9911';
+// System salt for password hashing (Defends against rainbow table attacks)
+const SYSTEM_SALT = _scriptProps.getProperty('SYSTEM_SALT') || 'T3chythr0n3_S@lt_2026_xYz99';
+
+// Role Hierarchy Tiers (Tier 1 = Master Super Admin, Tier 8 = Trainee/Student)
+var ROLE_TIERS = {
+  superadmin: 1,
+  admin: 2,
+  teamhead: 3,
+  teammanager: 4,
+  branchhead: 5,
+  teamlead: 6,
+  instructor: 7,
+  trainee: 8
+};
+
+// ─── Entry Points ───────────────────────────────────────────
+
+/**
+ * GET handler — simple health-check endpoint.
+ */
+function doGet(e) {
+  return ContentService
+    .createTextOutput(JSON.stringify({
+      success: true,
+      message: 'Techythrone Academy Attendance API is running (Protected by HMAC & Server RBAC).',
+      timestamp: new Date().toISOString()
+    }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * POST handler — parses the JSON body, verifies session token,
+ * validates server-side role permissions, routes to handler, and returns JSON.
+ */
+function doPost(e) {
+  try {
+    var body = JSON.parse(e.postData.contents);
+    var action = body.action;
+    var data = body.data || body; // support both { action, data } and flat payloads
+    var token = body.token || (data && data.token);
+
+    // ── 1. Public Endpoint: Login ──
+    if (action === 'login') {
+      return handleLogin(data);
+    }
+
+    // ── 2. Authenticate Session Token for ALL Protected Actions ──
+    var auth = verifyToken(token);
+    if (!auth) {
+      return jsonResponse(false, null, 'Unauthorized: Invalid or expired session token. Please log in.');
+    }
+
+    // Normalize user role and ID from verified cryptographic token
+    var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+    var userId = String(auth.userId || '');
+    data._auth = auth;
+
+    // Define Role Privilege Groups (Tiers 1-7 = Staff Members, Tier 8 = Trainee/Student)
+    var roleTier = getRoleTier(userRole);
+    var isSuperAdmin = (userRole === 'superadmin') || (userId === 'EMP001') || (roleTier === 1);
+    var isAdmin = isSuperAdmin || (userRole === 'admin') || (roleTier <= 2);
+    var isSupervisor = isAdmin || (roleTier <= 6); // Team Lead and above can approve/manage
+    var isStaffMember = isAdmin || (roleTier <= 7); // All staff members (Tiers 1-7, including Instructor)
+
+    // ── 3. Server-Side Role-Based Access Control (RBAC) ──
+
+    // A. Master Admin Operations (Super Admin & Admin Only)
+    var masterAdminActions = [
+      'addEmployee', 'updateEmployee', 'deleteEmployee',
+      'createRole', 'updateRole', 'deleteRole', 'updateRolePermissions', 'assignUserRole',
+      'addBranch', 'updateBranchStatus', 'deleteBranch',
+      'addAssetCategory', 'updateAssetCategory', 'deleteAssetCategory',
+      'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset',
+      'updateSettings'
+    ];
+    if (masterAdminActions.indexOf(action) !== -1 && !isAdmin) {
+      return jsonResponse(false, null, 'Forbidden: Administrative privileges required.');
+    }
+
+    // B. Leave Review & Approval Operations (Supervisors and Admins Only)
+    if (action === 'updateLeave' && !isSupervisor) {
+      return jsonResponse(false, null, 'Forbidden: Supervisory permissions required to review or update leave requests.');
+    }
+
+    // C. Supervisory & Staff Operations (All Staff Tiers 1-7: Admins, Team Heads, Managers, Leads, Instructors)
+    var staffOverviewActions = [
+      'getAllAttendance', 'getAttendanceRatios', 'getDashboardStats',
+      'getAllLeaves'
+    ];
+    if (staffOverviewActions.indexOf(action) !== -1 && !isStaffMember) {
+      return jsonResponse(false, null, 'Forbidden: Staff permissions required.');
+    }
+
+    // D. Non-Admin Employees Directory Access
+    if (action === 'getEmployees' && !isStaffMember) {
+      return jsonResponse(false, null, 'Forbidden: Restricted to staff members and administrators.');
+    }
+
+    // E. Self-Identity Protections (Defends against IDOR and Impersonation)
+    if (action === 'checkIn' || action === 'checkOut') {
+      if (!isAdmin && data.empId && String(data.empId) !== userId) {
+        return jsonResponse(false, null, 'Forbidden: You can only check in/out for your own account.');
+      }
+      data.empId = userId; // Force check-in identity to verified token owner
+    }
+
+    if (action === 'submitLeave') {
+      if (!isAdmin && data.empId && String(data.empId) !== userId) {
+        return jsonResponse(false, null, 'Forbidden: You can only submit leave requests for yourself.');
+      }
+      data.empId = userId; // Force leave identity to verified token owner
+    }
+
+    if (action === 'getLeaves' || action === 'getTodayAttendance' || action === 'getAttendance') {
+      if (!isStaffMember && data.empId && String(data.empId) !== userId) {
+        return jsonResponse(false, null, 'Forbidden: You cannot access attendance or leave records of other employees.');
+      }
+    }
+
+    if (action === 'changePassword') {
+      if (!isSuperAdmin && data.empId && String(data.empId) !== userId) {
+        return jsonResponse(false, null, 'Forbidden: You can only change your own password.');
+      }
+    }
+
+    // ── 4. Route to Action Handlers ──
+    switch (action) {
+      // ── Auth ──
+      case 'login':                return handleLogin(data);
+      case 'logout':               return handleLogout(token);
+
+      // ── Employees ──
+      case 'getEmployees':         return handleGetEmployees();
+      case 'addEmployee':          return handleAddEmployee(data);
+      case 'updateEmployee':       return handleUpdateEmployee(data);
+      case 'deleteEmployee':       return handleDeleteEmployee(data);
+      case 'getProfile':           return handleGetProfile(data);
+      case 'changePassword':       return handleChangePassword(data);
+
+      // ── Attendance ──
+      case 'checkIn':              return handleCheckIn(data);
+      case 'checkOut':             return handleCheckOut(data);
+      case 'getTodayAttendance':   return handleGetTodayAttendance(data);
+      case 'getAttendance':        return handleGetAttendance(data);
+      case 'getAllAttendance':      return handleGetAllAttendance(data);
+      case 'getAttendanceRatios':  return handleGetAttendanceRatios(data);
+      case 'getDashboardStats':    return handleGetDashboardStats();
+
+      // ── Leave ──
+      case 'submitLeave':          return handleSubmitLeave(data);
+      case 'getLeaves':            return handleGetLeaves(data);
+      case 'getAllLeaves':          return handleGetAllLeaves();
+      case 'updateLeave':          return handleUpdateLeave(data);
+
+      // ── Roles & Permissions (Management) ──
+      case 'getRoles':              return handleGetRoles();
+      case 'createRole':            return handleCreateRole(data);
+      case 'updateRole':            return handleUpdateRole(data);
+      case 'deleteRole':            return handleDeleteRole(data);
+      case 'updateRolePermissions': return handleUpdateRolePermissions(data);
+      case 'assignUserRole':        return handleAssignUserRole(data);
+
+      // ── Branches (Management) ──
+      case 'getBranches':           return handleGetBranches();
+      case 'addBranch':             return handleAddBranch(data);
+      case 'updateBranchStatus':    return handleUpdateBranchStatus(data);
+      case 'deleteBranch':          return handleDeleteBranch(data);
+
+      // ── Assets (Management) ──
+      case 'getAssetCategories':    return handleGetAssetCategories();
+      case 'addAssetCategory':      return handleAddAssetCategory(data);
+      case 'updateAssetCategory':   return handleUpdateAssetCategory(data);
+      case 'deleteAssetCategory':   return handleDeleteAssetCategory(data);
+      case 'getAssets':             return handleGetAssets();
+      case 'addAsset':              return handleAddAsset(data);
+      case 'updateAsset':           return handleUpdateAsset(data);
+      case 'deleteAsset':           return handleDeleteAsset(data);
+      case 'getAssetAssignments':   return handleGetAssetAssignments();
+      case 'assignAsset':           return handleAssignAsset(data);
+      case 'returnAsset':           return handleReturnAsset(data);
+
+      // ── Tasks (Employee Task Management & Tracking) ──
+      case 'getTasks':             return handleGetTasks(data);
+      case 'createTask':           return handleCreateTask(data);
+      case 'updateTask':           return handleUpdateTask(data);
+      case 'updateTaskStatus':     return handleUpdateTaskStatus(data);
+      case 'deleteTask':           return handleDeleteTask(data);
+
+      // ── Settings ──
+      case 'getSettings':          return handleGetSettings();
+      case 'updateSettings':       return handleUpdateSettings(data);
+
+      default:
+        return jsonResponse(false, null, 'Unknown action: ' + action);
+    }
+  } catch (err) {
+    return jsonResponse(false, null, 'Server error: ' + err.message);
+  }
+}
+
+// ─── Response Helper ────────────────────────────────────────
+
+/**
+ * Build a standard JSON response with CORS-friendly content type.
+ */
+function jsonResponse(success, data, message) {
+  var payload = {
+    success: success,
+    data: data,
+    message: message || ''
+  };
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ─── Sheet Setup ────────────────────────────────────────────
+
+/**
+ * Run once to bootstrap every sheet and seed default data.
+ * Safe to run again — skips sheets that already exist.
+ */
+function setupSheets() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+
+  // ── Employees ──
+  var empHeaders = [
+    'id', 'name', 'email', 'password', 'department',
+    'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode'
+  ];
+  var empSheet = createSheetIfMissing(ss, 'Employees', empHeaders);
+
+  // If Employees sheet already existed without 'branch' or 'workMode' columns, append them
+  if (empSheet.getLastColumn() > 0) {
+    var curEmpHeaders = empSheet.getRange(1, 1, 1, empSheet.getLastColumn()).getValues()[0];
+    if (curEmpHeaders.indexOf('branch') === -1) {
+      empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('branch').setFontWeight('bold');
+    }
+    if (curEmpHeaders.indexOf('workMode') === -1) {
+      empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('workMode').setFontWeight('bold');
+    }
+  }
+
+  // Ensure primary admin EMP001 has role 'superadmin'
+  if (empSheet.getLastRow() > 1) {
+    var empData = empSheet.getDataRange().getValues();
+    var hRow = empData[0];
+    var rCol = hRow.indexOf('role');
+    var idCol = hRow.indexOf('id');
+    if (rCol !== -1 && idCol !== -1) {
+      for (var er = 1; er < empData.length; er++) {
+        if (empData[er][idCol] === 'EMP001' && empData[er][rCol] !== 'superadmin') {
+          empSheet.getRange(er + 1, rCol + 1).setValue('superadmin');
+          break;
+        }
+      }
+    }
+  }
+
+  // ── Roles ──
+  var rolesHeaders = ['roleId', 'roleName', 'hierarchy', 'permissions', 'description'];
+  var rolesSheet = createSheetIfMissing(ss, 'Roles', rolesHeaders);
+  if (rolesSheet && rolesSheet.getLastRow() <= 1) {
+    var defaultRoles = [
+      ['superadmin', 'Super Admin', 1, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings', 'system_configuration']), 'Unrestricted master access to all platform features.'],
+      ['admin', 'Admin', 2, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings']), 'Administrative access across users, logs, and settings.'],
+      ['teamhead', 'Team Head', 3, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management']), 'Supervises department heads and operational teams.'],
+      ['teammanager', 'Team Manager', 4, JSON.stringify(['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management']), 'Supervises daily operations and leave requests.'],
+      ['branchhead', 'Branch Head', 5, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management', 'branches_classes']), 'Head of branch operations and branch classes.'],
+      ['teamlead', 'Team Lead', 6, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management']), 'Leads project pods and monitors squad check-ins.'],
+      ['instructor', 'Instructor', 7, JSON.stringify(['dashboard', 'attendance_logs', 'task_management']), 'Conducts sessions and monitors attendee attendance.'],
+      ['trainee', 'Trainee', 8, JSON.stringify(['dashboard', 'task_management']), 'Standard student/trainee account with attendance check-in.']
+    ];
+    defaultRoles.forEach(function(r) { rolesSheet.appendRow(r); });
+  } else if (rolesSheet && rolesSheet.getLastRow() > 1) {
+    // If Roles sheet already exists, ensure roles have asset_management and task_management permissions
+    var rData = rolesSheet.getDataRange().getValues();
+    var rHeaders = rData[0];
+    var permCol = rHeaders.indexOf('permissions');
+    var idCol = rHeaders.indexOf('roleId');
+    if (permCol !== -1 && idCol !== -1) {
+      for (var rIdx = 1; rIdx < rData.length; rIdx++) {
+        var rId = String(rData[rIdx][idCol]).toLowerCase();
+        try {
+          var curPerms = JSON.parse(rData[rIdx][permCol]);
+          if (Array.isArray(curPerms)) {
+            var changed = false;
+            if ((rId === 'superadmin' || rId === 'admin') && curPerms.indexOf('asset_management') === -1) {
+              curPerms.push('asset_management');
+              changed = true;
+            }
+            if (curPerms.indexOf('task_management') === -1) {
+              curPerms.push('task_management');
+              changed = true;
+            }
+            if (changed) {
+              rolesSheet.getRange(rIdx + 1, permCol + 1).setValue(JSON.stringify(curPerms));
+            }
+          }
+        } catch(e) {}
+      }
+    }
+  }
+
+  // ── Asset Categories ──
+  var catHeaders = ['categoryId', 'name', 'icon', 'description'];
+  var catSheet = createSheetIfMissing(ss, 'AssetCategories', catHeaders);
+  if (catSheet && catSheet.getLastRow() <= 1) {
+    var defaultCats = [
+      ['CAT001', 'Laptop', '💻', 'Company laptops and notebooks'],
+      ['CAT002', 'Mobile Phone', '📱', 'Company-issued mobile phones'],
+      ['CAT003', 'SIM Card', '📶', 'Company SIM cards and cellular plans'],
+      ['CAT004', 'Software Subscription', '🔑', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
+      ['CAT005', 'Tablet', '📟', 'Company tablets and iPads'],
+      ['CAT006', 'Monitor', '🖥️', 'External monitors and displays'],
+      ['CAT007', 'Accessories', '🎧', 'Keyboards, mice, headsets, adapters'],
+      ['CAT008', 'ID Card / Access', '🪪', 'Security access cards and badges'],
+      ['CAT009', 'Other', '📦', 'Miscellaneous organizational assets']
+    ];
+    defaultCats.forEach(function(c) { catSheet.appendRow(c); });
+  }
+
+  // ── Assets ──
+  var assetHeaders = ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy'];
+  var assetSheet = createSheetIfMissing(ss, 'Assets', assetHeaders);
+  if (assetSheet && assetSheet.getLastRow() <= 1) {
+    var today = getTodayDateString();
+    var defaultAssets = [
+      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001'],
+      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001'],
+      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001'],
+      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001'],
+      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001'],
+      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001']
+    ];
+    defaultAssets.forEach(function(a) { assetSheet.appendRow(a); });
+  }
+
+  // ── Asset Assignments ──
+  var asgnHeaders = ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy'];
+  var asgnSheet = createSheetIfMissing(ss, 'AssetAssignments', asgnHeaders);
+  if (asgnSheet && asgnSheet.getLastRow() <= 1) {
+    var defaultAsgns = [
+      ['ASGN0001', 'AST0001', 'EMP006', '2026-02-10', '', 'active', 'Assigned for administrative operations', 'EMP001'],
+      ['ASGN0002', 'AST0002', 'EMP006', '2026-02-10', '', 'active', 'Official mobile phone', 'EMP001'],
+      ['ASGN0003', 'AST0003', 'EMP006', '2026-02-10', '', 'active', 'SIM inserted in iPhone 15', 'EMP001'],
+      ['ASGN0004', 'AST0004', 'EMP004', '2026-01-20', '', 'active', 'Granted to UI/UX lead', 'EMP001']
+    ];
+    defaultAsgns.forEach(function(a) { asgnSheet.appendRow(a); });
+  }
+
+  // ── Branches ──
+  var branchHeaders = ['branchId', 'branchName', 'branchCode', 'status', 'createdAt'];
+  var branchSheet = createSheetIfMissing(ss, 'Branches', branchHeaders);
+  if (branchSheet && branchSheet.getLastRow() <= 1) {
+    var defaultBranches = [
+      ['BR001', 'Cyber Defense Academy', 'CDA', 'active', getTodayDateString()],
+      ['BR002', 'AI & Robotics Lab', 'ARL', 'active', getTodayDateString()],
+      ['BR003', 'Main Campus - Calicut', 'MCC', 'active', getTodayDateString()]
+    ];
+    defaultBranches.forEach(function(b) { branchSheet.appendRow(b); });
+  }
+
+  // ── Tasks (Employee Task Management & Tracking) ──
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt'
+  ];
+  createSheetIfMissing(ss, 'Tasks', taskHeaders);
+
+  // ── Attendance ──
+  var attHeaders = [
+    'recordId', 'empId', 'date',
+    'checkInTime', 'checkInPhotoUrl', 'checkInLat', 'checkInLng', 'checkInAddress',
+    'checkOutTime', 'checkOutPhotoUrl', 'checkOutLat', 'checkOutLng', 'checkOutAddress',
+    'totalHours', 'status',
+    'checkInAccuracy', 'checkInClassification', 'checkInGpsTime', 'checkInServerTime', 'checkInVerification',
+    'checkOutAccuracy', 'checkOutClassification', 'checkOutGpsTime', 'checkOutServerTime', 'checkOutVerification'
+  ];
+  var attSheet = createSheetIfMissing(ss, 'Attendance', attHeaders);
+  ensureAttendanceLocationColumns(attSheet);
+
+  // ── LeaveRequests ──
+  var leaveHeaders = [
+    'requestId', 'empId', 'date', 'reason',
+    'status', 'adminNotes', 'requestedAt', 'respondedAt'
+  ];
+  createSheetIfMissing(ss, 'LeaveRequests', leaveHeaders);
+
+  // ── Settings ──
+  var settingsHeaders = ['key', 'value'];
+  var settingsSheet = createSheetIfMissing(ss, 'Settings', settingsHeaders);
+
+  // Seed default settings if the sheet was just created (only header row)
+  if (settingsSheet && settingsSheet.getLastRow() <= 1) {
+    settingsSheet.appendRow(['officeStartTime', '09:00']);
+    settingsSheet.appendRow(['officeEndTime', '18:00']);
+    settingsSheet.appendRow(['lateThreshold', '15']);
+    settingsSheet.appendRow(['remoteStartTime', '09:30']);
+    settingsSheet.appendRow(['remoteEndTime', '18:30']);
+    settingsSheet.appendRow(['remoteLateThreshold', '15']);
+    settingsSheet.appendRow(['hybridStartTime', '09:30']);
+    settingsSheet.appendRow(['hybridEndTime', '18:30']);
+    settingsSheet.appendRow(['hybridLateThreshold', '15']);
+    settingsSheet.appendRow(['internStartTime', '10:00']);
+    settingsSheet.appendRow(['internEndTime', '17:00']);
+    settingsSheet.appendRow(['internLateThreshold', '15']);
+    settingsSheet.appendRow(['companyName', 'Techythrone Academy']);
+    settingsSheet.appendRow(['gpsGoodMeters', '20']);
+    settingsSheet.appendRow(['gpsAcceptableMeters', '50']);
+    settingsSheet.appendRow(['gpsRetryMeters', '100']);
+    settingsSheet.appendRow(['gpsMaxWaitSec', '30']);
+    settingsSheet.appendRow(['allowUnverifiedGps', 'true']);
+    settingsSheet.appendRow(['allowManualSelection', 'true']);
+    settingsSheet.appendRow(['officeLat', '']);
+    settingsSheet.appendRow(['officeLng', '']);
+    settingsSheet.appendRow(['officeRadiusMeters', '0']);
+    settingsSheet.appendRow(['geofenceMode', 'flag']);
+    settingsSheet.appendRow(['maxJumpSpeedKmh', '150']);
+  }
+
+  // Seed default admin if Employees sheet is empty
+  var empSheet = ss.getSheetByName('Employees');
+  if (empSheet.getLastRow() <= 1) {
+    empSheet.appendRow([
+      'EMP001',                        // id
+      'Admin',                         // name
+      'admin@techythrone.com',         // email
+      hashPassword('admin123'),        // password (SHA-256 hex)
+      'Administration',               // department
+      '',                              // phone
+      'admin',                         // role
+      getTodayDateString(),            // joiningDate
+      'active',                        // status
+      ''                               // profilePhotoUrl
+    ]);
+  }
+
+  return jsonResponse(true, null, 'Sheets initialised successfully.');
+}
+
+/**
+ * Creates a sheet with headers if it doesn't already exist.
+ * Returns the sheet reference.
+ */
+function createSheetIfMissing(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    // Bold the header row
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  AUTHENTICATION
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Authenticate a user by email + password.
+ * Protected against brute-force attacks via CacheService rate-limiting.
+ * Returns a cryptographically signed HMAC-SHA256 session token.
+ */
+function handleLogin(data) {
+  if (!data.email || !data.password) {
+    return jsonResponse(false, null, 'Email and password are required.');
+  }
+
+  var email = data.email.trim().toLowerCase();
+
+  // 1. Defend against brute force login attacks (Locks after 5 failed attempts for 15 minutes)
+  if (checkLoginRateLimit(email)) {
+    return jsonResponse(false, null, 'Too many failed login attempts. Account temporarily locked for 15 minutes.');
+  }
+
+  var sheet = getSheet('Employees');
+  var rows = sheetDataToObjects(sheet);
+  var saltedPw = hashPassword(data.password);
+  var legacyPw = legacyHashPassword(data.password);
+
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].email.toLowerCase() === email) {
+      // Check status first
+      if (rows[i].status !== 'active') {
+        return jsonResponse(false, null, 'Account is inactive. Contact admin.');
+      }
+
+      // Check password (supports salted SHA-256, legacy plain SHA-256, and initial raw password)
+      var storedPw = String(rows[i].password);
+      var isMatch = (storedPw === saltedPw) || (storedPw === legacyPw) || (storedPw === data.password);
+      if (!isMatch) {
+        recordFailedLogin(email);
+        return jsonResponse(false, null, 'Invalid email or password.');
+      }
+
+      // Automatically upgrade password to salted SHA-256 in Google Sheets if it was legacy/raw
+      if (storedPw !== saltedPw) {
+        var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+        var pwCol = headers.indexOf('password') + 1;
+        if (pwCol > 0) {
+          sheet.getRange(i + 2, pwCol).setValue(saltedPw);
+        }
+      }
+
+      // Clear failed login attempts counter on successful login
+      clearFailedLogin(email);
+
+      // Issue cryptographically signed tamper-proof HMAC session token
+      var signedToken = generateSignedToken(rows[i].id, rows[i].role);
+
+      // Success — build safe user object (no password)
+      var user = {
+        id: rows[i].id,
+        name: rows[i].name,
+        email: rows[i].email,
+        department: rows[i].department,
+        phone: rows[i].phone,
+        role: rows[i].role,
+        branch: rows[i].branch || '',
+        joiningDate: rows[i].joiningDate,
+        status: rows[i].status,
+        profilePhotoUrl: rows[i].profilePhotoUrl,
+        token: signedToken
+      };
+      return jsonResponse(true, user, 'Login successful.');
+    }
+  }
+
+  recordFailedLogin(email);
+  return jsonResponse(false, null, 'Invalid email or password.');
+}
+
+/**
+ * Generate a cryptographically signed HMAC-SHA256 session token.
+ * Payload: userId|role|expiry
+ */
+function generateSignedToken(userId, role) {
+  var now = new Date().getTime();
+  var expiry = now + (24 * 60 * 60 * 1000); // 24 hours validity
+  var rawPayload = String(userId) + '|' + String(role) + '|' + expiry;
+
+  var signatureBytes = Utilities.computeHmacSha256Signature(rawPayload, SERVER_SECRET);
+  var sigHex = '';
+  for (var i = 0; i < signatureBytes.length; i++) {
+    var b = signatureBytes[i];
+    if (b < 0) b += 256;
+    var h = b.toString(16);
+    if (h.length === 1) h = '0' + h;
+    sigHex += h;
+  }
+
+  return Utilities.base64Encode(rawPayload + '::' + sigHex);
+}
+
+/**
+ * Verify HMAC signature, expiry, revocation status, and return decoded user info.
+ * Returns { userId: string, role: string } or null if invalid, revoked, or tampered.
+ */
+function verifyToken(token) {
+  if (!token) return null;
+  try {
+    // 0. Token Revocation / Blacklist check (Immediate server-side invalidation upon logout)
+    var cache = CacheService.getScriptCache();
+    if (cache && cache.get('revoked_' + token)) {
+      return null; // Token was explicitly invalidated upon logout
+    }
+
+    var decoded = Utilities.newBlob(Utilities.base64Decode(token)).getDataAsString();
+    var parts = decoded.split('::');
+    if (parts.length !== 2) return null;
+
+    var rawPayload = parts[0];
+    var sentSig = parts[1];
+
+    // Recompute HMAC signature using server-only secret
+    var signatureBytes = Utilities.computeHmacSha256Signature(rawPayload, SERVER_SECRET);
+    var expectedSig = '';
+    for (var i = 0; i < signatureBytes.length; i++) {
+      var b = signatureBytes[i];
+      if (b < 0) b += 256;
+      var h = b.toString(16);
+      if (h.length === 1) h = '0' + h;
+      expectedSig += h;
+    }
+
+    if (sentSig !== expectedSig) return null; // Signature mismatch (tampering detected!)
+
+    var pParts = rawPayload.split('|');
+    if (pParts.length < 3) return null;
+
+    var userId = pParts[0];
+    var role = pParts[1];
+    var expiry = parseInt(pParts[2], 10);
+
+    if (new Date().getTime() > expiry) return null; // Expired session token!
+
+    return { userId: userId, role: role };
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Invalidate session token server-side upon logout.
+ * Caches token in revoked blacklist for 24 hours.
+ */
+function handleLogout(token) {
+  if (token) {
+    try {
+      var cache = CacheService.getScriptCache();
+      if (cache) {
+        cache.put('revoked_' + token, '1', 86400); // Revoke for 24 hours
+      }
+    } catch (e) {
+      Logger.log('Logout cache error: ' + e);
+    }
+  }
+  return jsonResponse(true, null, 'Logged out successfully. Session invalidated.');
+}
+
+/**
+ * Sanitize cell value against CSV / Google Sheets Formula Injection (CWE-1236).
+ * Prepends a single quote (') if string starts with '=', '+', '-', '@', '\t', '\r'.
+ */
+function sanitizeSheetCell(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string') {
+    var trimmed = val.trim();
+    if (/^[=+\-@\t\r]/.test(trimmed)) {
+      return "'" + val;
+    }
+    return val;
+  }
+  return val;
+}
+
+/**
+ * Sanitize an array of row values for safe sheet insertion.
+ */
+function sanitizeSheetRow(rowArray) {
+  if (!Array.isArray(rowArray)) return rowArray;
+  return rowArray.map(function(cell) {
+    return sanitizeSheetCell(cell);
+  });
+}
+
+/**
+ * Check if the email is temporarily locked due to excessive failed logins.
+ */
+function checkLoginRateLimit(email) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
+    var count = parseInt(cache.get(failKey) || '0', 10);
+    return count >= 5;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Record a failed login attempt (locks for 15 minutes after 5 failures).
+ */
+function recordFailedLogin(email) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
+    var count = parseInt(cache.get(failKey) || '0', 10) + 1;
+    cache.put(failKey, String(count), 900); // 15-minute lock window
+  } catch (e) {}
+}
+
+/**
+ * Clear failed login count upon successful login.
+ */
+function clearFailedLogin(email) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
+    cache.remove(failKey);
+  } catch (e) {}
+}
+
+/**
+ * Salted SHA-256 password hash (Immune to rainbow table attacks).
+ */
+function hashPassword(password) {
+  var salted = SYSTEM_SALT + password + SYSTEM_SALT;
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salted);
+  var hex = '';
+  for (var i = 0; i < digest.length; i++) {
+    var byte = digest[i];
+    if (byte < 0) byte += 256; // signed → unsigned
+    var h = byte.toString(16);
+    if (h.length === 1) h = '0' + h;
+    hex += h;
+  }
+  return hex;
+}
+
+/**
+ * Legacy plain SHA-256 for backward-compatibility checks.
+ */
+function legacyHashPassword(password) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, password);
+  var hex = '';
+  for (var i = 0; i < digest.length; i++) {
+    var byte = digest[i];
+    if (byte < 0) byte += 256;
+    var h = byte.toString(16);
+    if (h.length === 1) h = '0' + h;
+    hex += h;
+  }
+  return hex;
+}
+
+/**
+ * Generate a legacy session token (fallback).
+ */
+function generateToken(userId) {
+  return generateSignedToken(userId, 'staff');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  EMPLOYEE CRUD
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Return every employee (without password field).
+ */
+function handleGetEmployees() {
+  var sheet = getSheet('Employees');
+  var rows = sheetDataToObjects(sheet);
+  var result = rows.map(function (r) {
+    return stripPassword(r);
+  });
+  return jsonResponse(true, result, 'Employees retrieved.');
+}
+
+/**
+ * Add a new employee.
+ */
+function handleAddEmployee(data) {
+  // Validate required fields
+  var required = ['name', 'email', 'password', 'department', 'role'];
+  for (var i = 0; i < required.length; i++) {
+    if (!data[required[i]]) {
+      return jsonResponse(false, null, 'Missing required field: ' + required[i]);
+    }
+  }
+
+  // Enforce strong password complexity policy (Phase 4)
+  var pw = String(data.password);
+  if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
+    return jsonResponse(false, null, 'Password must be at least 8 characters long and contain both letters and numbers.');
+  }
+
+  // Privilege Escalation Prevention: Only Super Admin can create Super Admin or Admin accounts
+  var targetRole = String(data.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var callerAuth = data._auth || {};
+  var callerRole = (callerAuth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var callerId = String(callerAuth.userId || '');
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerId === 'EMP001');
+
+  if ((targetRole === 'superadmin' || targetRole === 'admin') && !callerIsSuperAdmin) {
+    return jsonResponse(false, null, 'Forbidden: Only a Super Admin can create Admin or Super Admin accounts.');
+  }
+
+  var sheet = getSheet('Employees');
+
+  // Check for duplicate email
+  var existing = sheetDataToObjects(sheet);
+  for (var j = 0; j < existing.length; j++) {
+    if (existing[j].email.toLowerCase() === data.email.trim().toLowerCase()) {
+      return jsonResponse(false, null, 'An employee with this email already exists.');
+    }
+  }
+
+  var newId = getNextId(sheet, 'EMP');
+
+  var empWorkMode = data.workMode || 'onsite';
+  var row = [
+    newId,
+    data.name,
+    data.email.trim().toLowerCase(),
+    hashPassword(pw),
+    data.department,
+    data.phone || '',
+    data.role,
+    data.joiningDate || getTodayDateString(),
+    'active',
+    data.profilePhotoUrl || '',
+    data.branch || '',
+    empWorkMode
+  ];
+
+  // Sanitize row against CSV/Formula Injection
+  sheet.appendRow(sanitizeSheetRow(row));
+
+  var emp = {
+    id: newId,
+    name: data.name,
+    email: data.email.trim().toLowerCase(),
+    department: data.department,
+    phone: data.phone || '',
+    role: data.role,
+    joiningDate: data.joiningDate || getTodayDateString(),
+    status: 'active',
+    profilePhotoUrl: data.profilePhotoUrl || '',
+    branch: data.branch || '',
+    workMode: empWorkMode
+  };
+
+  return jsonResponse(true, emp, 'Employee added successfully.');
+}
+
+/**
+ * Update an existing employee (not password — use changePassword).
+ */
+function handleUpdateEmployee(data) {
+  if (!data.id) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  // Immutability Guard: Primary Super Admin EMP001 cannot be demoted or deactivated
+  if (data.id === 'EMP001') {
+    if (data.role && String(data.role).toLowerCase().replace(/[\s_-]+/g, '') !== 'superadmin') {
+      return jsonResponse(false, null, 'Security Violation: Cannot change the role of the primary Super Admin.');
+    }
+    if (data.status && data.status !== 'active') {
+      return jsonResponse(false, null, 'Security Violation: Cannot deactivate the primary Super Admin.');
+    }
+  }
+
+  // Privilege Escalation Guard: Only Super Admin can promote accounts to Super Admin or Admin
+  if (data.role) {
+    var targetRole = String(data.role).toLowerCase().replace(/[\s_-]+/g, '');
+    var callerAuth = data._auth || {};
+    var callerRole = (callerAuth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+    var callerId = String(callerAuth.userId || '');
+    var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerId === 'EMP001');
+
+    if ((targetRole === 'superadmin' || targetRole === 'admin') && !callerIsSuperAdmin) {
+      return jsonResponse(false, null, 'Forbidden: Only a Super Admin can promote accounts to Admin or Super Admin.');
+    }
+  }
+
+  var sheet = getSheet('Employees');
+  var rowIdx = findRowIndex(sheet, 1, data.id); // col 1 = id
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Employee not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var row = sheet.getRange(rowIdx, 1, 1, headers.length).getValues()[0];
+
+  // Map header → column index for quick lookup
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i; });
+
+  // Updatable fields (password excluded)
+  var updatable = ['name', 'email', 'department', 'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode'];
+  updatable.forEach(function (field) {
+    if (data[field] !== undefined && data[field] !== null) {
+      row[colMap[field]] = sanitizeSheetCell(data[field]);
+    }
+  });
+
+  sheet.getRange(rowIdx, 1, 1, headers.length).setValues([sanitizeSheetRow(row)]);
+
+  // Build response object
+  var emp = {};
+  headers.forEach(function (h, i) {
+    if (h !== 'password') emp[h] = row[i];
+  });
+
+  return jsonResponse(true, emp, 'Employee updated successfully.');
+}
+
+/**
+ * Soft-delete: set the employee's status to 'inactive'.
+ */
+function handleDeleteEmployee(data) {
+  if (!data.id) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  if (data.id === 'EMP001') {
+    return jsonResponse(false, null, 'Cannot delete the primary administrator account.');
+  }
+
+  var sheet = getSheet('Employees');
+  var rowIdx = findRowIndex(sheet, 1, data.id);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Employee not found.');
+  }
+
+  // Permanently delete the employee row from Google Sheets
+  sheet.deleteRow(rowIdx);
+
+  return jsonResponse(true, { id: data.id }, 'Employee permanently deleted.');
+}
+
+/**
+ * Get a single employee's profile (no password).
+ */
+function handleGetProfile(data) {
+  if (!data.empId && !data.id) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  var empId = data.empId || data.id;
+  var sheet = getSheet('Employees');
+  var rows = sheetDataToObjects(sheet);
+
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].id === empId) {
+      return jsonResponse(true, stripPassword(rows[i]), 'Profile retrieved.');
+    }
+  }
+
+  return jsonResponse(false, null, 'Employee not found.');
+}
+
+/**
+ * Change an employee's password after verifying the old one.
+ */
+function handleChangePassword(data) {
+  if (!data.empId || !data.oldPassword || !data.newPassword) {
+    return jsonResponse(false, null, 'empId, oldPassword, and newPassword are required.');
+  }
+
+  // Enforce strong password complexity policy (Phase 4)
+  var newPw = String(data.newPassword);
+  if (newPw.length < 8 || !/[A-Za-z]/.test(newPw) || !/[0-9]/.test(newPw)) {
+    return jsonResponse(false, null, 'New password must be at least 8 characters long and contain both letters and numbers.');
+  }
+
+  var sheet = getSheet('Employees');
+  var rowIdx = findRowIndex(sheet, 1, data.empId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Employee not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var pwCol = headers.indexOf('password') + 1;
+  var currentHash = String(sheet.getRange(rowIdx, pwCol).getValue());
+  var isMatch = (currentHash === hashPassword(data.oldPassword)) ||
+                (currentHash === legacyHashPassword(data.oldPassword)) ||
+                (currentHash === data.oldPassword);
+
+  if (!isMatch) {
+    return jsonResponse(false, null, 'Current password is incorrect.');
+  }
+
+  // Update with cryptographic salted SHA-256 hash
+  sheet.getRange(rowIdx, pwCol).setValue(hashPassword(newPw));
+
+  return jsonResponse(true, null, 'Password changed successfully.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ATTENDANCE
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Safely migrate existing Attendance sheets to include location audit columns.
+ */
+function ensureAttendanceLocationColumns(sheet) {
+  if (!sheet) return {};
+  var requiredCols = [
+    'checkInAccuracy', 'checkInClassification', 'checkInGpsTime', 'checkInServerTime', 'checkInVerification',
+    'checkOutAccuracy', 'checkOutClassification', 'checkOutGpsTime', 'checkOutServerTime', 'checkOutVerification'
+  ];
+  var lastCol = sheet.getLastColumn();
+  var headers = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+  requiredCols.forEach(function (colName) {
+    if (headers.indexOf(colName) === -1) {
+      lastCol += 1;
+      sheet.getRange(1, lastCol).setValue(colName).setFontWeight('bold');
+      headers.push(colName);
+    }
+  });
+  var map = {};
+  headers.forEach(function (h, i) { map[h] = i; });
+  return map;
+}
+
+/**
+ * Haversine distance in meters between two WGS-84 coordinates.
+ */
+function calculateHaversineMeters(lat1, lng1, lat2, lng2) {
+  var R = 6371000;
+  var toRad = function (d) { return (d * Math.PI) / 180; };
+  var dLat = toRad(lat2 - lat1);
+  var dLng = toRad(lng2 - lng1);
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Server-side location validation, geofence, anti-jump, and policy enforcement.
+ * Never trusts frontend "verified" booleans.
+ */
+function validateAttendanceLocation(data, empWorkMode, settings, priorCheckIn) {
+  var allowedClasses = ['GPS_VERIFIED', 'BROWSER_LOCATION', 'IP_ESTIMATED', 'USER_SELECTED', 'LOCATION_UNAVAILABLE'];
+  var classification = allowedClasses.indexOf(data.classification) !== -1 ? data.classification : 'LOCATION_UNAVAILABLE';
+
+  var rawLat = data.lat;
+  var rawLng = data.lng;
+  var hasRawLat = rawLat !== undefined && rawLat !== null && String(rawLat).trim() !== '';
+  var hasRawLng = rawLng !== undefined && rawLng !== null && String(rawLng).trim() !== '';
+  var lat = hasRawLat ? Number(rawLat) : null;
+  var lng = hasRawLng ? Number(rawLng) : null;
+
+  var validCoords = (
+    lat !== null && lng !== null &&
+    !isNaN(lat) && !isNaN(lng) &&
+    isFinite(lat) && isFinite(lng) &&
+    lat >= -90 && lat <= 90 &&
+    lng >= -180 && lng <= 180 &&
+    !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6)
+  );
+
+  if ((hasRawLat || hasRawLng) && !validCoords) {
+    return { valid: false, message: 'Invalid GPS coordinates submitted.' };
+  }
+  if (!validCoords) {
+    classification = 'LOCATION_UNAVAILABLE';
+  }
+
+  var rawAcc = data.accuracy;
+  var hasAcc = rawAcc !== undefined && rawAcc !== null && String(rawAcc).trim() !== '';
+  var accuracy = (hasAcc && !isNaN(Number(rawAcc)) && Number(rawAcc) > 0) ? Number(rawAcc) : null;
+
+  var acceptableMax = Number(settings.gpsAcceptableMeters) > 0 ? Number(settings.gpsAcceptableMeters) : 50;
+  var allowUnverified = (settings.allowUnverifiedGps === undefined || settings.allowUnverifiedGps === '')
+    ? true
+    : String(settings.allowUnverifiedGps).toLowerCase() === 'true';
+  var allowManual = (settings.allowManualSelection === undefined || settings.allowManualSelection === '')
+    ? allowUnverified
+    : String(settings.allowManualSelection).toLowerCase() === 'true';
+
+  // Authoritative recomputation of GPS_VERIFIED status (frontend flags ignored)
+  if (classification === 'GPS_VERIFIED' && (!validCoords || accuracy === null || accuracy > acceptableMax)) {
+    classification = validCoords ? 'BROWSER_LOCATION' : 'LOCATION_UNAVAILABLE';
+  }
+
+  // Reject stale or future-dated browser GPS timestamps (>15m old or >10m future)
+  if (data.gpsTimestamp && (classification === 'GPS_VERIFIED' || classification === 'BROWSER_LOCATION')) {
+    var gpsMs = new Date(data.gpsTimestamp).getTime();
+    if (!isNaN(gpsMs)) {
+      var skewMs = new Date().getTime() - gpsMs;
+      if (skewMs < -10 * 60 * 1000 || skewMs > 15 * 60 * 1000) {
+        return { valid: false, message: 'Stale or invalid GPS timestamp. Please capture a fresh location.' };
+      }
+    }
+  }
+
+  var verificationStatus = 'Verified';
+  if (classification !== 'GPS_VERIFIED') {
+    var manualAllowed = (classification === 'USER_SELECTED' && allowManual);
+    if (!allowUnverified && !manualAllowed) {
+      return {
+        valid: false,
+        message: 'Attendance rejected: Verified GPS location (<= ' + acceptableMax + 'm accuracy) is required.'
+      };
+    }
+    verificationStatus = 'Unverified (Exception)';
+  }
+
+  // Office geofence check for non-remote staff when configured
+  var offLat = Number(settings.officeLat);
+  var offLng = Number(settings.officeLng);
+  var offRad = Number(settings.officeRadiusMeters) || 0;
+  if (validCoords && empWorkMode !== 'remote' && !isNaN(offLat) && !isNaN(offLng) && Math.abs(offLat) > 1e-6 && offRad > 0) {
+    var distMeters = calculateHaversineMeters(lat, lng, offLat, offLng);
+    if (distMeters > offRad) {
+      if (settings.geofenceMode === 'enforce' && !allowUnverified) {
+        return { valid: false, message: 'Outside office geofence (' + Math.round(distMeters) + 'm away; allowed radius: ' + Math.round(offRad) + 'm).' };
+      }
+      verificationStatus = 'Flagged (Outside Geofence)';
+    }
+  }
+
+  // Suspicious velocity jump detection between Check-In and Check-Out
+  if (priorCheckIn && validCoords && priorCheckIn.checkInLat && priorCheckIn.checkInLng) {
+    var inLat = Number(priorCheckIn.checkInLat);
+    var inLng = Number(priorCheckIn.checkInLng);
+    if (!isNaN(inLat) && !isNaN(inLng) && Math.abs(inLat) > 1e-6) {
+      var jumpDist = calculateHaversineMeters(inLat, inLng, lat, lng);
+      var inTimeMs = priorCheckIn.checkInServerTime ? new Date(priorCheckIn.checkInServerTime).getTime() : NaN;
+      var elapsedHrs = (!isNaN(inTimeMs))
+        ? Math.max(0.01, (new Date().getTime() - inTimeMs) / 3600000)
+        : 1.0;
+      var impliedKmh = (jumpDist / 1000) / elapsedHrs;
+      var maxKmh = Number(settings.maxJumpSpeedKmh) > 0 ? Number(settings.maxJumpSpeedKmh) : 150;
+      if (jumpDist > 5000 && impliedKmh > maxKmh) {
+        verificationStatus = 'Flagged (Suspicious Jump)';
+      }
+    }
+  }
+
+  return {
+    valid: true,
+    lat: validCoords ? lat : '',
+    lng: validCoords ? lng : '',
+    accuracy: accuracy !== null ? Math.round(accuracy) : '',
+    classification: classification,
+    gpsTimestamp: data.gpsTimestamp || '',
+    serverTimestamp: new Date().toISOString(),
+    verificationStatus: verificationStatus
+  };
+}
+
+/**
+ * Record a check-in for today.
+ */
+function handleCheckIn(data) {
+  if (!data.empId) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  var sheet = getSheet('Attendance');
+  var attColMap = ensureAttendanceLocationColumns(sheet);
+  var today = getTodayDateString();
+
+  // ── Check for duplicate check-in ──
+  var rows = sheetDataToObjects(sheet);
+  for (var i = 0; i < rows.length; i++) {
+    var rDate = normalizeDateString(rows[i].date);
+    if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
+      return jsonResponse(false, null, 'You have already checked in today.');
+    }
+  }
+
+  // ── Determine Employee Work Mode & Settings ──
+  var settings = getSettingsObject();
+  var empWorkMode = 'onsite';
+  try {
+    var empSheet = getSheet('Employees');
+    var empRows = sheetDataToObjects(empSheet);
+    var empObj = empRows.find(function (e) { return String(e.id) === String(data.empId); });
+    if (empObj) {
+      if (empObj.workMode) {
+        empWorkMode = String(empObj.workMode).toLowerCase().trim();
+      } else {
+        var rLower = String(empObj.role || '').toLowerCase();
+        if (rLower === 'intern' || rLower === 'trainee' || rLower === 'student') {
+          empWorkMode = 'intern';
+        }
+      }
+    }
+  } catch (e) {}
+
+  // ── Validate coordinates, accuracy thresholds, geofence & policy on backend ──
+  var locCheck = validateAttendanceLocation(data, empWorkMode, settings, null);
+  if (!locCheck.valid) {
+    return jsonResponse(false, null, locCheck.message);
+  }
+
+  // ── Save photo to Drive ──
+  var photoUrl = '';
+  if (data.photoBase64) {
+    photoUrl = savePhotoToDrive(data.photoBase64, 'checkin_' + data.empId + '_' + today);
+  }
+
+  // ── Determine status (Present / Late) based on Employee Work Mode ──
+  var now = new Date();
+  var status = 'Present';
+
+  var timeStr = settings.officeStartTime;
+  var thresholdRaw = settings.lateThreshold;
+  if (empWorkMode === 'remote') {
+    timeStr = settings.remoteStartTime || settings.officeStartTime;
+    thresholdRaw = settings.remoteLateThreshold !== undefined ? settings.remoteLateThreshold : settings.lateThreshold;
+  } else if (empWorkMode === 'hybrid') {
+    timeStr = settings.hybridStartTime || settings.officeStartTime;
+    thresholdRaw = settings.hybridLateThreshold !== undefined ? settings.hybridLateThreshold : settings.lateThreshold;
+  } else if (empWorkMode === 'intern') {
+    timeStr = settings.internStartTime || settings.officeStartTime;
+    thresholdRaw = settings.internLateThreshold !== undefined ? settings.internLateThreshold : settings.lateThreshold;
+  }
+
+  if (timeStr instanceof Date) {
+    timeStr = Utilities.formatDate(timeStr, Session.getScriptTimeZone(), 'HH:mm');
+  }
+  var startParts = String(timeStr || '09:00').split(':');
+  var startMinutes = parseInt(startParts[0], 10) * 60 + parseInt(startParts[1], 10);
+  var threshold = parseInt(thresholdRaw || '15', 10);
+  var currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+  if (currentMinutes > startMinutes + threshold) {
+    status = 'Late';
+  }
+
+  var recordId = getNextId(sheet, 'ATT');
+  var currentTime = getCurrentTimeString();
+  var safeAddr = data.address || (locCheck.lat !== '' ? (locCheck.lat + ', ' + locCheck.lng) : 'Location unavailable');
+
+  var totalCols = sheet.getLastColumn();
+  var newRow = [];
+  for (var c = 0; c < totalCols; c++) newRow.push('');
+  var setCol = function (name, val) {
+    if (attColMap[name] !== undefined) newRow[attColMap[name]] = val;
+  };
+  setCol('recordId', recordId);
+  setCol('empId', data.empId);
+  setCol('date', today);
+  setCol('checkInTime', currentTime);
+  setCol('checkInPhotoUrl', photoUrl);
+  setCol('checkInLat', locCheck.lat);
+  setCol('checkInLng', locCheck.lng);
+  setCol('checkInAddress', safeAddr);
+  setCol('status', status);
+  setCol('checkInAccuracy', locCheck.accuracy);
+  setCol('checkInClassification', locCheck.classification);
+  setCol('checkInGpsTime', locCheck.gpsTimestamp);
+  setCol('checkInServerTime', locCheck.serverTimestamp);
+  setCol('checkInVerification', locCheck.verificationStatus);
+
+  sheet.appendRow(sanitizeSheetRow(newRow));
+
+  var record = {
+    recordId: recordId,
+    empId: data.empId,
+    date: today,
+    checkInTime: currentTime,
+    checkInPhotoUrl: photoUrl,
+    checkInLat: locCheck.lat,
+    checkInLng: locCheck.lng,
+    checkInAddress: safeAddr,
+    checkInAccuracy: locCheck.accuracy,
+    checkInClassification: locCheck.classification,
+    checkInGpsTime: locCheck.gpsTimestamp,
+    checkInServerTime: locCheck.serverTimestamp,
+    checkInVerification: locCheck.verificationStatus,
+    status: status
+  };
+
+  return jsonResponse(true, record, 'Checked in successfully. Status: ' + status);
+}
+
+/**
+ * Record a check-out for today.
+ */
+function handleCheckOut(data) {
+  if (!data.empId) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  var sheet = getSheet('Attendance');
+  var colMap = ensureAttendanceLocationColumns(sheet);
+  var today = getTodayDateString();
+
+  // ── Find today's record ──
+  var allData = sheet.getDataRange().getValues();
+  var targetRow = -1;
+  for (var r = 1; r < allData.length; r++) { // skip header
+    var cellDate = normalizeDateString(allData[r][colMap['date']]);
+    if (String(allData[r][colMap['empId']]).trim() === String(data.empId).trim() && cellDate === today) {
+      targetRow = r + 1; // 1-based for Sheet API
+      break;
+    }
+  }
+
+  if (targetRow === -1) {
+    return jsonResponse(false, null, 'No check-in record found for today.');
+  }
+
+  // Already checked out?
+  var existingCheckOut = allData[targetRow - 1][colMap['checkOutTime']];
+  if (existingCheckOut && String(existingCheckOut).trim() !== '') {
+    return jsonResponse(false, null, 'You have already checked out today.');
+  }
+
+  // Look up employee workMode and settings for validation
+  var settings = getSettingsObject();
+  var empWorkMode = 'onsite';
+  try {
+    var empSheet = getSheet('Employees');
+    var empRows = sheetDataToObjects(empSheet);
+    var empObj = empRows.find(function (e) { return String(e.id) === String(data.empId); });
+    if (empObj && empObj.workMode) empWorkMode = String(empObj.workMode).toLowerCase().trim();
+  } catch (e) {}
+
+  var priorCheckIn = {
+    checkInLat: colMap['checkInLat'] !== undefined ? allData[targetRow - 1][colMap['checkInLat']] : '',
+    checkInLng: colMap['checkInLng'] !== undefined ? allData[targetRow - 1][colMap['checkInLng']] : '',
+    checkInServerTime: colMap['checkInServerTime'] !== undefined ? allData[targetRow - 1][colMap['checkInServerTime']] : ''
+  };
+  var locCheck = validateAttendanceLocation(data, empWorkMode, settings, priorCheckIn);
+  if (!locCheck.valid) {
+    return jsonResponse(false, null, locCheck.message);
+  }
+
+  // ── Save photo ──
+  var photoUrl = '';
+  if (data.photoBase64) {
+    photoUrl = savePhotoToDrive(data.photoBase64, 'checkout_' + data.empId + '_' + today);
+  }
+
+  var checkOutTime = getCurrentTimeString();
+
+  // ── Calculate total hours ──
+  var checkInTime = allData[targetRow - 1][colMap['checkInTime']];
+  var totalHours = calculateTotalHours(checkInTime, checkOutTime);
+  var safeAddr = data.address || (locCheck.lat !== '' ? (locCheck.lat + ', ' + locCheck.lng) : 'Location unavailable');
+
+  // ── Update the row safely against formula injection ──
+  var writeCol = function (name, val) {
+    if (colMap[name] !== undefined) {
+      sheet.getRange(targetRow, colMap[name] + 1).setValue(sanitizeSheetCell(val));
+    }
+  };
+  writeCol('checkOutTime', checkOutTime);
+  writeCol('checkOutPhotoUrl', photoUrl);
+  writeCol('checkOutLat', locCheck.lat);
+  writeCol('checkOutLng', locCheck.lng);
+  writeCol('checkOutAddress', safeAddr);
+  writeCol('totalHours', totalHours);
+  writeCol('checkOutAccuracy', locCheck.accuracy);
+  writeCol('checkOutClassification', locCheck.classification);
+  writeCol('checkOutGpsTime', locCheck.gpsTimestamp);
+  writeCol('checkOutServerTime', locCheck.serverTimestamp);
+  writeCol('checkOutVerification', locCheck.verificationStatus);
+
+  var record = {
+    recordId: allData[targetRow - 1][colMap['recordId']],
+    empId: data.empId,
+    date: today,
+    checkInTime: checkInTime,
+    checkOutTime: checkOutTime,
+    checkOutPhotoUrl: photoUrl,
+    checkOutLat: locCheck.lat,
+    checkOutLng: locCheck.lng,
+    checkOutAddress: safeAddr,
+    checkOutAccuracy: locCheck.accuracy,
+    checkOutClassification: locCheck.classification,
+    checkOutGpsTime: locCheck.gpsTimestamp,
+    checkOutServerTime: locCheck.serverTimestamp,
+    checkOutVerification: locCheck.verificationStatus,
+    totalHours: totalHours,
+    status: allData[targetRow - 1][colMap['status']]
+  };
+
+  return jsonResponse(true, record, 'Checked out successfully. Total hours: ' + totalHours);
+}
+
+/**
+ * Get today's attendance record for a specific employee.
+ */
+function handleGetTodayAttendance(data) {
+  if (!data.empId) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  var sheet = getSheet('Attendance');
+  var today = getTodayDateString();
+  var rows = sheetDataToObjects(sheet);
+
+  for (var i = 0; i < rows.length; i++) {
+    var rDate = normalizeDateString(rows[i].date);
+    if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
+      return jsonResponse(true, rows[i], 'Today\'s record found.');
+    }
+  }
+
+  return jsonResponse(true, null, 'No attendance record for today.');
+}
+
+/**
+ * Get attendance records for an employee filtered by month/year.
+ */
+function handleGetAttendance(data) {
+  if (!data.empId) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  var sheet = getSheet('Attendance');
+  var rows = sheetDataToObjects(sheet);
+
+  var month = data.month; // 1-12
+  var year = data.year;
+
+  var filtered = rows.filter(function (r) {
+    if (r.empId !== data.empId) return false;
+    if (month && year) {
+      if (!r.date) return false;
+      var parts = String(r.date).split('-');
+      if (parts.length < 2) return false;
+      return parseInt(parts[0], 10) === parseInt(year, 10) &&
+             parseInt(parts[1], 10) === parseInt(month, 10);
+    }
+    return true;
+  });
+
+  return jsonResponse(true, filtered, 'Attendance records retrieved.');
+}
+
+/**
+ * Get ALL attendance records for a specific date (admin view).
+ */
+function handleGetAllAttendance(data) {
+  var targetDate = data.date || getTodayDateString();
+
+  var sheet = getSheet('Attendance');
+  var rows = sheetDataToObjects(sheet);
+
+  var filtered = rows.filter(function (r) {
+    return r.date === targetDate;
+  });
+
+  // Enrich with employee details (name, department, role)
+  var empSheet = getSheet('Employees');
+  var allEmps = sheetDataToObjects(empSheet);
+  var empMap = {};
+  allEmps.forEach(function (e) { empMap[e.id] = e; });
+
+  filtered.forEach(function (r) {
+    var emp = empMap[r.empId];
+    if (emp) {
+      r.name = emp.name;
+      r.department = emp.department;
+      r.role = emp.role;
+    }
+  });
+
+  return jsonResponse(true, filtered, 'Attendance for ' + targetDate + ' retrieved.');
+}
+
+/**
+ * Calculate attendance ratios for each active employee for a given month/year.
+ */
+function handleGetAttendanceRatios(data) {
+  var month = parseInt(data.month || (new Date().getMonth() + 1), 10);
+  var year = parseInt(data.year || new Date().getFullYear(), 10);
+
+  // ── Get active employees ──
+  var empSheet = getSheet('Employees');
+  var employees = sheetDataToObjects(empSheet).filter(function (e) {
+    return e.status === 'active';
+  });
+
+  // ── Count working days (Mon–Fri) in the month ──
+  var workingDays = countWorkingDays(year, month);
+
+  // ── Load attendance & leave data for the month ──
+  var attSheet = getSheet('Attendance');
+  var attRows = sheetDataToObjects(attSheet);
+
+  var leaveSheet = getSheet('LeaveRequests');
+  var leaveRows = sheetDataToObjects(leaveSheet);
+
+  var ratios = employees.map(function (emp) {
+    var present = 0;
+    var late = 0;
+    var leaveDays = 0;
+
+    // Count attendance records
+    attRows.forEach(function (a) {
+      if (a.empId !== emp.id || !a.date) return;
+      var parts = String(a.date).split('-');
+      if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
+        if (a.status === 'Present') present++;
+        else if (a.status === 'Late') late++;
+      }
+    });
+
+    // Count approved leaves
+    leaveRows.forEach(function (l) {
+      if (l.empId !== emp.id || l.status !== 'Approved' || !l.date) return;
+      var parts = String(l.date).split('-');
+      if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
+        leaveDays++;
+      }
+    });
+
+    var absent = workingDays - present - late - leaveDays;
+    if (absent < 0) absent = 0;
+
+    var ratio = workingDays > 0
+      ? Math.round(((present + late) / workingDays) * 10000) / 100
+      : 0;
+
+    return {
+      empId: emp.id,
+      name: emp.name,
+      department: emp.department,
+      workingDays: workingDays,
+      present: present,
+      late: late,
+      absent: absent,
+      leaveDays: leaveDays,
+      ratio: ratio
+    };
+  });
+
+  return jsonResponse(true, ratios, 'Attendance ratios calculated.');
+}
+
+/**
+ * Dashboard summary: today's totals + today's attendance records.
+ */
+function handleGetDashboardStats() {
+  var today = getTodayDateString();
+
+  // Total active employees
+  var empSheet = getSheet('Employees');
+  var employees = sheetDataToObjects(empSheet).filter(function (e) {
+    return e.status === 'active';
+  });
+  var totalEmployees = employees.length;
+
+  // Today's attendance
+  var attSheet = getSheet('Attendance');
+  var attRows = sheetDataToObjects(attSheet);
+  var todayRecords = attRows.filter(function (a) {
+    return String(a.date || '').trim() === String(today).trim();
+  });
+
+  // Map employee details (name, department, role) to today's attendance records
+  var allEmps = sheetDataToObjects(empSheet);
+  var empMap = {};
+  allEmps.forEach(function (e) { empMap[e.id] = e; });
+
+  var presentCount = 0;
+  var lateCount = 0;
+  todayRecords.forEach(function (r) {
+    var emp = empMap[r.empId];
+    if (emp) {
+      r.name = emp.name;
+      r.department = emp.department;
+      r.role = emp.role;
+    }
+    if (r.status === 'Present') presentCount++;
+    else if (r.status === 'Late') lateCount++;
+  });
+
+  // Today's approved leaves
+  var leaveSheet = getSheet('LeaveRequests');
+  var leaveRows = sheetDataToObjects(leaveSheet);
+  var onLeave = leaveRows.filter(function (l) {
+    var lDate = String(l.date || '').trim();
+    var lStatus = String(l.status || '').trim().toLowerCase();
+    return lDate === String(today).trim() && lStatus === 'approved';
+  }).length;
+
+  var absent = totalEmployees - presentCount - lateCount - onLeave;
+  if (absent < 0) absent = 0;
+
+  var stats = {
+    totalEmployees: totalEmployees,
+    present: presentCount,
+    late: lateCount,
+    absent: absent,
+    onLeave: onLeave,
+    todayRecords: todayRecords
+  };
+
+  return jsonResponse(true, stats, 'Dashboard stats retrieved.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  LEAVE MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Submit a new leave request (status = Pending).
+ */
+function handleSubmitLeave(data) {
+  if (!data.empId || !data.date || !data.reason) {
+    return jsonResponse(false, null, 'empId, date, and reason are required.');
+  }
+
+  var sheet = getSheet('LeaveRequests');
+  var requestId = getNextId(sheet, 'LR');
+  var dateStr = String(data.date).trim();
+  var reqAt = new Date().toISOString();
+
+  var row = [
+    requestId,
+    data.empId,
+    dateStr,
+    data.reason,
+    'Pending',
+    '',                            // adminNotes
+    reqAt,                         // requestedAt
+    ''                             // respondedAt
+  ];
+
+  sheet.appendRow(sanitizeSheetRow(row));
+
+  var leave = {
+    requestId: requestId,
+    empId: data.empId,
+    date: dateStr,
+    reason: data.reason,
+    status: 'Pending',
+    adminNotes: '',
+    requestedAt: reqAt
+  };
+
+  return jsonResponse(true, leave, 'Leave request submitted.');
+}
+
+/**
+ * Get leave requests for a specific employee.
+ */
+function handleGetLeaves(data) {
+  if (!data.empId) {
+    return jsonResponse(false, null, 'Employee ID is required.');
+  }
+
+  try {
+    var sheet = getSheet('LeaveRequests');
+    var rows = sheetDataToObjects(sheet) || [];
+
+    var filtered = rows.filter(function (r) {
+      return String(r.empId) === String(data.empId);
+    });
+
+    filtered.forEach(function (l) {
+      if (l.date instanceof Date) {
+        try {
+          l.date = Utilities.formatDate(l.date, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        } catch (e) {}
+      }
+    });
+
+    return jsonResponse(true, filtered, 'Leave requests retrieved.');
+  } catch (err) {
+    Logger.log('handleGetLeaves error: ' + err.toString());
+    return jsonResponse(true, [], 'No leave requests found.');
+  }
+}
+
+/**
+ * Get all leave requests with employee name joined.
+ */
+function handleGetAllLeaves() {
+  try {
+    var leaveSheet = getSheet('LeaveRequests');
+    if (!leaveSheet) {
+      return jsonResponse(true, [], 'No leave requests found.');
+    }
+    var leaves = sheetDataToObjects(leaveSheet) || [];
+
+    // Build a name lookup from Employees
+    var empSheet = getSheet('Employees');
+    var emps = empSheet ? (sheetDataToObjects(empSheet) || []) : [];
+    var nameMap = {};
+    emps.forEach(function (e) {
+      if (e && e.id) nameMap[e.id] = e.name;
+    });
+
+    leaves.forEach(function (l) {
+      if (!l) return;
+      var empName = (l.empId && nameMap[l.empId]) ? nameMap[l.empId] : (l.employeeName || l.name || 'Unknown');
+      l.employeeName = empName;
+      l.name = empName; // Support both .name and .employeeName
+      if (l.date instanceof Date) {
+        try {
+          l.date = Utilities.formatDate(l.date, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        } catch (e) {}
+      }
+    });
+
+    return jsonResponse(true, leaves, 'All leave requests retrieved.');
+  } catch (err) {
+    Logger.log('handleGetAllLeaves error: ' + err.toString());
+    return jsonResponse(true, [], 'Failed to load leaves: ' + err.toString());
+  }
+}
+
+/**
+ * Update a leave request's status and admin notes.
+ */
+function handleUpdateLeave(data) {
+  var reqId = data.requestId || data.leaveId;
+  if (!reqId || !data.status) {
+    return jsonResponse(false, null, 'requestId and status are required.');
+  }
+
+  var sheet = getSheet('LeaveRequests');
+  var rowIdx = findRowIndex(sheet, 1, reqId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Leave request not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; }); // 1-based cols
+
+  var notes = data.adminNotes !== undefined ? data.adminNotes : (data.notes || '');
+
+  if (colMap['status']) sheet.getRange(rowIdx, colMap['status']).setValue(sanitizeSheetCell(data.status));
+  if (colMap['adminNotes']) sheet.getRange(rowIdx, colMap['adminNotes']).setValue(sanitizeSheetCell(notes));
+  if (colMap['respondedAt']) sheet.getRange(rowIdx, colMap['respondedAt']).setValue(new Date().toISOString());
+
+  return jsonResponse(true, {
+    requestId: reqId,
+    status: data.status,
+    adminNotes: notes
+  }, 'Leave request updated.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SETTINGS
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Return all settings as a key-value object.
+ */
+function handleGetSettings() {
+  var obj = getSettingsObject();
+  return jsonResponse(true, obj, 'Settings retrieved.');
+}
+
+/**
+ * Update settings — data is a key-value map, e.g. { officeStartTime: "09:30" }.
+ */
+function handleUpdateSettings(data) {
+  var sheet = getSheet('Settings');
+  var allData = sheet.getDataRange().getValues();
+
+  var keys = Object.keys(data);
+  // Filter out internal metadata keys passed through the API router
+  var ignoreKeys = ['action', 'token', 'callerRole', 'callerId', '_auth', 'data'];
+  keys = keys.filter(function (k) { return ignoreKeys.indexOf(k) === -1; });
+
+  keys.forEach(function (key) {
+    var found = false;
+    for (var r = 1; r < allData.length; r++) {
+      if (allData[r][0] === key) {
+        sheet.getRange(r + 1, 2).setValue(data[key]); // 1-based row
+        found = true;
+        break;
+      }
+    }
+    // If the key doesn't exist yet, append it
+    if (!found) {
+      sheet.appendRow([key, data[key]]);
+    }
+  });
+
+  return jsonResponse(true, null, 'Settings updated successfully.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  DRIVE PHOTO STORAGE
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Save a base64-encoded image to Google Drive and return its shareable URL.
+ *
+ * Folder structure: My Drive / TechythroneAttendance / yyyy-MM-dd / <file>.jpg
+ */
+function savePhotoToDrive(base64Data, fileName) {
+  if (!base64Data || typeof base64Data !== 'string') return '';
+  try {
+    var raw = base64Data;
+    var mimeType = 'image/jpeg';
+    var fileExt = '.jpg';
+
+    // 1. Strict MIME Type Validation (Phase 8: File Upload Security)
+    if (raw.indexOf(',') !== -1) {
+      var prefix = raw.split(',')[0].toLowerCase();
+      if (prefix.indexOf('image/png') !== -1) {
+        mimeType = 'image/png';
+        fileExt = '.png';
+      } else if (prefix.indexOf('image/jpeg') !== -1 || prefix.indexOf('image/jpg') !== -1) {
+        mimeType = 'image/jpeg';
+        fileExt = '.jpg';
+      } else if (prefix.indexOf('image/webp') !== -1) {
+        mimeType = 'image/webp';
+        fileExt = '.webp';
+      } else {
+        Logger.log('Security violation: Rejected unsupported file upload MIME: ' + prefix);
+        return '';
+      }
+      raw = raw.split(',')[1];
+    }
+
+    var decoded = Utilities.base64Decode(raw);
+
+    // 2. Strict File Size Limit (Max 5MB)
+    if (!decoded || decoded.length === 0 || decoded.length > 5 * 1024 * 1024) {
+      Logger.log('Rejected file upload: invalid size (' + (decoded ? decoded.length : 0) + ' bytes)');
+      return '';
+    }
+
+    // 3. File Signature / Magic Bytes Verification (Phase 8)
+    // JPEG: 0xFF, 0xD8, 0xFF (signed: -1, -40, -1)
+    // PNG: 0x89, 0x50, 0x4E, 0x47 (signed: -119, 80, 78, 71)
+    // WEBP: 'RIFF' (0x52, 0x49, 0x46, 0x46)
+    var b0 = decoded[0] < 0 ? decoded[0] + 256 : decoded[0];
+    var b1 = decoded[1] < 0 ? decoded[1] + 256 : decoded[1];
+    var b2 = decoded[2] < 0 ? decoded[2] + 256 : decoded[2];
+    var b3 = decoded.length > 3 ? (decoded[3] < 0 ? decoded[3] + 256 : decoded[3]) : 0;
+
+    var isJpeg = (b0 === 0xFF && b1 === 0xD8 && b2 === 0xFF);
+    var isPng = (b0 === 0x89 && b1 === 0x50 && b2 === 0x4E && b3 === 0x47);
+    var isWebp = (b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46);
+
+    if (!isJpeg && !isPng && !isWebp) {
+      Logger.log('Security violation: File signature mismatch. Detected bytes: ' + [b0, b1, b2, b3].join(','));
+      return '';
+    }
+
+    // 4. Safe server-side randomized filename to prevent directory traversal
+    var safeFileName = 'photo_' + Utilities.getUuid() + fileExt;
+    var blob = Utilities.newBlob(decoded, mimeType, safeFileName);
+
+    // ── Get or create the root folder ──
+    var rootFolders = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
+    var rootFolder;
+    if (rootFolders.hasNext()) {
+      rootFolder = rootFolders.next();
+    } else {
+      rootFolder = DriveApp.createFolder(DRIVE_FOLDER_NAME);
+    }
+
+    // ── Get or create today's date subfolder ──
+    var today = getTodayDateString();
+    var dateFolders = rootFolder.getFoldersByName(today);
+    var dateFolder;
+    if (dateFolders.hasNext()) {
+      dateFolder = dateFolders.next();
+    } else {
+      dateFolder = rootFolder.createFolder(today);
+    }
+
+    // ── Save file ──
+    var file = dateFolder.createFile(blob);
+
+    // ── Make viewable by anyone with the link ──
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+    // Return a direct thumbnail-embeddable Google Drive URL
+    return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1000';
+  } catch (err) {
+    Logger.log('savePhotoToDrive error: ' + err.toString());
+    return '';
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UTILITY FUNCTIONS
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Open a named sheet from the configured spreadsheet.
+ */
+function getSheet(name) {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    setupSheets();
+    sheet = ss.getSheetByName(name);
+  }
+  return sheet;
+}
+
+/**
+ * Generate the next sequential ID for a sheet.
+ * Reads the last row's first column, extracts the numeric part,
+ * increments it, and pads with leading zeros.
+ *
+ * Example output: EMP003, ATT00042, LR00007
+ */
+function getNextId(sheet, prefix) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    // Only the header exists — start at 1
+    var padLen = (prefix === 'EMP') ? 3 : 5;
+    return prefix + padNumber(1, padLen);
+  }
+
+  var lastId = sheet.getRange(lastRow, 1).getValue().toString();
+  var numPart = lastId.replace(prefix, '');
+  var nextNum = parseInt(numPart, 10) + 1;
+  return prefix + padNumber(nextNum, numPart.length);
+}
+
+/**
+ * Pad a number with leading zeros to reach the given length.
+ */
+function padNumber(num, length) {
+  var s = num.toString();
+  while (s.length < length) s = '0' + s;
+  return s;
+}
+
+/**
+ * Search a column for a value and return the 1-based row index, or -1.
+ */
+function findRowIndex(sheet, colIndex, value) {
+  var data = sheet.getDataRange().getValues();
+  for (var r = 1; r < data.length; r++) { // skip header
+    if (data[r][colIndex - 1].toString() === value.toString()) {
+      return r + 1; // 1-based
+    }
+  }
+  return -1;
+}
+
+/**
+ * Convert all sheet rows to an array of objects keyed by header names.
+ */
+function sheetDataToObjects(sheet) {
+  var data = sheet.getDataRange().getValues();
+  if (data.length <= 1) return []; // only header or empty
+
+  var headers = data[0];
+  var result = [];
+  for (var r = 1; r < data.length; r++) {
+    var obj = {};
+    for (var c = 0; c < headers.length; c++) {
+      var val = data[r][c];
+      if (val instanceof Date) {
+        var hName = headers[c].toLowerCase();
+        if (hName.indexOf('time') !== -1) {
+          val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'hh:mm a');
+        } else {
+          val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        }
+      }
+      obj[headers[c]] = val;
+    }
+    result.push(obj);
+  }
+  return result;
+}
+
+/**
+ * Today's date as yyyy-MM-dd.
+ */
+function getTodayDateString() {
+  var d = new Date();
+  var yyyy = d.getFullYear();
+  var mm = ('0' + (d.getMonth() + 1)).slice(-2);
+  var dd = ('0' + d.getDate()).slice(-2);
+  return yyyy + '-' + mm + '-' + dd;
+}
+
+/**
+ * Current time as HH:mm:ss.
+ */
+function getCurrentTimeString() {
+  var d = new Date();
+  var hh = ('0' + d.getHours()).slice(-2);
+  var mm = ('0' + d.getMinutes()).slice(-2);
+  var ss = ('0' + d.getSeconds()).slice(-2);
+  return hh + ':' + mm + ':' + ss;
+}
+
+/**
+ * Safely parse any date value into "yyyy-MM-dd" without timezone shifts.
+ */
+function normalizeDateString(d) {
+  if (!d) return '';
+  if (d instanceof Date) {
+    var y = d.getFullYear();
+    var m = ('0' + (d.getMonth() + 1)).slice(-2);
+    var day = ('0' + d.getDate()).slice(-2);
+    return y + '-' + m + '-' + day;
+  }
+  var s = String(d).trim();
+  if (s.indexOf('T') !== -1) return s.split('T')[0];
+  return s;
+}
+
+/**
+ * Parse any time representation (Date, 24-hr, 12-hr AM/PM) into total minutes from midnight.
+ */
+function parseTimeToMinutes(timeVal) {
+  if (!timeVal) return null;
+  if (timeVal instanceof Date) {
+    return timeVal.getHours() * 60 + timeVal.getMinutes();
+  }
+  var s = String(timeVal).trim();
+  if (s.indexOf('T') !== -1 && s.indexOf('Z') !== -1) {
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return d.getHours() * 60 + d.getMinutes();
+    }
+  }
+  var isPM = /pm/i.test(s);
+  var isAM = /am/i.test(s);
+  var clean = s.replace(/[^0-9:]/g, '');
+  var parts = clean.split(':');
+  if (parts.length < 2) return null;
+  var h = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return null;
+
+  if (isPM && h < 12) h += 12;
+  if (isAM && h === 12) h = 0;
+
+  return h * 60 + m;
+}
+
+/**
+ * Calculate accurate working hours between check-in and check-out.
+ * Robust against 12-hr AM/PM strings, 24-hr strings, Date objects, and midnight wrap.
+ * Returns a string like "8.50" or "0.15".
+ */
+function calculateTotalHours(startTime, endTime) {
+  var startMins = parseTimeToMinutes(startTime);
+  var endMins = parseTimeToMinutes(endTime);
+  if (startMins === null || endMins === null) return '0.00';
+  var diff = endMins - startMins;
+  if (diff < 0) diff += 1440; // handle overnight shifts
+  return (diff / 60).toFixed(2);
+}
+
+/**
+ * Count working days (Monday–Friday) in a given month.
+ */
+function countWorkingDays(year, month) {
+  var count = 0;
+  var daysInMonth = new Date(year, month, 0).getDate(); // month is 1-based here
+  for (var d = 1; d <= daysInMonth; d++) {
+    var day = new Date(year, month - 1, d).getDay(); // 0=Sun, 6=Sat
+    if (day !== 0 && day !== 6) count++;
+  }
+  return count;
+}
+
+/**
+ * Read the Settings sheet into a simple key→value object.
+ */
+function getSettingsObject() {
+  var sheet = getSheet('Settings');
+  var data = sheet.getDataRange().getValues();
+  var obj = {};
+  for (var r = 1; r < data.length; r++) {
+    var val = data[r][1];
+    if (val instanceof Date) {
+      val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'HH:mm');
+    }
+    obj[data[r][0]] = val;
+  }
+  return obj;
+}
+
+/**
+ * Remove the password field from an employee object.
+ */
+function stripPassword(emp) {
+  var copy = {};
+  for (var key in emp) {
+    if (key !== 'password') {
+      copy[key] = emp[key];
+    }
+  }
+  return copy;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ROLES & PERMISSIONS MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Get all configured roles and their permissions.
+ */
+function handleGetRoles() {
+  var sheet = getSheet('Roles');
+  if (!sheet) {
+    return jsonResponse(true, [], 'No roles sheet found.');
+  }
+  var rows = sheetDataToObjects(sheet);
+  rows.forEach(function(r) {
+    if (typeof r.permissions === 'string') {
+      try {
+        r.permissions = JSON.parse(r.permissions);
+      } catch (e) {
+        r.permissions = [];
+      }
+    }
+  });
+  // Sort by hierarchy ascending (1: Super Admin down to 8: Trainee)
+  rows.sort(function(a, b) { return (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99); });
+  return jsonResponse(true, rows, 'Roles retrieved.');
+}
+
+/**
+ * Create a new custom role.
+ */
+function handleCreateRole(data) {
+  if (!data.roleName) {
+    return jsonResponse(false, null, 'Role Name is required.');
+  }
+
+  var callerAuth = data._auth || {};
+  var callerRole = callerAuth.role || '';
+  var callerTier = getRoleTier(callerRole);
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
+  var targetHierarchy = Number(data.hierarchy) || 8;
+
+  if (callerTier && targetHierarchy <= callerTier && !callerIsSuperAdmin) {
+    return jsonResponse(false, null, 'Hierarchy violation: You cannot create a role at or above your level.');
+  }
+  if (targetHierarchy < 2) {
+    return jsonResponse(false, null, 'Tier 1 is reserved exclusively for Super Admin.');
+  }
+
+  var roleId = (data.roleId || data.roleName).toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!roleId) return jsonResponse(false, null, 'Invalid role identifier.');
+
+  var sheet = getSheet('Roles');
+  var existingIdx = findRowIndex(sheet, 1, roleId);
+  if (existingIdx !== -1) {
+    return jsonResponse(false, null, 'A role with identifier "' + roleId + '" already exists.');
+  }
+
+  var row = [
+    roleId,
+    data.roleName.trim(),
+    targetHierarchy,
+    JSON.stringify(Array.isArray(data.permissions) ? data.permissions : ['dashboard']),
+    data.description || ''
+  ];
+  sheet.appendRow(sanitizeSheetRow(row));
+
+  return jsonResponse(true, { roleId: roleId, roleName: data.roleName.trim(), hierarchy: targetHierarchy }, 'Role created successfully.');
+}
+
+/**
+ * Update an existing role's name, hierarchy, or description.
+ */
+function handleUpdateRole(data) {
+  if (!data.roleId) return jsonResponse(false, null, 'roleId is required.');
+  if (data.roleId === 'superadmin') {
+    return jsonResponse(false, null, 'Super Admin role cannot be modified.');
+  }
+
+  var callerAuth = data._auth || {};
+  var callerRole = callerAuth.role || '';
+  var callerTier = getRoleTier(callerRole);
+  var currentTier = getRoleTier(data.roleId);
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
+
+  if (callerTier && currentTier <= callerTier && !callerIsSuperAdmin) {
+    return jsonResponse(false, null, 'Hierarchy violation: You cannot edit a role at or above your level.');
+  }
+
+  var sheet = getSheet('Roles');
+  var rowIdx = findRowIndex(sheet, 1, data.roleId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Role not found.');
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var nameCol = headers.indexOf('roleName') + 1;
+  var hCol = headers.indexOf('hierarchy') + 1;
+  var descCol = headers.indexOf('description') + 1;
+
+  if (data.roleName && nameCol > 0) {
+    sheet.getRange(rowIdx, nameCol).setValue(sanitizeSheetCell(data.roleName.trim()));
+  }
+  if (data.hierarchy && hCol > 0) {
+    var newH = Number(data.hierarchy);
+    if (!callerTier || newH > callerTier || callerIsSuperAdmin) {
+      sheet.getRange(rowIdx, hCol).setValue(newH);
+    }
+  }
+  if (data.description !== undefined && descCol > 0) {
+    sheet.getRange(rowIdx, descCol).setValue(sanitizeSheetCell(data.description.trim()));
+  }
+
+  return jsonResponse(true, { roleId: data.roleId, roleName: data.roleName }, 'Role updated successfully.');
+}
+
+/**
+ * Delete a custom role.
+ */
+function handleDeleteRole(data) {
+  if (!data.roleId) return jsonResponse(false, null, 'roleId is required.');
+  var coreRoles = ['superadmin', 'admin', 'trainee'];
+  if (coreRoles.indexOf(data.roleId) !== -1) {
+    return jsonResponse(false, null, 'Core system roles cannot be deleted.');
+  }
+
+  var callerAuth = data._auth || {};
+  var callerRole = callerAuth.role || '';
+  var callerTier = getRoleTier(callerRole);
+  var roleTier = getRoleTier(data.roleId);
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
+
+  if (callerTier && roleTier <= callerTier && !callerIsSuperAdmin) {
+    return jsonResponse(false, null, 'Hierarchy violation: You cannot delete a role at or above your level.');
+  }
+
+  var sheet = getSheet('Roles');
+  var targetId = String(data.roleId || '').trim();
+  var targetClean = targetId.toLowerCase().replace(/[\s_-]+/g, '');
+
+  var rowIdx = -1;
+  var dataRows = sheet.getDataRange().getValues();
+  for (var r = 1; r < dataRows.length; r++) {
+    var rawCell = String(dataRows[r][0] || '').trim();
+    var cleanCell = rawCell.toLowerCase().replace(/[\s_-]+/g, '');
+    if (rawCell === targetId || cleanCell === targetClean) {
+      rowIdx = r + 1;
+      break;
+    }
+  }
+
+  if (rowIdx !== -1) {
+    sheet.deleteRow(rowIdx);
+  }
+
+  return jsonResponse(true, { roleId: data.roleId }, 'Role deleted successfully.');
+}
+
+function getRoleTier(role) {
+  if (!role) return 99;
+  var clean = String(role).toLowerCase().replace(/[\s_-]+/g, '');
+  if (clean === 'student') return 8;
+  if (ROLE_TIERS[clean] !== undefined) return ROLE_TIERS[clean];
+  if (clean.indexOf('super') !== -1) return 1;
+  if (clean.indexOf('manager') !== -1) return 4;
+  if (clean.indexOf('branch') !== -1) return 5;
+  if (clean.indexOf('head') !== -1) return 3;
+  if (clean.indexOf('lead') !== -1) return 6;
+  if (clean.indexOf('instruct') !== -1) return 7;
+  if (clean.indexOf('admin') !== -1) return 2;
+  return 8;
+}
+
+/**
+ * Update permission module array for a specific role.
+ */
+function handleUpdateRolePermissions(data) {
+  if (!data.roleId || !Array.isArray(data.permissions)) {
+    return jsonResponse(false, null, 'roleId and permissions array are required.');
+  }
+  if (data.roleId === 'superadmin') {
+    return jsonResponse(false, null, 'Super Admin permissions are fixed and cannot be modified.');
+  }
+
+  var callerAuth = data._auth || {};
+  var callerRole = callerAuth.role || data.callerRole || '';
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
+
+  if (callerRole && !callerIsSuperAdmin) {
+    var callerTier = getRoleTier(callerRole);
+    var targetTier = getRoleTier(data.roleId);
+    if (callerTier && targetTier <= callerTier) {
+      return jsonResponse(false, null, 'Hierarchy violation: You cannot modify permissions for roles at or above your level.');
+    }
+
+    var sheetRoles = getSheet('Roles');
+    var callerRow = findRowIndex(sheetRoles, 1, callerRole);
+    if (callerRow !== -1) {
+      var rHeaders = sheetRoles.getRange(1, 1, 1, sheetRoles.getLastColumn()).getValues()[0];
+      var rPermCol = rHeaders.indexOf('permissions') + 1;
+      var rawPerms = sheetRoles.getRange(callerRow, rPermCol).getValue();
+      try {
+        var callerPerms = JSON.parse(rawPerms);
+        if (Array.isArray(callerPerms)) {
+          if (callerPerms.indexOf('system_configuration') === -1) {
+            return jsonResponse(false, null, 'Access Denied: Your role does not have System Configuration permission.');
+          }
+          for (var i = 0; i < data.permissions.length; i++) {
+            if (callerPerms.indexOf(data.permissions[i]) === -1) {
+              return jsonResponse(false, null, 'Permission ceiling violation: You cannot grant "' + data.permissions[i] + '" because your own role does not have this permission.');
+            }
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  var sheet = getSheet('Roles');
+  var rowIdx = findRowIndex(sheet, 1, data.roleId); // col 1 = roleId
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Role not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var permCol = headers.indexOf('permissions') + 1;
+  sheet.getRange(rowIdx, permCol).setValue(JSON.stringify(data.permissions));
+
+  return jsonResponse(true, { roleId: data.roleId, permissions: data.permissions }, 'Role permissions updated successfully.');
+}
+
+/**
+ * Assign / change role for a specific employee.
+ */
+function handleAssignUserRole(data) {
+  var empId = data.userId || data.empId;
+  var role = data.roleId || data.role;
+  if (!empId || !role) {
+    return jsonResponse(false, null, 'userId and role are required.');
+  }
+  if (empId === 'EMP001' && role !== 'superadmin') {
+    return jsonResponse(false, null, 'The primary administrator must remain Super Admin.');
+  }
+
+  var callerAuth = data._auth || {};
+  var callerRole = callerAuth.role || '';
+  var callerTier = getRoleTier(callerRole);
+  var targetRoleTier = getRoleTier(role);
+  var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
+
+  if (callerTier && targetRoleTier <= callerTier && !callerIsSuperAdmin) {
+    return jsonResponse(false, null, 'Hierarchy violation: You cannot assign users to a role at or above your level.');
+  }
+
+  var sheet = getSheet('Employees');
+  var rowIdx = findRowIndex(sheet, 1, empId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'User not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var roleCol = headers.indexOf('role') + 1;
+  sheet.getRange(rowIdx, roleCol).setValue(sanitizeSheetCell(role));
+
+  return jsonResponse(true, { id: empId, role: role }, 'User role updated successfully.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BRANCH MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Get all configured branches.
+ */
+function handleGetBranches() {
+  var sheet = getSheet('Branches');
+  if (!sheet) {
+    return jsonResponse(true, [], 'No branches sheet found.');
+  }
+  var rows = sheetDataToObjects(sheet);
+  return jsonResponse(true, rows, 'Branches retrieved.');
+}
+
+/**
+ * Add a new branch.
+ */
+function handleAddBranch(data) {
+  if (!data.name) {
+    return jsonResponse(false, null, 'Branch name is required.');
+  }
+
+  var sheet = getSheet('Branches');
+  var newId = getNextId(sheet, 'BR');
+  var row = [
+    newId,
+    data.name.trim(),
+    (data.code || '').trim().toUpperCase(),
+    data.status || 'active',
+    getTodayDateString()
+  ];
+  sheet.appendRow(sanitizeSheetRow(row));
+
+  var branch = {
+    branchId: newId,
+    branchName: data.name.trim(),
+    branchCode: (data.code || '').trim().toUpperCase(),
+    status: data.status || 'active',
+    createdAt: getTodayDateString()
+  };
+
+  return jsonResponse(true, branch, 'Branch created successfully.');
+}
+
+/**
+ * Toggle branch active / inactive status.
+ */
+function handleUpdateBranchStatus(data) {
+  var bId = data.branchId || data.id;
+  if (!bId || !data.status) {
+    return jsonResponse(false, null, 'branchId and status are required.');
+  }
+
+  var sheet = getSheet('Branches');
+  var rowIdx = findRowIndex(sheet, 1, bId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Branch not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var stCol = headers.indexOf('status') + 1;
+  sheet.getRange(rowIdx, stCol).setValue(data.status);
+
+  return jsonResponse(true, { branchId: bId, status: data.status }, 'Branch status updated.');
+}
+
+/**
+ * Delete a branch.
+ */
+function handleDeleteBranch(data) {
+  var bId = data.branchId || data.id;
+  if (!bId) {
+    return jsonResponse(false, null, 'branchId is required.');
+  }
+
+  var sheet = getSheet('Branches');
+  var rowIdx = findRowIndex(sheet, 1, bId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Branch not found.');
+  }
+
+  sheet.deleteRow(rowIdx);
+  return jsonResponse(true, { branchId: bId }, 'Branch deleted successfully.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ASSET MANAGEMENT
+// ═══════════════════════════════════════════════════════════
+
+function getOrCreateSheetWithHeaders(sheetName, headers) {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function handleGetAssetCategories() {
+  var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
+  if (sheet.getLastRow() <= 1) {
+    var defaultCats = [
+      ['CAT001', 'Laptop', '💻', 'Company laptops and notebooks'],
+      ['CAT002', 'Mobile Phone', '📱', 'Company-issued mobile phones'],
+      ['CAT003', 'SIM Card', '📶', 'Company SIM cards and cellular plans'],
+      ['CAT004', 'Software Subscription', '🔑', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
+      ['CAT005', 'Tablet', '📟', 'Company tablets and iPads'],
+      ['CAT006', 'Monitor', '🖥️', 'External monitors and displays'],
+      ['CAT007', 'Accessories', '🎧', 'Keyboards, mice, headsets, adapters'],
+      ['CAT008', 'ID Card / Access', '🪪', 'Security access cards and badges'],
+      ['CAT009', 'Other', '📦', 'Miscellaneous organizational assets']
+    ];
+    defaultCats.forEach(function(c) { sheet.appendRow(c); });
+  }
+  var rows = sheetDataToObjects(sheet);
+  return jsonResponse(true, rows, 'Categories retrieved.');
+}
+
+function handleAddAssetCategory(data) {
+  if (!data.name) return jsonResponse(false, null, 'Category name is required.');
+  var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
+  var catId = data.categoryId || ('CAT' + padNumber(sheet.getLastRow(), 3));
+  var newCat = {
+    categoryId: catId,
+    name: data.name,
+    icon: data.icon || '📦',
+    description: data.description || ''
+  };
+  sheet.appendRow(sanitizeSheetRow([newCat.categoryId, newCat.name, newCat.icon, newCat.description]));
+  return jsonResponse(true, newCat, 'Category added.');
+}
+
+function handleUpdateAssetCategory(data) {
+  if (!data.categoryId || !data.name) return jsonResponse(false, null, 'categoryId and name required.');
+  var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
+  var rowIdx = findRowIndex(sheet, 1, data.categoryId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Category not found.');
+  sheet.getRange(rowIdx, 2).setValue(sanitizeSheetCell(data.name));
+  if (data.icon) sheet.getRange(rowIdx, 3).setValue(sanitizeSheetCell(data.icon));
+  if (data.description !== undefined) sheet.getRange(rowIdx, 4).setValue(sanitizeSheetCell(data.description));
+  return jsonResponse(true, data, 'Category updated.');
+}
+
+function handleDeleteAssetCategory(data) {
+  if (!data.categoryId) return jsonResponse(false, null, 'categoryId required.');
+  var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
+  var rowIdx = findRowIndex(sheet, 1, data.categoryId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Category not found.');
+  sheet.deleteRow(rowIdx);
+  return jsonResponse(true, { categoryId: data.categoryId }, 'Category deleted.');
+}
+
+function handleGetAssets() {
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  if (sheet.getLastRow() <= 1) {
+    var today = getTodayDateString();
+    var defaultAssets = [
+      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001'],
+      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001'],
+      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001'],
+      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001'],
+      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001'],
+      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001']
+    ];
+    defaultAssets.forEach(function(a) { sheet.appendRow(a); });
+  }
+  var rows = sheetDataToObjects(sheet);
+  return jsonResponse(true, rows, 'Assets retrieved.');
+}
+
+function handleAddAsset(data) {
+  if (!data.name || !data.categoryId) return jsonResponse(false, null, 'Asset name and category required.');
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
+  var assetId = data.assetId || ('AST' + padNumber(sheet.getLastRow(), 4));
+  var today = getTodayDateString();
+  var assetObj = {
+    assetId: assetId,
+    name: data.name,
+    categoryId: data.categoryId,
+    brand: data.brand || '',
+    model: data.model || '',
+    specifications: data.specifications || data.description || '',
+    serialNumber: data.serialNumber || '',
+    licenseKey: data.licenseKey || '',
+    purchaseDate: data.purchaseDate || '',
+    purchaseCost: data.purchaseCost ? Number(data.purchaseCost) : 0,
+    warrantyExpiry: data.warrantyExpiry || '',
+    status: data.status || 'available',
+    notes: data.notes || '',
+    createdAt: data.createdAt || today,
+    createdBy: data.createdBy || ''
+  };
+
+  var row = [
+    assetObj.assetId,
+    assetObj.name,
+    assetObj.categoryId,
+    assetObj.brand,
+    assetObj.model,
+    assetObj.serialNumber,
+    assetObj.licenseKey,
+    assetObj.purchaseDate,
+    assetObj.purchaseCost,
+    assetObj.warrantyExpiry,
+    assetObj.status,
+    assetObj.notes,
+    assetObj.createdAt,
+    assetObj.createdBy,
+    assetObj.specifications
+  ];
+  sheet.appendRow(sanitizeSheetRow(row));
+  return jsonResponse(true, assetObj, 'Asset added.');
+}
+
+function handleUpdateAsset(data) {
+  if (!data.assetId) return jsonResponse(false, null, 'assetId required.');
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
+  var rowIdx = findRowIndex(sheet, 1, data.assetId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Asset not found.');
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; });
+  ['name', 'categoryId', 'brand', 'model', 'specifications', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes'].forEach(function(k) {
+    if (data[k] !== undefined && colMap[k]) {
+      sheet.getRange(rowIdx, colMap[k]).setValue(sanitizeSheetCell(data[k]));
+    }
+  });
+  return jsonResponse(true, data, 'Asset updated.');
+}
+
+function handleDeleteAsset(data) {
+  if (!data.assetId) return jsonResponse(false, null, 'assetId required.');
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  var rowIdx = findRowIndex(sheet, 1, data.assetId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Asset not found.');
+  sheet.deleteRow(rowIdx);
+  return jsonResponse(true, { assetId: data.assetId }, 'Asset deleted.');
+}
+
+function handleGetAssetAssignments() {
+  var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
+  if (sheet.getLastRow() <= 1) {
+    var defaultAsgns = [
+      ['ASGN0001', 'AST0001', 'EMP006', '2026-02-10', '', 'active', 'Assigned for administrative operations', 'EMP001'],
+      ['ASGN0002', 'AST0002', 'EMP006', '2026-02-10', '', 'active', 'Official mobile phone', 'EMP001'],
+      ['ASGN0003', 'AST0003', 'EMP006', '2026-02-10', '', 'active', 'SIM inserted in iPhone 15', 'EMP001'],
+      ['ASGN0004', 'AST0004', 'EMP004', '2026-01-20', '', 'active', 'Granted to UI/UX lead', 'EMP001']
+    ];
+    defaultAsgns.forEach(function(a) { sheet.appendRow(a); });
+  }
+  var rows = sheetDataToObjects(sheet);
+  return jsonResponse(true, rows, 'Assignments retrieved.');
+}
+
+function handleAssignAsset(data) {
+  if (!data.assetId || !data.empId) return jsonResponse(false, null, 'assetId and empId required.');
+  var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
+  var asgnId = data.assignmentId || ('ASGN' + padNumber(sheet.getLastRow(), 4));
+  var today = getTodayDateString();
+  var asgnObj = {
+    assignmentId: asgnId,
+    assetId: data.assetId,
+    empId: data.empId,
+    assignedDate: data.assignedDate || today,
+    returnDate: '',
+    status: 'active',
+    notes: data.notes || '',
+    assignedBy: data.assignedBy || ''
+  };
+
+  var row = [
+    asgnObj.assignmentId,
+    asgnObj.assetId,
+    asgnObj.empId,
+    asgnObj.assignedDate,
+    asgnObj.returnDate,
+    asgnObj.status,
+    asgnObj.notes,
+    asgnObj.assignedBy
+  ];
+  sheet.appendRow(sanitizeSheetRow(row));
+
+  // Mark asset as assigned in Assets sheet
+  var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  var aRow = findRowIndex(aSheet, 1, data.assetId);
+  if (aRow !== -1) {
+    var aHeaders = aSheet.getRange(1, 1, 1, aSheet.getLastColumn()).getValues()[0];
+    var stCol = aHeaders.indexOf('status') + 1;
+    if (stCol > 0) aSheet.getRange(aRow, stCol).setValue('assigned');
+  }
+
+  return jsonResponse(true, asgnObj, 'Asset assigned.');
+}
+
+function handleReturnAsset(data) {
+  if (!data.assignmentId) return jsonResponse(false, null, 'assignmentId required.');
+  var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
+  var rowIdx = findRowIndex(sheet, 1, data.assignmentId);
+  if (rowIdx === -1) return jsonResponse(false, null, 'Assignment not found.');
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; });
+
+  var today = getTodayDateString();
+  var retDate = data.returnDate || today;
+  sheet.getRange(rowIdx, colMap['status']).setValue('returned');
+  sheet.getRange(rowIdx, colMap['returnDate']).setValue(retDate);
+
+  // Mark asset as available in Assets sheet
+  var assetId = data.assetId || sheet.getRange(rowIdx, colMap['assetId']).getValue();
+  if (assetId) {
+    var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+    var aRow = findRowIndex(aSheet, 1, assetId);
+    if (aRow !== -1) {
+      var aHeaders = aSheet.getRange(1, 1, 1, aSheet.getLastColumn()).getValues()[0];
+      var stCol = aHeaders.indexOf('status') + 1;
+      if (stCol > 0) aSheet.getRange(aRow, stCol).setValue('available');
+    }
+  }
+
+  return jsonResponse(true, { assignmentId: data.assignmentId, assetId: assetId, status: 'returned', returnDate: retDate }, 'Asset returned.');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  EMPLOYEE TASK MANAGEMENT & TRACKING
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Retrieve tasks based on caller authorization & filters.
+ * Super Admin & Admin: See all company tasks.
+ * Supervisors (Tier 3-6): See tasks assigned to them, created by them, or within their department.
+ * Staff/Trainees (Tier 7-8): See tasks assigned to them.
+ */
+function handleGetTasks(data) {
+  var auth = data._auth || {};
+  var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var userId = String(auth.userId || '');
+  var roleTier = ROLE_TIERS[userRole] !== undefined ? ROLE_TIERS[userRole] : 99;
+  var isSuperAdmin = (userRole === 'superadmin') || (userId === 'EMP001') || (roleTier === 1);
+  var isAdmin = isSuperAdmin || (userRole === 'admin') || (roleTier <= 2);
+  var isSupervisor = isAdmin || (roleTier <= 6);
+
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt'
+  ];
+  var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+  var allTasks = sheetDataToObjects(sheet);
+
+  // Map employee details for display
+  var empSheet = getSheet('Employees');
+  var emps = sheetDataToObjects(empSheet);
+  var empMap = {};
+  emps.forEach(function (e) { empMap[e.id] = e; });
+
+  var callerEmp = empMap[userId] || {};
+  var callerDept = callerEmp.department || '';
+
+  // Filter tasks based on role tier
+  var filtered = allTasks;
+  if (!isAdmin) {
+    if (isSupervisor) {
+      filtered = allTasks.filter(function (t) {
+        if (t.assignedTo === userId || t.assignedBy === userId) return true;
+        if (callerDept && t.department === callerDept) return true;
+        var assignee = empMap[t.assignedTo];
+        if (assignee && assignee.department === callerDept) return true;
+        return false;
+      });
+    } else {
+      filtered = allTasks.filter(function (t) {
+        return t.assignedTo === userId || t.assignedBy === userId;
+      });
+    }
+  }
+
+  // Optional query filters
+  if (data.empId) {
+    filtered = filtered.filter(function (t) { return t.assignedTo === data.empId; });
+  }
+  if (data.status) {
+    var sFilter = String(data.status).toLowerCase();
+    filtered = filtered.filter(function (t) { return String(t.status).toLowerCase() === sFilter; });
+  }
+  if (data.priority) {
+    var pFilter = String(data.priority).toLowerCase();
+    filtered = filtered.filter(function (t) { return String(t.priority).toLowerCase() === pFilter; });
+  }
+
+  // Enrich with names and roles
+  var enriched = filtered.map(function (t) {
+    var assignee = empMap[t.assignedTo];
+    var assigner = empMap[t.assignedBy];
+    return {
+      taskId: t.taskId,
+      title: t.title,
+      description: t.description || '',
+      assignedTo: t.assignedTo,
+      assignedToName: assignee ? assignee.name : t.assignedTo,
+      assignedToRole: assignee ? assignee.role : '',
+      assignedToEmail: assignee ? assignee.email : '',
+      assignedBy: t.assignedBy,
+      assignedByName: assigner ? assigner.name : t.assignedBy,
+      department: t.department || (assignee ? assignee.department : 'General'),
+      priority: t.priority || 'medium',
+      dueDate: t.dueDate || '',
+      status: t.status || 'pending',
+      progress: Number(t.progress || 0),
+      completionNotes: t.completionNotes || '',
+      adminReply: t.adminReply || '',
+      createdAt: t.createdAt || '',
+      updatedAt: t.updatedAt || ''
+    };
+  });
+
+  return jsonResponse(true, enriched, 'Tasks retrieved successfully.');
+}
+
+/**
+ * Create and assign a new task to an employee.
+ * Protected by hierarchical role validation.
+ */
+function handleCreateTask(data) {
+  var auth = data._auth || {};
+  var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var userId = String(auth.userId || '');
+  var roleTier = ROLE_TIERS[userRole] !== undefined ? ROLE_TIERS[userRole] : 99;
+
+  // Only Tier 1-7 can assign tasks
+  if (roleTier > 7) {
+    return jsonResponse(false, null, 'Forbidden: You do not have authority to assign tasks.');
+  }
+
+  var assignees = [];
+  if (Array.isArray(data.assignedToList) && data.assignedToList.length > 0) {
+    assignees = data.assignedToList;
+  } else if (data.assignedTo) {
+    assignees = String(data.assignedTo).split(',');
+  }
+  // Clean and deduplicate employee IDs
+  var seenIds = {};
+  assignees = assignees.map(function (x) { return String(x || '').trim(); }).filter(function (x) {
+    if (!x || seenIds[x]) return false;
+    seenIds[x] = true;
+    return true;
+  });
+
+  if (!data.title || assignees.length === 0) {
+    return jsonResponse(false, null, 'Task title and at least one assigned employee are required.');
+  }
+
+  var empSheet = getSheet('Employees');
+  var emps = sheetDataToObjects(empSheet);
+  var empMap = {};
+  emps.forEach(function (e) { empMap[e.id] = e; });
+
+  var isSuperAdmin = (userRole === 'superadmin') || (userId === 'EMP001');
+  for (var i = 0; i < assignees.length; i++) {
+    var targetEmp = empMap[assignees[i]];
+    if (!targetEmp) {
+      return jsonResponse(false, null, 'Assigned employee (' + assignees[i] + ') was not found.');
+    }
+    var targetRole = (targetEmp.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+    var targetTier = ROLE_TIERS[targetRole] !== undefined ? ROLE_TIERS[targetRole] : 99;
+    if (!isSuperAdmin && targetTier < roleTier) {
+      return jsonResponse(false, null, 'Hierarchy violation: You cannot assign tasks to ' + targetEmp.name + ' (higher-ranking tier).');
+    }
+  }
+
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt', 'adminReply'
+  ];
+  var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+
+  // Determine next sequential TSK number
+  var existingTasks = sheetDataToObjects(sheet);
+  var maxNum = 0;
+  existingTasks.forEach(function (t) {
+    var m = String(t.taskId || '').match(/^TSK(\d+)$/i);
+    if (m) {
+      var n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  if (maxNum < existingTasks.length) maxNum = existingTasks.length;
+
+  var now = getTodayDateString();
+  var priority = (data.priority || 'medium').toLowerCase();
+  var dueDate = data.dueDate || '';
+  var createdTasks = [];
+
+  assignees.forEach(function (empId) {
+    maxNum += 1;
+    var padded = String(maxNum);
+    while (padded.length < 4) padded = '0' + padded;
+    var taskId = 'TSK' + padded;
+
+    var targetEmp = empMap[empId];
+    var dept = (data.department && data.department !== 'Multi-Department')
+      ? data.department
+      : (targetEmp.department || 'General');
+
+    var newRow = [
+      taskId,
+      data.title,
+      data.description || '',
+      empId,
+      userId,
+      dept,
+      priority,
+      dueDate,
+      'pending',
+      0,
+      '',
+      now,
+      now,
+      ''
+    ];
+    sheet.appendRow(sanitizeSheetRow(newRow));
+
+    createdTasks.push({
+      taskId: taskId,
+      title: data.title,
+      description: data.description || '',
+      assignedTo: empId,
+      assignedToName: targetEmp.name,
+      assignedToRole: targetEmp.role,
+      assignedBy: userId,
+      department: dept,
+      priority: priority,
+      dueDate: dueDate,
+      status: 'pending',
+      progress: 0,
+      completionNotes: '',
+      createdAt: now,
+      updatedAt: now
+    });
+  });
+
+  return jsonResponse(
+    true,
+    createdTasks.length === 1 ? createdTasks[0] : createdTasks,
+    createdTasks.length > 1
+      ? ('Task assigned to ' + createdTasks.length + ' employees successfully.')
+      : 'Task assigned successfully.'
+  );
+}
+
+/**
+ * Update task progress, status, and completion deliverables/notes.
+ * Can be updated by the assigned employee, the assigner, or an administrator.
+ */
+function handleUpdateTaskStatus(data) {
+  var auth = data._auth || {};
+  var userId = String(auth.userId || '');
+  var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var roleTier = ROLE_TIERS[userRole] !== undefined ? ROLE_TIERS[userRole] : 99;
+  var isAdmin = (userRole === 'superadmin') || (userId === 'EMP001') || (roleTier <= 2);
+
+  if (!data.taskId) {
+    return jsonResponse(false, null, 'taskId is required.');
+  }
+
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt'
+  ];
+  var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+  var rowIdx = findRowIndex(sheet, 1, data.taskId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Task not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; });
+
+  var assignedTo = String(sheet.getRange(rowIdx, colMap['assignedTo']).getValue() || '').trim().toUpperCase();
+  var assignedBy = String(sheet.getRange(rowIdx, colMap['assignedBy']).getValue() || '').trim().toUpperCase();
+  var normUserId = String(userId || '').trim().toUpperCase();
+
+  // Authorization check
+  if (!isAdmin && normUserId !== assignedTo && normUserId !== assignedBy && roleTier > 6) {
+    return jsonResponse(false, null, 'Forbidden: You cannot update status of this task.');
+  }
+
+  var now = getTodayDateString();
+  if (data.status) {
+    sheet.getRange(rowIdx, colMap['status']).setValue(sanitizeSheetCell(String(data.status).toLowerCase()));
+  }
+  if (data.progress !== undefined && data.progress !== null) {
+    var prog = Math.min(100, Math.max(0, parseInt(data.progress, 10) || 0));
+    sheet.getRange(rowIdx, colMap['progress']).setValue(prog);
+    if (prog === 100 && !data.status) {
+      sheet.getRange(rowIdx, colMap['status']).setValue('completed');
+    }
+  }
+  if (data.completionNotes !== undefined) {
+    sheet.getRange(rowIdx, colMap['completionNotes']).setValue(sanitizeSheetCell(data.completionNotes));
+  }
+  if (data.adminReply !== undefined && colMap['adminReply']) {
+    sheet.getRange(rowIdx, colMap['adminReply']).setValue(sanitizeSheetCell(data.adminReply));
+  }
+  sheet.getRange(rowIdx, colMap['updatedAt']).setValue(now);
+
+  return jsonResponse(true, {
+    taskId: data.taskId,
+    status: data.status,
+    progress: data.progress,
+    completionNotes: data.completionNotes !== undefined ? data.completionNotes : undefined,
+    adminReply: data.adminReply !== undefined ? data.adminReply : undefined
+  }, 'Task status updated.');
+}
+
+/**
+ * Edit task details (title, description, priority, dueDate, assignee).
+ * Restricted to assigner, supervisors, or admins.
+ */
+function handleUpdateTask(data) {
+  var auth = data._auth || {};
+  var userId = String(auth.userId || '');
+  var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var roleTier = ROLE_TIERS[userRole] !== undefined ? ROLE_TIERS[userRole] : 99;
+  var isAdmin = (userRole === 'superadmin') || (userId === 'EMP001') || (roleTier <= 2);
+
+  if (!data.taskId) {
+    return jsonResponse(false, null, 'taskId is required.');
+  }
+
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt'
+  ];
+  var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+  var rowIdx = findRowIndex(sheet, 1, data.taskId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Task not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; });
+
+  var assignedBy = String(sheet.getRange(rowIdx, colMap['assignedBy']).getValue());
+  if (!isAdmin && userId !== assignedBy) {
+    return jsonResponse(false, null, 'Forbidden: Only the task assigner or admin can edit this task.');
+  }
+
+  var updatable = ['title', 'description', 'assignedTo', 'department', 'priority', 'dueDate', 'status', 'progress', 'completionNotes'];
+  updatable.forEach(function (f) {
+    if (data[f] !== undefined && colMap[f]) {
+      sheet.getRange(rowIdx, colMap[f]).setValue(sanitizeSheetCell(data[f]));
+    }
+  });
+  sheet.getRange(rowIdx, colMap['updatedAt']).setValue(getTodayDateString());
+
+  return jsonResponse(true, { taskId: data.taskId }, 'Task updated successfully.');
+}
+
+/**
+ * Delete a task from the system.
+ */
+function handleDeleteTask(data) {
+  var auth = data._auth || {};
+  var userId = String(auth.userId || '');
+  var userRole = (auth.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  var roleTier = ROLE_TIERS[userRole] !== undefined ? ROLE_TIERS[userRole] : 99;
+  var isAdmin = (userRole === 'superadmin') || (userId === 'EMP001') || (roleTier <= 2);
+
+  if (!data.taskId) {
+    return jsonResponse(false, null, 'taskId is required.');
+  }
+
+  var taskHeaders = [
+    'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
+    'department', 'priority', 'dueDate', 'status', 'progress',
+    'completionNotes', 'createdAt', 'updatedAt'
+  ];
+  var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+  var rowIdx = findRowIndex(sheet, 1, data.taskId);
+  if (rowIdx === -1) {
+    return jsonResponse(false, null, 'Task not found.');
+  }
+
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('adminReply') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
+    headers.push('adminReply');
+  }
+  var colMap = {};
+  headers.forEach(function (h, i) { colMap[h] = i + 1; });
+
+  var assignedBy = String(sheet.getRange(rowIdx, colMap['assignedBy']).getValue());
+  if (!isAdmin && userId !== assignedBy) {
+    return jsonResponse(false, null, 'Forbidden: Only the creator or administrator can delete this task.');
+  }
+
+  sheet.deleteRow(rowIdx);
+  return jsonResponse(true, { taskId: data.taskId }, 'Task deleted successfully.');
+}

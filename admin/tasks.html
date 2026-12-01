@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Task Management & Tracking — Techythrone Admin</title>
+  <link rel="icon" href="../assets/logo.png" type="image/png">
+  <script src="../js/device-lock.js?v=35.0"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=35.0">
+  <style>
+    /* ── Task Management Styles ── */
+    .task-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .task-stat-card { background: white; border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow); border-left: 4px solid var(--primary); }
+    .task-stat-card .stat-value { font-size: 1.8rem; font-weight: 700; color: var(--text-black); }
+    .task-stat-card .stat-label { font-size: 0.82rem; color: var(--text-gray); margin-top: 2px; }
+
+    .task-tabs { display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 2px solid var(--border); }
+    .task-tab { padding: 10px 20px; font-size: 0.9rem; font-weight: 600; color: var(--text-gray); cursor: pointer; border-bottom: 3px solid transparent; transition: all 0.2s; background: none; border-top: none; border-left: none; border-right: none; }
+    .task-tab:hover { color: var(--primary); }
+    .task-tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+    .search-bar-task { display: flex; gap: 10px; margin-bottom: 1.25rem; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    .search-bar-left { display: flex; gap: 10px; flex-wrap: wrap; flex: 1; align-items: center; }
+    .search-bar-task input, .search-bar-task select { padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.88rem; }
+    .search-bar-task input { min-width: 220px; }
+
+    .modal-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: none; align-items: center; justify-content: center;
+      z-index: 10000; padding: 1rem;
+      opacity: 1 !important;
+      visibility: visible !important;
+    }
+    .modal-content {
+      background: white; border-radius: 16px;
+      padding: 2rem; width: 100%; max-width: 580px;
+      max-height: 88vh; overflow-y: auto;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+      position: relative;
+    }
+    .modal-content h2 { margin-bottom: 1.25rem; font-size: 1.3rem; color: #1F2937; }
+    .modal-content .form-group { margin-bottom: 1.1rem; }
+    .modal-content .form-group label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.88rem; color: #374151; }
+    .modal-content .form-group input,
+    .modal-content .form-group select,
+    .modal-content .form-group textarea {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; font-family: inherit;
+    }
+    .modal-content .form-group textarea { resize: vertical; min-height: 80px; }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 1.5rem; }
+
+    /* Task details block */
+    .detail-card {
+      background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 12px 16px; margin-bottom: 1rem;
+    }
+    .detail-label { font-size: 0.75rem; font-weight: 700; color: #6B7280; text-transform: uppercase; margin-bottom: 3px; }
+    .detail-val { font-size: 0.92rem; font-weight: 600; color: #1F2937; }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div id="sidebarOverlay" class="sidebar-overlay"></div>
+
+    <header class="header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Toggle Navigation">
+          <span></span><span></span><span></span>
+        </button>
+        <h1 class="page-title">🎯 Employee Task Management & Tracking</h1>
+      </div>
+      <div class="header-right">
+        <div class="user-greeting">
+          Logged in as: <strong id="headerUserName">Admin</strong>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Task Stats Row -->
+      <div class="task-stats">
+        <div class="task-stat-card">
+          <div class="stat-value" id="statTotalTasks">0</div>
+          <div class="stat-label">Total Assigned Tasks</div>
+        </div>
+        <div class="task-stat-card" style="border-left-color: #3B82F6;">
+          <div class="stat-value" id="statInProgress" style="color: #1D4ED8;">0</div>
+          <div class="stat-label">In Progress</div>
+        </div>
+        <div class="task-stat-card" style="border-left-color: #8B5CF6;">
+          <div class="stat-value" id="statInReview" style="color: #6D28D9;">0</div>
+          <div class="stat-label">In Review / Submitted</div>
+        </div>
+        <div class="task-stat-card" style="border-left-color: #10B981;">
+          <div class="stat-value" id="statCompleted" style="color: #047857;">0</div>
+          <div class="stat-label">Completed</div>
+        </div>
+        <div class="task-stat-card" style="border-left-color: #EF4444;">
+          <div class="stat-value" id="statOverdue" style="color: #DC2626;">0</div>
+          <div class="stat-label">Overdue Tasks</div>
+        </div>
+      </div>
+
+      <!-- Mode Tabs -->
+      <div class="task-tabs">
+        <button class="task-tab active" id="tabAllTasksBtn" onclick="switchTaskTab('all')">
+          👥 All Employee Tasks (Tracking Mode)
+        </button>
+        <button class="task-tab" id="tabMyTasksBtn" onclick="switchTaskTab('my')">
+          👤 My Assigned Tasks
+        </button>
+      </div>
+
+      <!-- Search & Filter Controls -->
+      <div class="search-bar-task">
+        <div class="search-bar-left">
+          <input type="text" id="taskSearchInput" placeholder="🔍 Search tasks, title, employee..." oninput="renderTasksTable()">
+          <select id="taskStatusFilter" onchange="renderTasksTable()">
+            <option value="all">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="in_progress">In Progress</option>
+            <option value="review">In Review</option>
+            <option value="completed">Completed</option>
+          </select>
+          <select id="taskPriorityFilter" onchange="renderTasksTable()">
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <select id="taskEmployeeFilter" onchange="renderTasksTable()">
+            <option value="">All Employees</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" onclick="openCreateTaskModal()">
+          ➕ Assign New Task
+        </button>
+      </div>
+
+      <!-- Tasks Table Card -->
+      <div class="card" style="padding: 0; overflow: hidden;">
+        <div style="overflow-x: auto;">
+          <table class="table" style="margin: 0;">
+            <thead>
+              <tr>
+                <th style="width: 105px;">Task ID</th>
+                <th>Task Title & Details</th>
+                <th>Assigned Employee</th>
+                <th>Priority</th>
+                <th>Due Date</th>
+                <th style="width: 140px;">Progress</th>
+                <th>Status</th>
+                <th style="width: 130px; text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tasksTableBody">
+              <tr>
+                <td colspan="8" class="text-center" style="padding: 2.5rem; color: #6B7280;">
+                  ⏳ Loading tasks...
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ── Modal 1: Assign / Edit Task Modal ── -->
+  <div class="modal-overlay" id="taskFormModal">
+    <div class="modal-content">
+      <h2 id="taskModalTitle">➕ Assign New Employee Task</h2>
+      <form id="taskForm" onsubmit="handleSaveTaskForm(event)">
+        <div class="form-group">
+          <label for="taskTitleInput">Task Title *</label>
+          <input type="text" id="taskTitleInput" placeholder="e.g. Conduct Security Audit of Branch 2" required>
+        </div>
+
+        <div class="form-group">
+          <label for="taskDescInput">Task Description & Deliverables</label>
+          <textarea id="taskDescInput" placeholder="Detailed instructions, requirements, and deliverables expected..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
+            <label style="margin: 0;">Assign To Employee(s) * <span id="taskAssigneeCountBadge" style="display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; background: #EDE9FE; color: #6D28D9;">0 selected</span></label>
+            <button type="button" id="taskSelectAllBtn" onclick="toggleSelectAllAssignees()" style="background: #F3F4F6; border: 1px solid #D1D5DB; color: #374151; padding: 2px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">Select All</button>
+          </div>
+          <input type="text" id="taskAssigneeSearchInput" placeholder="🔍 Search employee by name, ID, or department..." oninput="filterAssigneeChecklist()" style="margin-bottom: 6px; padding: 7px 10px; font-size: 0.84rem;">
+          <div id="taskAssigneeList" style="border: 1px solid #D1D5DB; border-radius: 8px; max-height: 150px; overflow-y: auto; background: #F9FAFB; padding: 4px;">
+            <div style="padding: 8px; font-size: 0.84rem; color: #6B7280;">Loading employees...</div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="taskDeptInput">Department</label>
+          <input type="text" id="taskDeptInput" placeholder="Department (auto-filled)">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div class="form-group">
+            <label for="taskPrioritySelect">Priority</label>
+            <select id="taskPrioritySelect">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="taskDueDateInput">Due Date</label>
+            <input type="date" id="taskDueDateInput">
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeTaskFormModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="saveTaskBtn">Save & Assign Task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ── Modal 2: Track & Update Task Status Modal ── -->
+  <div class="modal-overlay" id="trackTaskModal">
+    <div class="modal-content">
+      <h2>👁️ Track Employee Task Progress</h2>
+
+      <div class="detail-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+          <span class="detail-label" id="trackTaskIdDisplay">TSK0001</span>
+          <span class="detail-label" style="color: #059669;" id="trackTaskDueDateDisplay">Due: 2026-11-28</span>
+        </div>
+        <div class="detail-val" id="trackTaskTitleDisplay" style="font-size: 1.05rem; margin-bottom: 6px;"></div>
+        <div style="font-size: 0.85rem; color: #4B5563; line-height: 1.4;" id="trackTaskDescDisplay"></div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1rem;">
+        <div class="detail-card" style="margin: 0;">
+          <div class="detail-label">Assignee</div>
+          <div class="detail-val" id="trackTaskAssigneeDisplay" style="font-size: 0.85rem;">—</div>
+        </div>
+        <div class="detail-card" style="margin: 0;">
+          <div class="detail-label">Assigned By</div>
+          <div class="detail-val" id="trackTaskAssignerDisplay" style="font-size: 0.85rem;">—</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <label style="margin: 0;">Employee Progress Percentage</label>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <button type="button" id="quickCompleteBtn" class="btn btn-sm" onclick="markTaskCompletedQuick()" style="background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; padding: 3px 10px; font-size: 0.78rem; font-weight: 600; border-radius: 6px; cursor: pointer;">
+              ✅ Mark Completed (100%)
+            </button>
+            <strong id="trackTaskProgressVal" style="color: var(--primary); font-size: 1rem;">0%</strong>
+          </div>
+        </div>
+        <input type="range" id="trackTaskProgressSlider" min="0" max="100" step="5" value="0" style="width: 100%; accent-color: var(--primary);" oninput="handleProgressSliderChange(this.value)">
+      </div>
+
+      <div class="form-group">
+        <label for="trackTaskStatusSelect">Task Lifecycle Status</label>
+        <select id="trackTaskStatusSelect">
+          <option value="pending">Pending (Not Started)</option>
+          <option value="in_progress">In Progress</option>
+          <option value="review">In Review (Submitted by Employee)</option>
+          <option value="completed">Completed & Verified</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="trackTaskNotes">Employee Daily Progress Report (What Was Done)</label>
+        <textarea id="trackTaskNotes" placeholder="No daily progress report submitted yet..."></textarea>
+      </div>
+
+      <!-- Admin / Assigner Feedback & Quick Reply -->
+      <div class="form-group" id="trackAdminReplySection" style="background: #EEF2FF; border: 1px solid #C7D2FE; border-radius: 10px; padding: 12px 14px; margin-top: 0.75rem;">
+        <label for="trackAdminReplyInput" style="color: #3730A3; margin-bottom: 6px;">💬 Admin / Supervisor Reply to Employee</label>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
+          <button type="button" onclick="setQuickAdminReply('Good 👍')" style="background: white; border: 1px solid #C7D2FE; color: #3730A3; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">👍 Good</button>
+          <button type="button" onclick="setQuickAdminReply('Ok 👌')" style="background: white; border: 1px solid #C7D2FE; color: #3730A3; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">👌 Ok</button>
+          <button type="button" onclick="setQuickAdminReply('Great work, keep it up! 🔥')" style="background: white; border: 1px solid #C7D2FE; color: #3730A3; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">🔥 Great Work</button>
+          <button type="button" onclick="setQuickAdminReply('Approved ✅')" style="background: white; border: 1px solid #C7D2FE; color: #166534; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">✅ Approved</button>
+          <button type="button" onclick="setQuickAdminReply('Please review and update 🔄')" style="background: white; border: 1px solid #FCA5A5; color: #991B1B; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">🔄 Needs Revision</button>
+        </div>
+        <textarea id="trackAdminReplyInput" placeholder="Write feedback or reply (e.g., Good, Ok, well done)..." style="min-height: 60px; background: white;"></textarea>
+      </div>
+
+      <!-- Read-Only Reply Display (when viewing own assigned task) -->
+      <div id="trackAdminReplyReadOnly" style="display: none; background: #EEF2FF; border: 1px solid #C7D2FE; border-radius: 8px; padding: 10px 14px; margin-bottom: 1rem;">
+        <div style="font-size: 0.75rem; font-weight: 700; color: #3730A3; text-transform: uppercase; margin-bottom: 3px;">💬 Supervisor Reply</div>
+        <div id="trackAdminReplyReadOnlyText" style="font-size: 0.88rem; color: #1E1B4B; font-weight: 600;">—</div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="closeTrackTaskModal()">Close</button>
+        <button type="button" class="btn btn-primary" id="saveTrackStatusBtn" onclick="handleSaveTrackStatus()">💬 Send Reply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Scripts -->
+  <script src="../js/api.js?v=46.0"></script>
+  <script src="../js/auth.js?v=35.0"></script>
+  <script src="../js/sidebar.js?v=35.0"></script>
+  <script src="../js/admin.js?v=45.0"></script>
+  <script src="../js/tasks.js?v=43.0"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      buildAdminSidebar('tasks');
+      initAdminTasksPage();
+    });
+  </script>
+</body>
+</html>
