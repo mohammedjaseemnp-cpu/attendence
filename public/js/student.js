@@ -1,0 +1,1251 @@
+/**
+ * ============================================================
+ * Techythrone Academy — Attendance Management System
+ * Student Panel Logic (student.js)
+ * ============================================================
+ */
+
+// ── Toast Notification Helper ───────────────────────────────
+function showToast(message, type = 'info') {
+  let container = document.getElementById('toastContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toastContainer';
+    container.style.cssText = `
+      position: fixed; bottom: 20px; right: 20px; z-index: 99999;
+      display: flex; flex-direction: column; gap: 10px; max-width: 360px;
+    `;
+    document.body.appendChild(container);
+  }
+
+  const toast = document.createElement('div');
+  const bgColors = {
+    success: '#10B981',
+    error: '#EF4444',
+    warning: '#F59E0B',
+    info: '#7C3AED',
+  };
+
+  toast.style.cssText = `
+    background: ${bgColors[type] || bgColors.info};
+    color: #FFFFFF; padding: 12px 18px; border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15); font-size: 0.9rem;
+    font-weight: 500; display: flex; align-items: center; justify-content: space-between;
+    animation: fadeIn 0.3s ease;
+  `;
+  toast.innerHTML = `<span>${message}</span>`;
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => toast.remove(), 300);
+  }, 4000);
+}
+
+// ── Mobile Sidebar Toggle ───────────────────────────────────
+function toggleSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sidebarOverlay');
+  const hamburger = document.getElementById('hamburgerBtn');
+
+  if (sidebar) sidebar.classList.toggle('open');
+  if (overlay) overlay.classList.toggle('active');
+  if (hamburger) hamburger.classList.toggle('active');
+}
+
+// Close sidebar on overlay click
+function initStudentPortalCommon() {
+  const overlay = document.getElementById('sidebarOverlay');
+  if (overlay && !overlay.dataset.bound) {
+    overlay.dataset.bound = '1';
+    overlay.addEventListener('click', () => {
+      toggleSidebar();
+    });
+  }
+  if (typeof getSettings === 'function' && typeof configureLocationPolicy === 'function') {
+    getSettings().then((r) => {
+      if (r && r.success && r.data) configureLocationPolicy(r.data);
+    }).catch(() => {});
+  }
+  if (typeof initLocationWarmup === 'function' && (document.getElementById('checkInBtn') || document.getElementById('checkOutBtn'))) {
+    initLocationWarmup();
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initStudentPortalCommon);
+} else {
+  initStudentPortalCommon();
+}
+
+// ── Date/Time & HTML Format Helpers ─────────────────────────
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+if (typeof window !== 'undefined') {
+  window.escapeHtml = escapeHtml;
+}
+
+function formatDate(dateStr) {
+  if (!dateStr) return '-';
+  try {
+    const d = new Date(dateStr);
+    return isNaN(d) ? dateStr : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch (e) {
+    return dateStr;
+  }
+}
+
+function formatTime(timeStr) {
+  if (!timeStr) return '-';
+  try {
+    const s = String(timeStr);
+    // If it's an ISO timestamp from Google Sheets like "1899-12-30T06:30:00.000Z"
+    if (s.indexOf('T') !== -1 && s.indexOf('Z') !== -1) {
+      const d = new Date(s);
+      return isNaN(d) ? s : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+    }
+    // If it's "14:30:00" 24h format, convert to 12h AM/PM
+    if (s.indexOf(':') !== -1 && !s.toLowerCase().includes('am') && !s.toLowerCase().includes('pm')) {
+      const parts = s.split(':');
+      if (parts.length >= 2) {
+        let h = parseInt(parts[0], 10);
+        const m = parts[1];
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        h = h % 12 || 12;
+        return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
+      }
+    }
+    return s;
+  } catch (e) {
+    return String(timeStr);
+  }
+}
+
+/**
+ * Parse any time representation (Date, 24-hr, 12-hr AM/PM) into minutes from midnight.
+ */
+function parseTimeToMinutesLocal(timeVal) {
+  if (!timeVal) return null;
+  const s = String(timeVal).trim();
+  if (s.indexOf('T') !== -1 && s.indexOf('Z') !== -1) {
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return d.getHours() * 60 + d.getMinutes();
+    }
+  }
+  const isPM = /pm/i.test(s);
+  const isAM = /am/i.test(s);
+  const clean = s.replace(/[^0-9:]/g, '');
+  const parts = clean.split(':');
+  if (parts.length < 2) return null;
+  let h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return null;
+  if (isPM && h < 12) h += 12;
+  if (isAM && h === 12) h = 0;
+  return h * 60 + m;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 1. Student Dashboard Logic
+// ─────────────────────────────────────────────────────────────
+async function initStudentDashboard() {
+  const session = checkAuth();
+  if (!session) return;
+
+  // Set user details in UI
+  const nameEl = document.getElementById('userName');
+  const headerUserEl = document.getElementById('headerUserName');
+  const todayDateEl = document.getElementById('todayDateDisplay');
+
+  if (nameEl) nameEl.textContent = session.userName || 'Student';
+  if (headerUserEl) headerUserEl.textContent = session.userName || 'Student';
+
+  // If user is Admin or Super Admin, offer quick shortcut to Admin Dashboard
+  if (typeof isAdminRole === 'function' && isAdminRole(session.userRole)) {
+    const headerRight = document.querySelector('.header-right');
+    if (headerRight && !document.getElementById('adminSwitchBtn')) {
+      const btn = document.createElement('a');
+      btn.id = 'adminSwitchBtn';
+      btn.href = '/admin/dashboard';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.style.marginRight = '12px';
+      btn.innerHTML = '🛡️ Switch to Admin Dashboard';
+      headerRight.insertBefore(btn, headerRight.firstChild);
+    }
+  }
+
+  const today = new Date();
+  if (todayDateEl) {
+    todayDateEl.textContent = today.toLocaleDateString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+    });
+  }
+
+  // Load Today's Attendance Status
+  await refreshTodayStatus(session.userId);
+
+  // Load Monthly Quick Stats and Recent Attendance
+  await loadDashboardStats(session.userId);
+}
+
+async function refreshTodayStatus(userId) {
+  const statusBadge = document.getElementById('statusBadge');
+  const checkInTimeEl = document.getElementById('checkInTimeDisplay');
+  const checkOutTimeEl = document.getElementById('checkOutTimeDisplay');
+  const checkInLocEl = document.getElementById('studentCheckInLocationDisplay');
+  const checkOutLocEl = document.getElementById('studentCheckOutLocationDisplay');
+  const checkInBtn = document.getElementById('checkInBtn');
+  const checkOutBtn = document.getElementById('checkOutBtn');
+  const actionContainer = document.getElementById('actionContainer');
+
+  try {
+    const res = await getTodayAttendance(userId);
+    const att = res.success && res.data ? res.data : null;
+
+    if (!att || !att.checkInTime) {
+      // Not checked in yet
+      if (statusBadge) {
+        statusBadge.className = 'badge badge-absent';
+        statusBadge.textContent = 'Not Checked In';
+      }
+      if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
+      if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
+      if (checkInLocEl) checkInLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked in yet</span>';
+      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked out yet</span>';
+      if (checkInBtn) checkInBtn.style.display = 'inline-flex';
+      if (checkOutBtn) checkOutBtn.style.display = 'none';
+    } else if (att.checkInTime && !att.checkOutTime) {
+      // Checked in, not checked out
+      if (statusBadge) {
+        statusBadge.className = att.status === 'Late' ? 'badge badge-late' : 'badge badge-present';
+        statusBadge.textContent = att.status === 'Late' ? 'Checked In (Late)' : 'Checked In (Present)';
+      }
+      if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
+      if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
+      if (checkInLocEl) {
+        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(4)}, ${Number(att.checkInLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+          ? formatPhase5StatusBadgeHtml({
+              statusLabel: att.checkInStatusLabel,
+              officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
+              branchName: att.checkInBranchName,
+              accuracy: att.checkInAccuracy,
+              classification: att.checkInClassification,
+              verification: att.checkInVerification,
+              lat: att.checkInLat,
+              lng: att.checkInLng,
+              flags: att.checkInFlags,
+              errorMessage: att.checkInErrorMessage
+            })
+          : '';
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${badgeHtml}</div>`;
+      }
+      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Pending check-out</span>';
+      if (checkInBtn) checkInBtn.style.display = 'none';
+      if (checkOutBtn) checkOutBtn.style.display = 'inline-flex';
+    } else {
+      // Checked out for today
+      if (statusBadge) {
+        statusBadge.className = 'badge badge-present';
+        statusBadge.textContent = 'Completed (Checked Out)';
+      }
+      if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
+      if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
+      if (checkInLocEl) {
+        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(4)}, ${Number(att.checkInLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+          ? formatPhase5StatusBadgeHtml({
+              statusLabel: att.checkInStatusLabel,
+              officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
+              branchName: att.checkInBranchName,
+              accuracy: att.checkInAccuracy,
+              classification: att.checkInClassification,
+              verification: att.checkInVerification,
+              lat: att.checkInLat,
+              lng: att.checkInLng,
+              flags: att.checkInFlags,
+              errorMessage: att.checkInErrorMessage
+            })
+          : '';
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${inBadgeHtml}</div>`;
+      }
+      if (checkOutLocEl) {
+        const outAddr = att.checkOutAddress || (att.checkOutLat ? `${Number(att.checkOutLat).toFixed(4)}, ${Number(att.checkOutLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+          ? formatPhase5StatusBadgeHtml({
+              statusLabel: att.checkOutStatusLabel,
+              officeMatch: att.checkOutOfficeMatch !== undefined ? att.checkOutOfficeMatch : true,
+              branchName: att.checkOutBranchName,
+              accuracy: att.checkOutAccuracy,
+              classification: att.checkOutClassification,
+              verification: att.checkOutVerification,
+              lat: att.checkOutLat,
+              lng: att.checkOutLng,
+              flags: att.checkOutFlags,
+              errorMessage: att.checkOutErrorMessage
+            })
+          : '';
+        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">📍 ${escapeHtml(outAddr.length > 35 ? outAddr.slice(0, 35) + '...' : outAddr)}</span>${outBadgeHtml}</div>`;
+      }
+      if (checkInBtn) checkInBtn.style.display = 'none';
+      if (checkOutBtn) checkOutBtn.style.display = 'none';
+      if (actionContainer) {
+        actionContainer.innerHTML = '<div class="alert alert-success" style="margin-top:1rem;">✅ You have completed attendance for today.</div>';
+      }
+    }
+  } catch (err) {
+    console.error('Error refreshing today status:', err);
+  }
+}
+
+async function loadDashboardStats(userId) {
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+
+  try {
+    const [attRes, leavesRes] = await Promise.all([
+      getAttendance(userId, currentMonth, currentYear),
+      getLeaves(userId)
+    ]);
+
+    const records = (attRes && attRes.success && attRes.data)
+      ? (Array.isArray(attRes.data) ? attRes.data : (attRes.data.records || []))
+      : [];
+
+    const myLeaves = (leavesRes && leavesRes.success && leavesRes.data)
+      ? (Array.isArray(leavesRes.data) ? leavesRes.data : (leavesRes.data.leaves || []))
+      : [];
+
+    const approvedLeaves = myLeaves.filter(l => {
+      if ((l.status || '').toLowerCase() !== 'approved') return false;
+      if (!l.date) return false;
+      const parts = l.date.split('T')[0].split('-');
+      return parseInt(parts[0], 10) === currentYear && parseInt(parts[1], 10) === currentMonth;
+    });
+
+    let present = 0, late = 0;
+    records.forEach(r => {
+      const st = (r.status || '').toLowerCase();
+      if (st === 'late') late++;
+      else present++;
+    });
+
+    const leaves = approvedLeaves.length;
+
+    // Count elapsed working days in month
+    const totalDaysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let workingDaysElapsed = 0;
+    for (let day = 1; day <= totalDaysInMonth; day++) {
+      const d = new Date(currentYear, currentMonth - 1, day);
+      d.setHours(0, 0, 0, 0);
+      if (d.getDay() !== 0 && d.getDay() !== 6 && d <= today) {
+        workingDaysElapsed++;
+      }
+    }
+
+    const divisor = workingDaysElapsed > 0 ? workingDaysElapsed : (records.length || 1);
+    const ratio = Math.min(100, Math.round(((present + late + leaves) / divisor) * 100));
+
+    const statPresent = document.getElementById('statPresent');
+    const statLate = document.getElementById('statLate');
+    const statLeaves = document.getElementById('statLeaves');
+    const statRatio = document.getElementById('statRatio');
+
+    if (statPresent) statPresent.textContent = present;
+    if (statLate) statLate.textContent = late;
+    if (statLeaves) statLeaves.textContent = leaves;
+    if (statRatio) statRatio.textContent = `${ratio}%`;
+
+    // Render Recent Attendance (Last 5)
+    const recentTableBody = document.getElementById('recentAttendanceBody');
+    if (recentTableBody) {
+      const recent = records.slice(-5).reverse();
+      if (recent.length === 0) {
+        recentTableBody.innerHTML = '<tr><td colspan="5" class="text-center text-muted" style="padding:1.5rem;">No attendance records found this month.</td></tr>';
+      } else {
+        recentTableBody.innerHTML = recent.map(r => `
+          <tr>
+            <td><strong>${formatDate(r.date)}</strong></td>
+            <td>${formatTime(r.checkInTime)}</td>
+            <td>${formatTime(r.checkOutTime)}</td>
+            <td>${r.totalHours ? r.totalHours + ' hrs' : '-'}</td>
+            <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+          </tr>
+        `).join('');
+      }
+    }
+  } catch (err) {
+    console.error('Error loading dashboard stats:', err);
+  }
+}
+
+function getStatusBadgeClass(status) {
+  const s = (status || '').toLowerCase();
+  if (s === 'present') return 'badge-present';
+  if (s === 'late') return 'badge-late';
+  if (s === 'absent') return 'badge-absent';
+  if (s === 'leave') return 'badge-leave';
+  return 'badge-present';
+}
+
+// ── Check-In Handler ─────────────────────────────────────────
+async function handleCheckIn() {
+  const session = getSession();
+  if (!session) return;
+
+  const btn = document.getElementById('checkInBtn');
+  if (btn) btn.disabled = true;
+
+  try {
+    let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
+    getSettings().then((sRes) => {
+      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
+        configureLocationPolicy(sRes.data);
+      }
+    }).catch(() => {});
+
+    if (typeof requestLocationPermission === 'function') {
+      showToast('Requesting GPS location permission...', 'info');
+      await requestLocationPermission();
+    }
+
+    let modalProgressCb = null;
+    const startFreshGeo = () => (typeof getCurrentLocation === 'function')
+      ? getCurrentLocation({
+          forceFresh: true,
+          onProgress: (p) => { if (modalProgressCb) modalProgressCb(p); }
+        })
+      : Promise.resolve(null);
+
+    const locPromise = startFreshGeo();
+
+    // Step 1: Camera for Selfie (GPS resolves & validates before confirmation)
+    showToast('Opening camera & acquiring fresh GPS...', 'info');
+    let selectedLoc = null;
+    const photoBase64 = await openCameraModal({
+      locationPromise: locPromise,
+      requireLocationCheck: true,
+      policy: activePolicy,
+      workMode: session.workMode || 'onsite',
+      bindProgress: (cb) => { modalProgressCb = cb; },
+      onRetryLocation: startFreshGeo,
+      onLocationSelected: (l) => { selectedLoc = l; }
+    });
+    if (!photoBase64) {
+      showToast('Check-in cancelled: Photo not taken', 'warning');
+      if (btn) btn.disabled = false;
+      return;
+    }
+
+    // Step 2: Await GPS Geolocation
+    let loc = selectedLoc;
+    if (!loc) {
+      try {
+        loc = await locPromise;
+      } catch (e) {
+        console.warn('[CheckIn] Location note:', e);
+      }
+    }
+    if (!loc) {
+      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+    }
+
+    // Step 3: Call Check-In API with full location metadata (never blocks check-in)
+    showToast('Submitting attendance...', 'info');
+    const result = await checkIn(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
+      accuracy: loc.accuracy,
+      classification: loc.classification,
+      gpsTimestamp: loc.gpsTimestamp,
+      source: loc.source,
+      officeMatch: loc.officeMatch,
+      branchName: loc.branchName,
+      statusLabel: loc.statusLabel,
+      ipLatitude: loc.ipLatitude,
+      ipLongitude: loc.ipLongitude,
+      capturedAtMs: loc.capturedAtMs,
+      errorMessage: loc.errorMessage
+    });
+
+    if (result.success) {
+      showToast('🎉 Check-in recorded successfully!', 'success');
+      if (result.data) {
+        const inTimeEl = document.getElementById('checkInTimeDisplay');
+        if (inTimeEl && result.data.checkInTime) {
+          inTimeEl.textContent = formatTime(result.data.checkInTime);
+        }
+        const badge = document.getElementById('statusBadge');
+        if (badge) {
+          badge.className = (result.data.status === 'Late') ? 'badge badge-late' : 'badge badge-present';
+          badge.textContent = (result.data.status === 'Late') ? 'Checked In (Late)' : 'Checked In (Present)';
+        }
+        const inBtn = document.getElementById('checkInBtn');
+        const outBtn = document.getElementById('checkOutBtn');
+        if (inBtn) inBtn.style.display = 'none';
+        if (outBtn) outBtn.style.display = 'inline-flex';
+      }
+      refreshTodayStatus(session.userId).catch(() => {});
+      loadDashboardStats(session.userId).catch(() => {});
+    } else {
+      showToast(result.message || 'Check-in failed. Please try again.', 'error');
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('An error occurred during check-in: ' + err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ── Check-Out Handler ────────────────────────────────────────
+async function handleCheckOut() {
+  const session = getSession();
+  if (!session) return;
+
+  const btn = document.getElementById('checkOutBtn');
+  if (btn) btn.disabled = true;
+
+  try {
+    let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
+    getSettings().then((sRes) => {
+      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
+        configureLocationPolicy(sRes.data);
+      }
+    }).catch(() => {});
+
+    if (typeof requestLocationPermission === 'function') {
+      showToast('Requesting GPS location permission...', 'info');
+      await requestLocationPermission();
+    }
+
+    let modalProgressCb = null;
+    const startFreshGeo = () => (typeof getCurrentLocation === 'function')
+      ? getCurrentLocation({
+          forceFresh: true,
+          onProgress: (p) => { if (modalProgressCb) modalProgressCb(p); }
+        })
+      : Promise.resolve(null);
+
+    const locPromise = startFreshGeo();
+
+    // Step 1: Camera (GPS resolves & validates before confirmation)
+    showToast('Opening camera for check-out selfie...', 'info');
+    let selectedLoc = null;
+    const photoBase64 = await openCameraModal({
+      locationPromise: locPromise,
+      requireLocationCheck: true,
+      policy: activePolicy,
+      workMode: session.workMode || 'onsite',
+      bindProgress: (cb) => { modalProgressCb = cb; },
+      onRetryLocation: startFreshGeo,
+      onLocationSelected: (l) => { selectedLoc = l; }
+    });
+    if (!photoBase64) {
+      showToast('Check-out cancelled: Photo not taken', 'warning');
+      if (btn) btn.disabled = false;
+      return;
+    }
+
+    // Step 2: Await GPS Geolocation
+    let loc = selectedLoc;
+    if (!loc) {
+      try {
+        loc = await locPromise;
+      } catch (e) {
+        console.warn('[CheckOut] Location note:', e);
+      }
+    }
+    if (!loc) {
+      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+    }
+
+    // Step 3: API call (never blocks check-out)
+    showToast('Submitting check-out...', 'info');
+    const result = await checkOut(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
+      accuracy: loc.accuracy,
+      classification: loc.classification,
+      gpsTimestamp: loc.gpsTimestamp,
+      source: loc.source,
+      officeMatch: loc.officeMatch,
+      branchName: loc.branchName,
+      statusLabel: loc.statusLabel,
+      ipLatitude: loc.ipLatitude,
+      ipLongitude: loc.ipLongitude,
+      capturedAtMs: loc.capturedAtMs,
+      errorMessage: loc.errorMessage
+    });
+
+    if (result.success) {
+      showToast('👋 Check-out recorded successfully! Have a great evening!', 'success');
+      if (result.data) {
+        const outTimeEl = document.getElementById('checkOutTimeDisplay');
+        if (outTimeEl && result.data.checkOutTime) {
+          outTimeEl.textContent = formatTime(result.data.checkOutTime);
+        }
+        const badge = document.getElementById('statusBadge');
+        if (badge) {
+          badge.className = 'badge badge-present';
+          badge.textContent = 'Completed (Checked Out)';
+        }
+        const inBtn = document.getElementById('checkInBtn');
+        const outBtn = document.getElementById('checkOutBtn');
+        if (inBtn) inBtn.style.display = 'none';
+        if (outBtn) outBtn.style.display = 'none';
+      }
+      refreshTodayStatus(session.userId).catch(() => {});
+      loadDashboardStats(session.userId).catch(() => {});
+    } else {
+      showToast(result.message || 'Check-out failed. Please try again.', 'error');
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('An error occurred during check-out: ' + err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 2. Attendance History & Calendar Page Logic
+// ─────────────────────────────────────────────────────────────
+async function initAttendancePage() {
+  const session = checkAuth();
+  if (!session) return;
+
+  const headerUserEl = document.getElementById('headerUserName');
+  if (headerUserEl) headerUserEl.textContent = session.userName || 'Student';
+
+  const monthSelect = document.getElementById('monthSelect');
+  const yearSelect = document.getElementById('yearSelect');
+
+  const now = new Date();
+  if (monthSelect) monthSelect.value = now.getMonth() + 1;
+  if (yearSelect) yearSelect.value = now.getFullYear();
+
+  await loadAttendanceHistory();
+}
+
+async function loadAttendanceHistory() {
+  const session = getSession();
+  if (!session) return;
+
+  const month = parseInt(document.getElementById('monthSelect').value, 10);
+  const year = parseInt(document.getElementById('yearSelect').value, 10);
+
+  try {
+    const [attRes, leavesRes] = await Promise.all([
+      getAttendance(session.userId, month, year),
+      getLeaves(session.userId)
+    ]);
+
+    const records = (attRes && attRes.success && attRes.data)
+      ? (Array.isArray(attRes.data) ? attRes.data : (attRes.data.records || []))
+      : [];
+
+    const myLeaves = (leavesRes && leavesRes.success && leavesRes.data)
+      ? (Array.isArray(leavesRes.data) ? leavesRes.data : (leavesRes.data.leaves || []))
+      : [];
+
+    // Filter approved leaves for this month and year
+    const approvedLeaves = myLeaves.filter(l => {
+      if ((l.status || '').toLowerCase() !== 'approved') return false;
+      if (!l.date) return false;
+      const parts = l.date.split('T')[0].split('-');
+      return parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month;
+    });
+
+    const leaveMap = {};
+    approvedLeaves.forEach(l => {
+      const dStr = l.date.split('T')[0];
+      leaveMap[dStr] = l;
+    });
+
+    const recordMap = {};
+    records.forEach(r => {
+      if (r.date) {
+        const dStr = r.date.split('T')[0];
+        recordMap[dStr] = r;
+      }
+    });
+
+    let present = 0, late = 0;
+    records.forEach(r => {
+      const st = (r.status || '').toLowerCase();
+      if (st === 'late') late++;
+      else present++;
+    });
+
+    const totalDaysInMonth = new Date(year, month, 0).getDate();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let workingDaysTotal = 0;
+    let workingDaysElapsed = 0;
+    let absent = 0;
+
+    for (let day = 1; day <= totalDaysInMonth; day++) {
+      const d = new Date(year, month - 1, day);
+      d.setHours(0, 0, 0, 0);
+      const isWeekend = (d.getDay() === 0 || d.getDay() === 6);
+      if (!isWeekend) {
+        workingDaysTotal++;
+        const dFormatted = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const hasCheckIn = !!recordMap[dFormatted];
+        const hasLeave = !!leaveMap[dFormatted];
+
+        if (d < today) {
+          workingDaysElapsed++;
+          if (!hasCheckIn && !hasLeave) {
+            absent++;
+          }
+        }
+      }
+    }
+
+    const effectiveWorking = workingDaysElapsed > 0 ? workingDaysElapsed : workingDaysTotal;
+    const ratio = effectiveWorking > 0
+      ? Math.min(100, Math.round(((present + late + approvedLeaves.length) / effectiveWorking) * 100))
+      : 0;
+
+    const histPresent = document.getElementById('histPresent');
+    const histLate = document.getElementById('histLate');
+    const histAbsent = document.getElementById('histAbsent');
+    const histLeaves = document.getElementById('histLeaves');
+    const histWorking = document.getElementById('histWorking');
+    const histRatio = document.getElementById('histRatio');
+
+    if (histPresent) histPresent.textContent = present;
+    if (histLate) histLate.textContent = late;
+    if (histAbsent) histAbsent.textContent = absent;
+    if (histLeaves) histLeaves.textContent = approvedLeaves.length;
+    if (histWorking) histWorking.textContent = workingDaysTotal;
+    if (histRatio) histRatio.textContent = `${ratio}%`;
+
+    // Render Calendar
+    renderCalendar(year, month, records, leaveMap);
+
+    // Render Table (including approved leaves)
+    renderAttendanceTable(records, approvedLeaves, recordMap);
+  } catch (err) {
+    console.error('Error loading history:', err);
+    showToast('Failed to load attendance records', 'error');
+  }
+}
+
+function renderCalendar(year, month, records, leaveMap = {}) {
+  const calendarGrid = document.getElementById('calendarGrid');
+  if (!calendarGrid) return;
+
+  calendarGrid.innerHTML = '';
+
+  // Day names header
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  dayNames.forEach(name => {
+    const dayHeader = document.createElement('div');
+    dayHeader.className = 'calendar-day-header';
+    dayHeader.style.cssText = 'font-weight:600; text-align:center; padding:8px 0; color:var(--text-gray); font-size:0.85rem;';
+    dayHeader.textContent = name;
+    calendarGrid.appendChild(dayHeader);
+  });
+
+  const firstDay = new Date(year, month - 1, 1).getDay();
+  const totalDays = new Date(year, month, 0).getDate();
+
+  // Create date lookup map
+  const recordMap = {};
+  (records || []).forEach(r => {
+    if (r.date) {
+      const dStr = r.date.split('T')[0];
+      recordMap[dStr] = r;
+    }
+  });
+
+  // Empty cells before first day of month
+  for (let i = 0; i < firstDay; i++) {
+    const empty = document.createElement('div');
+    empty.className = 'calendar-day empty';
+    empty.style.cssText = 'min-height:75px; background:var(--off-white); border:1px solid var(--border); border-radius:6px; opacity:0.4;';
+    calendarGrid.appendChild(empty);
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Days of month
+  for (let d = 1; d <= totalDays; d++) {
+    const cell = document.createElement('div');
+    const dateObj = new Date(year, month - 1, d);
+    dateObj.setHours(0, 0, 0, 0);
+    const isWeekend = dateObj.getDay() === 0 || dateObj.getDay() === 6;
+    const isToday = dateObj.getTime() === today.getTime();
+    const dateFormatted = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const rec = recordMap[dateFormatted];
+    const leaveRec = leaveMap[dateFormatted];
+
+    let bg = 'var(--white)';
+    let badgeText = '';
+    let badgeColor = '';
+    let extraInfo = '';
+
+    if (isWeekend) {
+      bg = '#F3F4F6';
+      badgeText = 'Weekend';
+      badgeColor = '#9CA3AF';
+    } else if (rec) {
+      const st = (rec.status || '').toLowerCase();
+      if (st === 'late') {
+        bg = '#FFFBEB';
+        badgeText = 'Late';
+        badgeColor = '#F59E0B';
+      } else {
+        bg = '#ECFDF5';
+        badgeText = 'Present';
+        badgeColor = '#10B981';
+      }
+      if (rec.checkInTime) {
+        extraInfo = `<div style="font-size:0.65rem; color:var(--text-gray);">${formatTime(rec.checkInTime)}</div>`;
+      }
+    } else if (leaveRec) {
+      bg = '#EFF6FF';
+      badgeText = 'Leave';
+      badgeColor = '#3B82F6';
+      extraInfo = `<div style="font-size:0.65rem; color:#2563EB;">Approved</div>`;
+    } else if (dateObj < today) {
+      bg = '#FEF2F2';
+      badgeText = 'Absent';
+      badgeColor = '#EF4444';
+    } else if (isToday) {
+      badgeText = 'Today';
+      badgeColor = '#4F46E5';
+    }
+
+    cell.style.cssText = `
+      min-height: 75px; background: ${bg}; border: 1px solid ${isToday ? '#4F46E5' : 'var(--border)'};
+      border-radius: 8px; padding: 6px; display: flex; flex-direction: column;
+      justify-content: space-between; font-size: 0.85rem; transition: transform 0.15s;
+      ${isToday ? 'outline: 2px solid #C7D2FE;' : ''}
+    `;
+
+    cell.innerHTML = `
+      <div style="font-weight: 700; color: var(--text-black);">${d}</div>
+      ${badgeText ? `<div style="font-size: 0.7rem; font-weight: 600; color: ${badgeColor};">${badgeText}</div>` : ''}
+      ${extraInfo}
+    `;
+
+    calendarGrid.appendChild(cell);
+  }
+}
+
+function renderAttendanceTable(records, approvedLeaves = [], recordMap = {}) {
+  const tbody = document.getElementById('attendanceTableBody');
+  if (!tbody) return;
+
+  const allRows = [];
+  (records || []).forEach(r => {
+    allRows.push({
+      date: r.date,
+      status: r.status || 'Present',
+      checkInTime: r.checkInTime,
+      checkInPhotoUrl: r.checkInPhotoUrl,
+      checkInLat: r.checkInLat,
+      checkInLng: r.checkInLng,
+      checkInAddress: r.checkInAddress,
+      checkInAccuracy: r.checkInAccuracy,
+      checkInClassification: r.checkInClassification,
+      checkInVerification: r.checkInVerification,
+      checkInStatusLabel: r.checkInStatusLabel,
+      checkInOfficeMatch: r.checkInOfficeMatch,
+      checkInBranchName: r.checkInBranchName,
+      checkInFlags: r.checkInFlags,
+      checkInErrorMessage: r.checkInErrorMessage,
+      checkOutTime: r.checkOutTime,
+      checkOutPhotoUrl: r.checkOutPhotoUrl,
+      checkOutLat: r.checkOutLat,
+      checkOutLng: r.checkOutLng,
+      checkOutAddress: r.checkOutAddress,
+      checkOutAccuracy: r.checkOutAccuracy,
+      checkOutClassification: r.checkOutClassification,
+      checkOutVerification: r.checkOutVerification,
+      checkOutStatusLabel: r.checkOutStatusLabel,
+      checkOutOfficeMatch: r.checkOutOfficeMatch,
+      checkOutBranchName: r.checkOutBranchName,
+      checkOutFlags: r.checkOutFlags,
+      checkOutErrorMessage: r.checkOutErrorMessage,
+      totalHours: r.totalHours
+    });
+  });
+
+  (approvedLeaves || []).forEach(l => {
+    const dStr = (l.date || '').split('T')[0];
+    if (!recordMap[dStr]) {
+      allRows.push({
+        date: dStr,
+        status: 'On Leave',
+        checkInTime: null,
+        checkOutTime: null,
+        totalHours: null,
+        isLeave: true,
+        reason: l.reason
+      });
+    }
+  });
+
+  allRows.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+  if (allRows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No records found for the selected period.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = allRows.map(r => {
+    const formattedDate = formatDate(r.date);
+
+    if (r.isLeave) {
+      return `
+        <tr>
+          <td><strong>${formattedDate}</strong></td>
+          <td><span class="badge badge-leave">On Leave</span></td>
+          <td colspan="2"><span style="color:#2563EB; font-weight:600;">Approved Leave</span> — ${escapeHtml(r.reason || 'Personal Leave')}</td>
+          <td colspan="2"><span style="color:#6B7280; font-size:0.85rem;">Excused Absence</span></td>
+          <td><strong>—</strong></td>
+        </tr>
+      `;
+    }
+
+    // Check-In Photo
+    let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
+    if (r.checkInPhotoUrl) {
+      inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'Check-In Verification (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${escapeHtml(r.checkInAddress || '')}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.82rem;">
+        <span style="font-size:1rem;">📸</span> View Photo
+      </button>`;
+    }
+
+    const formatStudentLocBadge = (cls, acc, ver, extra = {}) => {
+      if (typeof formatPhase5StatusBadgeHtml === 'function') {
+        return formatPhase5StatusBadgeHtml({
+          statusLabel: extra.statusLabel,
+          officeMatch: extra.officeMatch,
+          branchName: extra.branchName,
+          accuracy: acc,
+          classification: cls,
+          verification: ver,
+          lat: extra.lat,
+          lng: extra.lng,
+          flags: extra.flags,
+          errorMessage: extra.errorMessage
+        });
+      }
+      if (!cls && !ver) return '';
+      const isOk = cls === 'GPS_VERIFIED' && (!ver || ver === 'Verified');
+      const isFlag = ver && String(ver).startsWith('Flagged');
+      const bg = isFlag ? '#FEE2E2' : (isOk ? '#DCFCE7' : '#FEF3C7');
+      const fg = isFlag ? '#991B1B' : (isOk ? '#166534' : '#92400E');
+      const accStr = (acc !== undefined && acc !== null && acc !== '') ? ` ±${Math.round(Number(acc))}m` : '';
+      return `<div><span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:0.7rem;font-weight:600;background:${bg};color:${fg};margin-top:2px;">${escapeHtml(ver || cls)}${accStr}</span></div>`;
+    };
+
+    const inExtra = {
+      statusLabel: r.checkInStatusLabel,
+      officeMatch: r.checkInOfficeMatch,
+      branchName: r.checkInBranchName,
+      lat: r.checkInLat,
+      lng: r.checkInLng,
+      flags: r.checkInFlags,
+      errorMessage: r.checkInErrorMessage
+    };
+    const outExtra = {
+      statusLabel: r.checkOutStatusLabel,
+      officeMatch: r.checkOutOfficeMatch,
+      branchName: r.checkOutBranchName,
+      lat: r.checkOutLat,
+      lng: r.checkOutLng,
+      flags: r.checkOutFlags,
+      errorMessage: r.checkOutErrorMessage
+    };
+
+    const safeInAddr = (typeof sanitizeLegacyLocationAddress === 'function')
+      ? sanitizeLegacyLocationAddress(r.checkInAddress, { ...inExtra, classification: r.checkInClassification, accuracy: r.checkInAccuracy, verification: r.checkInVerification })
+      : (r.checkInAddress || 'Office / Browser Check-In');
+    const safeOutAddr = (typeof sanitizeLegacyLocationAddress === 'function')
+      ? sanitizeLegacyLocationAddress(r.checkOutAddress, { ...outExtra, classification: r.checkOutClassification, accuracy: r.checkOutAccuracy, verification: r.checkOutVerification })
+      : (r.checkOutAddress || 'Office / Browser Check-Out');
+
+    // Check-In Location
+    let inLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
+    if (r.checkInLat && r.checkInLng) {
+      inLoc = `<div>
+        <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
+        <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:3px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          📍 View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+        </a>
+        ${formatStudentLocBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}
+      </div>`;
+    } else if (r.checkInAddress || r.checkInTime) {
+      inLoc = `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</span>${formatStudentLocBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}`;
+    }
+
+    // Check-Out Photo
+    let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
+    if (r.checkOutPhotoUrl) {
+      outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'Check-Out Verification (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${escapeHtml(safeOutAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.82rem;">
+        <span style="font-size:1rem;">📸</span> View Photo
+      </button>`;
+    }
+
+    // Check-Out Location
+    let outLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
+    if (r.checkOutLat && r.checkOutLng) {
+      outLoc = `<div>
+        <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
+        <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge" style="display:inline-flex; align-items:center; gap:3px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          📍 View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+        </a>
+        ${formatStudentLocBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}
+      </div>`;
+    } else if (r.checkOutAddress || r.checkOutTime) {
+      outLoc = `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</span>${formatStudentLocBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}`;
+    }
+
+    return `
+      <tr>
+        <td><strong>${formattedDate}</strong></td>
+        <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+        <td>
+          <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkInTime)}</div>
+          <div style="margin-top:2px;">${inPhoto}</div>
+        </td>
+        <td>${inLoc}</td>
+        <td>
+          <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkOutTime)}</div>
+          <div style="margin-top:2px;">${outPhoto}</div>
+        </td>
+        <td>${outLoc}</td>
+        <td><strong>${r.totalHours ? r.totalHours + ' hrs' : '-'}</strong></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// ─────────────────────────────────────────────────────────────
+// 3. Leave Requests Page Logic
+// ─────────────────────────────────────────────────────────────
+async function initLeavePage() {
+  const session = checkAuth();
+  if (!session) return;
+
+  const headerUserEl = document.getElementById('headerUserName');
+  if (headerUserEl) headerUserEl.textContent = session.userName || 'Student';
+
+  // Set minimum date to today for leave request
+  const leaveDateInput = document.getElementById('leaveDate');
+  if (leaveDateInput) {
+    const todayStr = new Date().toISOString().split('T')[0];
+    leaveDateInput.min = todayStr;
+  }
+
+  // Handle leave form submission
+  const leaveForm = document.getElementById('leaveForm');
+  if (leaveForm) {
+    leaveForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const date = document.getElementById('leaveDate').value;
+      const reason = document.getElementById('leaveReason').value.trim();
+
+      if (!date || !reason) {
+        showToast('Please enter both date and reason for leave', 'warning');
+        return;
+      }
+
+      const submitBtn = leaveForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await submitLeave(session.userId, date, reason);
+        if (res.success) {
+          showToast('Leave request submitted successfully!', 'success');
+          leaveForm.reset();
+          await loadMyLeaves(session.userId);
+        } else {
+          showToast(res.message || 'Failed to submit leave request', 'error');
+        }
+      } catch (err) {
+        showToast('Error: ' + err.message, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  await loadMyLeaves(session.userId);
+}
+
+async function loadMyLeaves(userId) {
+  const tbody = document.getElementById('leaveTableBody');
+  if (!tbody) return;
+
+  try {
+    const res = await getLeaves(userId);
+    const leaves = res.success && res.data ? (Array.isArray(res.data) ? res.data : (res.data.leaves || [])) : [];
+
+    if (leaves.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted" style="padding:2rem;">No leave requests yet.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = leaves.map(l => {
+      let badgeClass = 'badge-pending';
+      const status = (l.status || 'Pending').toLowerCase();
+      if (status === 'approved') badgeClass = 'badge-present';
+      if (status === 'rejected') badgeClass = 'badge-absent';
+
+      return `
+        <tr>
+          <td><strong>${formatDate(l.date)}</strong></td>
+          <td>${escapeHtml(l.reason || '-')}</td>
+          <td><span class="badge ${badgeClass}">${escapeHtml(l.status || 'Pending')}</span></td>
+          <td>${escapeHtml(l.adminNotes || '-')}</td>
+          <td>${formatDate(l.requestedAt)}</td>
+        </tr>
+      `;
+    }).join('');
+  } catch (err) {
+    console.error('Error loading leaves:', err);
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger" style="padding:2rem;">Failed to load leave requests.</td></tr>';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 4. Student Profile Page Logic
+// ─────────────────────────────────────────────────────────────
+async function initProfilePage() {
+  const session = checkAuth();
+  if (!session) return;
+
+  const headerUserEl = document.getElementById('headerUserName');
+  if (headerUserEl) headerUserEl.textContent = session.userName || 'Student';
+
+  // Load profile data
+  try {
+    const res = await getProfile(session.userId);
+    const profile = res.success && res.data ? res.data : session;
+
+    const profNameEl = document.getElementById('profName');
+    const profEmailEl = document.getElementById('profEmail');
+    const profDeptEl = document.getElementById('profDept') || document.getElementById('profDeptBadge');
+    const profIdEl = document.getElementById('profId');
+    const profPhoneEl = document.getElementById('profPhone');
+    const profJoiningEl = document.getElementById('profJoining');
+
+    if (profNameEl) profNameEl.textContent = profile.name || session.userName;
+    if (profEmailEl) profEmailEl.textContent = profile.email || session.userEmail;
+    if (profDeptEl) profDeptEl.textContent = profile.department || session.userDept || 'Intern';
+    if (profIdEl) profIdEl.textContent = profile.id || session.userId;
+    if (profPhoneEl) profPhoneEl.textContent = profile.phone || '-';
+    if (profJoiningEl) profJoiningEl.textContent = formatDate(profile.joiningDate) || '-';
+
+    // Initials avatar
+    const avatar = document.getElementById('profileAvatar');
+    if (avatar) {
+      const initials = (profile.name || session.userName || 'U')
+        .split(' ')
+        .map(n => n[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+      avatar.textContent = initials;
+    }
+
+    // Load student's assigned company assets
+    const assetsContainer = document.getElementById('studentAssetsList');
+    if (assetsContainer) {
+      try {
+        const assignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+        const assets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+        const categories = JSON.parse(localStorage.getItem('techy_asset_categories') || '[]');
+
+        const myAssignments = assignments.filter(a => a.empId === session.userId && a.status === 'active');
+        if (myAssignments.length > 0) {
+          assetsContainer.innerHTML = myAssignments.map(asgn => {
+            const asset = assets.find(a => a.assetId === asgn.assetId);
+            const cat = asset ? categories.find(c => c.categoryId === asset.categoryId) : null;
+            const icon = cat ? (cat.icon || '📦') : '📦';
+            const catName = escapeHtml(cat ? cat.name : 'Asset');
+            const assetName = escapeHtml(asset ? asset.name : asgn.assetId);
+            const details = escapeHtml((asset && (asset.brand || asset.model)) ? `${asset.brand || ''} ${asset.model || ''}`.trim() : '');
+            const identifier = escapeHtml((asset && (asset.serialNumber || asset.licenseKey)) ? (asset.serialNumber || asset.licenseKey) : '');
+            const safeAssignedDate = escapeHtml(asgn.assignedDate || '—');
+
+            return `
+              <div style="background: var(--off-white); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: flex; gap: 12px; align-items: flex-start;">
+                <div style="font-size: 2rem; line-height: 1;">${icon}</div>
+                <div style="flex: 1;">
+                  <div style="font-weight: 700; color: var(--text-black); font-size: 0.95rem;">${assetName}</div>
+                  <div style="font-size: 0.78rem; color: var(--primary); font-weight: 600;">${catName}</div>
+                  ${details ? `<div style="font-size: 0.8rem; color: var(--text-gray); margin-top: 2px;">${details}</div>` : ''}
+                  ${identifier ? `<div style="font-size: 0.75rem; font-family: monospace; background: white; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-top: 4px; border: 1px solid var(--border);">${identifier}</div>` : ''}
+                  <div style="font-size: 0.72rem; color: var(--text-gray); margin-top: 6px;">Assigned: ${safeAssignedDate}</div>
+                </div>
+              </div>
+            `;
+          }).join('');
+        } else {
+          assetsContainer.innerHTML = '<div style="color: var(--text-gray); font-size: 0.9rem; grid-column: 1 / -1; padding: 1rem 0;">No company assets or software licenses currently assigned to your account.</div>';
+        }
+      } catch (e) {
+        assetsContainer.innerHTML = '<div style="color: var(--text-gray); font-size: 0.9rem; grid-column: 1 / -1;">No asset records found.</div>';
+      }
+    }
+  } catch (err) {
+    console.error('Error loading profile:', err);
+  }
+
+  // Handle password change form
+  const passForm = document.getElementById('passwordForm');
+  if (passForm) {
+    passForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const oldPass = document.getElementById('oldPassword').value;
+      const newPass = document.getElementById('newPassword').value;
+      const confirmPass = document.getElementById('confirmPassword').value;
+
+      if (newPass !== confirmPass) {
+        showToast('New passwords do not match!', 'error');
+        return;
+      }
+
+      if (newPass.length < 6) {
+        showToast('Password must be at least 6 characters long.', 'warning');
+        return;
+      }
+
+      const submitBtn = passForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await changePassword(session.userId, oldPass, newPass);
+        if (res.success) {
+          showToast('Password changed successfully!', 'success');
+          passForm.reset();
+        } else {
+          showToast(res.message || 'Failed to change password.', 'error');
+        }
+      } catch (err) {
+        showToast('Error: ' + err.message, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+}
+window.initStudentProfilePage = initProfilePage;

@@ -1,0 +1,23 @@
+{
+  "name": "techythrone-academy-attendance",
+  "version": "1.0.0",
+  "description": "Techythrone Academy — Attendance Management System",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000 -H 0.0.0.0",
+    "build": "next build",
+    "start": "next start -p 3000 -H 0.0.0.0",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "typescript": "^7.0.2",
+    "zod": "^4.6.7"
+  }
+}

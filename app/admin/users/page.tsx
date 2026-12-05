@@ -1,0 +1,393 @@
+'use client';
+
+import { useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import ScriptRunner from '@/components/ScriptRunner';
+
+const ADMIN_USERS_SCRIPTS = [
+  '/js/device-lock.js',
+  '/js/api.js',
+  '/js/auth.js',
+  '/js/sidebar.js',
+  '/js/admin.js',
+];
+
+export default function AdminUsersPage() {
+  const handleInit = useCallback(() => {
+    const w = window as any;
+    w.buildAdminSidebar?.('users');
+    w.initUsersPage?.();
+  }, []);
+
+  return (
+    <>
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div
+              className="card-body"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '1rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ flex: 1, maxWidth: '420px', display: 'flex', gap: '8px' }}>
+                <select
+                  id="userSearchField"
+                  style={{
+                    padding: '8px 10px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    fontSize: '.85rem',
+                    minWidth: '90px',
+                  }}
+                >
+                  <option value="name">Name</option>
+                  <option value="email">Email</option>
+                  <option value="department">Department</option>
+                  <option value="role">Role</option>
+                  <option value="branch">Branch</option>
+                  <option value="id">ID</option>
+                </select>
+                <input
+                  type="text"
+                  id="userSearchInput"
+                  placeholder="Search for matching users..."
+                  style={{
+                    flex: 1,
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                  }}
+                />
+              </div>
+              <button
+                className="btn btn-primary"
+                onClick={() => (window as any).openAddUserModal?.()}
+              >
+                + Add New User
+              </button>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h3>
+                Users{' '}
+                <span
+                  id="usersTotalBadge"
+                  className="badge"
+                  style={{
+                    background: 'var(--primary)',
+                    color: '#fff',
+                    marginLeft: '8px',
+                    fontSize: '.78rem',
+                  }}
+                ></span>
+              </h3>
+            </div>
+            <div className="card-body">
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table" style={{ width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>User</th>
+                      <th>Email</th>
+                      <th>Branch</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th style={{ minWidth: '220px' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="usersTableBody">
+                    <tr>
+                      <td colSpan={7} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
+                        Loading users...
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+      <div
+        id="userModalOverlay"
+        style={{
+          display: 'none',
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(0,0,0,0.5)',
+          zIndex: 10000,
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '1rem',
+        }}
+      >
+        <div className="card" style={{ width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div className="card-header">
+            <h3 id="userModalTitle">Add New User</h3>
+            <button
+              onClick={() => (window as any).closeUserModal?.()}
+              style={{
+                fontSize: '1.5rem',
+                cursor: 'pointer',
+                color: 'var(--text-gray)',
+                border: 'none',
+                background: 'none',
+              }}
+            >
+              &times;
+            </button>
+          </div>
+          <div className="card-body">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                (window as any).handleSaveUser?.(e);
+              }}
+            >
+              <input type="hidden" id="userFormId" />
+
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  id="userFormName"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                  }}
+                />
+                <small
+                  id="userFormNameNotice"
+                  style={{
+                    display: 'none',
+                    color: '#DC2626',
+                    fontSize: '0.78rem',
+                    marginTop: '4px',
+                    fontWeight: 500,
+                  }}
+                ></small>
+              </div>
+
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                  Email Address *
+                </label>
+                <input
+                  type="email"
+                  id="userFormEmail"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                  }}
+                />
+              </div>
+
+              <div id="userFormPassGroup" style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                  Password * (Initial)
+                </label>
+                <input
+                  type="password"
+                  id="userFormPass"
+                  minLength={6}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Role
+                  </label>
+                  <select
+                    id="userFormRole"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <option value="trainee">Trainee</option>
+                    <option value="instructor">Instructor</option>
+                    <option value="teamlead">Team Lead</option>
+                    <option value="branchhead">Branch Head</option>
+                    <option value="teammanager">Team Manager</option>
+                    <option value="teamhead">Team Head</option>
+                    <option value="admin">Admin</option>
+                    <option value="superadmin">Super Admin</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Branch
+                  </label>
+                  <select
+                    id="userFormBranch"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <option value="">— No Branch —</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Department
+                  </label>
+                  <select
+                    id="userFormDept"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <option value="HR">HR</option>
+                    <option value="Trainers / R&D">Trainers / R&amp;D</option>
+                    <option value="Sales">Sales</option>
+                    <option value="DM">DM</option>
+                    <option value="Technical Dev">Technical Dev</option>
+                    <option value="Acc / Finance">Acc / Finance</option>
+                    <option value="Operators">Operators</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Phone
+                  </label>
+                  <input
+                    type="text"
+                    id="userFormPhone"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                  Work Mode / Shift Schedule
+                </label>
+                <select
+                  id="userFormWorkMode"
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                  }}
+                >
+                  <option value="onsite">🏢 On-Site Employee</option>
+                  <option value="remote">🏠 Remote Employee</option>
+                  <option value="hybrid">🔄 Hybrid Employee</option>
+                  <option value="intern">🎓 Intern</option>
+                </select>
+              </div>
+
+              <div
+                id="userModalAssetsSection"
+                style={{
+                  display: 'none',
+                  marginBottom: '1rem',
+                  padding: '12px',
+                  background: '#F9FAFB',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-black)' }}>
+                    📦 Assigned Company Assets
+                  </span>
+                  <Link
+                    to="/admin/assets"
+                    onClick={() => (window as any).closeUserModal?.()}
+                    style={{ fontSize: '0.78rem', color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}
+                  >
+                    Manage in Assets ➔
+                  </Link>
+                </div>
+                <div id="userModalAssetsList" style={{ fontSize: '0.85rem', color: 'var(--text-gray)' }}>
+                  No assets assigned to this employee.
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '1rem',
+                  marginTop: '1.25rem',
+                  paddingTop: '1rem',
+                  borderTop: '1px solid var(--border)',
+                }}
+              >
+                <button
+                  type="button"
+                  id="userModalDeleteBtn"
+                  className="btn btn-sm"
+                  style={{
+                    display: 'none',
+                    background: '#DC2626',
+                    color: '#fff',
+                    border: 'none',
+                    padding: '7px 14px',
+                    fontWeight: 600,
+                    borderRadius: '6px',
+                  }}
+                >
+                  🗑️ Delete User
+                </button>
+                <div style={{ display: 'flex', gap: '0.75rem', marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => (window as any).closeUserModal?.()}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Save User
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <ScriptRunner scripts={ADMIN_USERS_SCRIPTS} onReady={handleInit} />
+    </>
+  );
+}

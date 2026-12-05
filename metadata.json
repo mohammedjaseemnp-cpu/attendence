@@ -1,0 +1,8 @@
+{
+  "name": "Techythrone Academy — Attendance",
+  "description": "Attendance Management System with GPS verification, selfie check-in, leave management, task tracking, asset management, and role-based access control.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ]
+}

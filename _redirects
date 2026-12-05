@@ -1,4 +1,0 @@
-# Netlify & Cloudflare Pages Redirects
-# Secretly proxies /api to the Google Apps Script backend
-/api  https://script.google.com/macros/s/AKfycbxyqfktkAqK3LynXqGNAVWezEGncV0Rnl7upodIJaPxTfWOTdTR6dzWP_7WC4ePDKDh/exec  200!
-/api/*  https://script.google.com/macros/s/AKfycbxyqfktkAqK3LynXqGNAVWezEGncV0Rnl7upodIJaPxTfWOTdTR6dzWP_7WC4ePDKDh/exec  200!

@@ -1,0 +1,91 @@
+// ============================================================
+// Phase 7: Prisma Schema for Employee Attendance & Location Verification
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum LocationSource {
+  gps_wifi
+  cached
+  ip_estimate
+  none
+}
+
+enum LocationStatusLabel {
+  IN_OFFICE
+  APPROXIMATE
+  OUTSIDE_OFFICE_REVIEW
+  NO_LOCATION
+}
+
+model OfficeBranchIp {
+  id         String   @id @default(cuid())
+  branchId   String   @map("branch_id")
+  branchName String   @map("branch_name")
+  publicIp   String   @map("public_ip")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([branchId, publicIp])
+  @@index([publicIp])
+  @@map("office_branch_ips")
+}
+
+model AttendanceLog {
+  id                  String              @id @default(cuid())
+  recordId            String              @unique @map("record_id")
+  employeeId          String              @map("employee_id")
+  employeeName        String              @map("employee_name")
+  department          String              @default("General")
+  attendanceDate      String              @map("attendance_date")
+  actionType          String              @default("CHECK_IN") @map("action_type")
+
+  // Phase 7 Required Columns
+  serverTime          DateTime            @default(now()) @map("server_time")
+  latitude            Float?              @map("latitude")
+  longitude           Float?              @map("longitude")
+  accuracyM           Float?              @map("accuracy_m")
+  source              LocationSource      @default(none) @map("source")
+  publicIp            String?             @map("public_ip")
+  officeMatch         Boolean             @default(false) @map("office_match")
+  branchName          String?             @map("branch_name")
+  statusLabel         LocationStatusLabel @default(NO_LOCATION) @map("status_label")
+  errorMessage        String?             @map("error_message")
+  selfieRef           String?             @map("selfie_ref")
+  flags               String[]            @default([]) @map("flags")
+
+  // Check-Out paired fields (when stored in a single daily row)
+  checkOutServerTime  DateTime?           @map("check_out_server_time")
+  checkOutLatitude    Float?              @map("check_out_latitude")
+  checkOutLongitude   Float?              @map("check_out_longitude")
+  checkOutAccuracyM   Float?              @map("check_out_accuracy_m")
+  checkOutSource      LocationSource?     @map("check_out_source")
+  checkOutPublicIp    String?             @map("check_out_public_ip")
+  checkOutOfficeMatch Boolean?            @map("check_out_office_match")
+  checkOutBranchName  String?             @map("check_out_branch_name")
+  checkOutStatusLabel LocationStatusLabel? @map("check_out_status_label")
+  checkOutErrorMsg    String?             @map("check_out_error_message")
+  checkOutSelfieRef   String?             @map("check_out_selfie_ref")
+  checkOutFlags       String[]            @default([]) @map("check_out_flags")
+
+  address             String?             @map("address")
+  checkOutAddress     String?             @map("check_out_address")
+  totalHours          String?             @map("total_hours")
+  attendanceStatus    String              @default("Present") @map("attendance_status")
+
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  @@index([employeeId, attendanceDate])
+  @@index([statusLabel])
+  @@index([officeMatch])
+  @@map("attendance_logs")
+}
