@@ -6,28 +6,21 @@ import {
 } from '@/lib/backend';
 import {
   AttendanceSubmissionSchema,
-  computeLocationStatusLabel,
-  extractClientIp,
-  formatStatusLabelDescription,
-  getMergedOfficeIpAllowlist,
-  runAntiFakeChecks,
-  verifyOfficeIp,
+  classifyBrowserLocationAccuracy,
+  normalizeLocationTimestamp,
 } from '@/lib/officeIpVerify';
 
 /**
  * ============================================================
- * Phase 4.1: Check-In Backend Route Handler
+ * Check-In Backend Route Handler
  * POST /api/attendance/check-in
  * ============================================================
- * 1. Validates request body with Zod (AttendanceSubmissionSchema).
- * 2. Extracts client public IP from x-forwarded-for (first value) or x-real-ip,
- *    stripping "::ffff:".
- * 3. Compares client IP against multi-branch office IP allowlist.
- * 4. Uses SERVER time only. Never trusts any client-sent "inOffice" flag.
- * 5. Runs Phase 6 anti-fake checks (flags suspicious patterns, never blocks check-in).
- * 6. Computes Phase 5 status label:
- *    IN_OFFICE | APPROXIMATE | OUTSIDE_OFFICE_REVIEW | NO_LOCATION
- * 7. Forwards the enriched check-in record to the active Google Apps Script backend.
+ * 1. Validates request body with Zod (AttendanceSubmissionSchema),
+ *    requiring actual coordinates (latitude, longitude, accuracy, timestamp)
+ *    from the browser's native Geolocation API.
+ * 2. No IP geolocation fallback or office IP verification.
+ * 3. Forwards the check-in record and browser geolocation details
+ *    to the existing Google Apps Script backend and Google Sheets.
  */
 
 export async function POST(req: NextRequest) {
@@ -58,7 +51,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        message: 'Validation failed for check-in payload.',
+        message:
+          'Valid browser geolocation (latitude, longitude, accuracy in meters, and timestamp) is required to check in.',
         errors: parsed.error.flatten().fieldErrors,
       },
       { status: 400 }
@@ -66,117 +60,56 @@ export async function POST(req: NextRequest) {
   }
 
   const input = parsed.data;
-
-  // Phase 4.1: Always use SERVER time only
   const serverNow = new Date();
   const serverTimeIso = serverNow.toISOString();
-  const serverTimeMs = serverNow.getTime();
-
-  // Phase 4.1: Extract client IP and compare with office IP allowlist
-  const clientIp = extractClientIp(req.headers);
-  const allowlist = getMergedOfficeIpAllowlist();
-  const officeCheck = verifyOfficeIp(clientIp, allowlist);
-
-  // Phase 6: Run anti-fake checks (flag, do not block)
-  const flags = runAntiFakeChecks({
-    serverTimeMs,
-    clientTimestamp: input.timestamp,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    source: input.source,
-    ipLatitude: input.ipLatitude,
-    ipLongitude: input.ipLongitude,
-    priorCheckIn: null,
-    recentCoordinatesHistory: input.recentCoordinatesHistory,
-  });
-
-  // Phase 5: Compute authoritative status label
-  const statusLabel = computeLocationStatusLabel({
-    officeMatch: officeCheck.officeMatch,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    accuracy: input.accuracy,
-    source: input.source,
-    flags,
-  });
-
-  const statusDescription = formatStatusLabelDescription({
-    statusLabel,
-    branchName: officeCheck.branchName,
-    accuracy: input.accuracy,
-    source: input.source,
-    errorMessage: input.error,
-  });
+  const locationTimestampIso = normalizeLocationTimestamp(input.timestamp);
+  const { classification, statusLabel } = classifyBrowserLocationAccuracy(input.accuracy);
 
   const resolvedAddress =
-    input.address && input.address !== 'Location unavailable'
-      ? `${input.address} [${statusDescription}]`
-      : officeCheck.officeMatch && officeCheck.branchName
-      ? `${officeCheck.branchName} [${statusDescription}]`
-      : statusDescription;
+    input.address && input.address.trim()
+      ? input.address.trim()
+      : `${input.latitude.toFixed(6)}, ${input.longitude.toFixed(6)}`;
 
-  // Phase 7 fields structured record
   const locationRecord = {
     server_time: serverTimeIso,
     latitude: input.latitude,
     longitude: input.longitude,
     accuracy_m: input.accuracy,
-    source: input.source,
-    public_ip: officeCheck.publicIp,
-    office_match: officeCheck.officeMatch,
-    branch_name: officeCheck.branchName,
+    location_timestamp: locationTimestampIso,
+    source: 'browser_geolocation',
+    classification,
     status_label: statusLabel,
-    error_message: input.error || null,
     selfie_ref: input.selfieRef || (input.photoBase64 ? 'selfie_captured' : null),
-    flags,
   };
-
-  // Map to Apps Script classification so existing Sheets rules never reject check-in
-  const backendClassification =
-    statusLabel === 'IN_OFFICE'
-      ? 'GPS_VERIFIED'
-      : statusLabel === 'APPROXIMATE'
-      ? 'BROWSER_LOCATION'
-      : statusLabel === 'OUTSIDE_OFFICE_REVIEW'
-      ? 'IP_ESTIMATED'
-      : 'LOCATION_UNAVAILABLE';
 
   const appsScriptPayload = {
     action: 'checkIn',
     token: input.token,
     empId: input.empId,
     photoBase64: input.photoBase64,
-    lat: input.latitude ?? '',
-    lng: input.longitude ?? '',
+    lat: input.latitude,
+    lng: input.longitude,
     address: resolvedAddress,
-    accuracy: input.accuracy ?? '',
-    classification: backendClassification,
-    gpsTimestamp: serverTimeIso,
+    accuracy: input.accuracy,
+    classification,
+    gpsTimestamp: locationTimestampIso,
+    locationTimestamp: locationTimestampIso,
     serverTime: serverTimeIso,
-    source: input.source,
-    publicIp: officeCheck.publicIp,
-    officeMatch: officeCheck.officeMatch,
-    branchName: officeCheck.branchName || '',
+    source: 'browser_geolocation',
     statusLabel,
-    errorMessage: input.error || '',
-    flags,
     data: {
       empId: input.empId,
       photoBase64: input.photoBase64,
-      lat: input.latitude ?? '',
-      lng: input.longitude ?? '',
+      lat: input.latitude,
+      lng: input.longitude,
       address: resolvedAddress,
-      accuracy: input.accuracy ?? '',
-      classification: backendClassification,
-      gpsTimestamp: serverTimeIso,
+      accuracy: input.accuracy,
+      classification,
+      gpsTimestamp: locationTimestampIso,
+      locationTimestamp: locationTimestampIso,
       serverTime: serverTimeIso,
-      source: input.source,
-      publicIp: officeCheck.publicIp,
-      officeMatch: officeCheck.officeMatch,
-      branchName: officeCheck.branchName || '',
+      source: 'browser_geolocation',
       statusLabel,
-      errorMessage: input.error || '',
-      flags,
     },
   };
 
@@ -204,18 +137,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           ...remoteResult,
+          remoteResult,
           locationVerification: locationRecord,
           data: remoteResult.data
             ? {
                 ...remoteResult.data,
                 ...locationRecord,
+                checkInLat: input.latitude,
+                checkInLng: input.longitude,
+                checkInAccuracy: input.accuracy,
+                checkInGpsTimestamp: locationTimestampIso,
+                checkInClassification: classification,
                 checkInStatusLabel: statusLabel,
-                checkInOfficeMatch: officeCheck.officeMatch,
-                checkInBranchName: officeCheck.branchName,
-                checkInPublicIp: officeCheck.publicIp,
-                checkInSource: input.source,
-                checkInFlags: flags,
-                checkInErrorMessage: input.error || '',
+                checkInSource: 'browser_geolocation',
               }
             : locationRecord,
         },
@@ -230,7 +164,7 @@ export async function POST(req: NextRequest) {
     {
       success: true,
       fallbackLocal: true,
-      message: 'Check-in verified by Next.js server.',
+      message: 'Check-in recorded with browser geolocation.',
       locationVerification: locationRecord,
       data: {
         empId: input.empId,
@@ -242,14 +176,11 @@ export async function POST(req: NextRequest) {
         checkInLat: input.latitude,
         checkInLng: input.longitude,
         checkInAccuracy: input.accuracy,
+        checkInGpsTimestamp: locationTimestampIso,
         checkInAddress: resolvedAddress,
+        checkInClassification: classification,
         checkInStatusLabel: statusLabel,
-        checkInOfficeMatch: officeCheck.officeMatch,
-        checkInBranchName: officeCheck.branchName,
-        checkInPublicIp: officeCheck.publicIp,
-        checkInSource: input.source,
-        checkInFlags: flags,
-        checkInErrorMessage: input.error || '',
+        checkInSource: 'browser_geolocation',
         ...locationRecord,
       },
     },

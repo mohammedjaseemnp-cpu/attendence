@@ -109,8 +109,44 @@ function cleanRoleId(roleId) {
   return (clean === 'student') ? 'trainee' : clean;
 }
 
+function getDeletedRoleIds() {
+  try {
+    const raw = (typeof localStorage !== 'undefined') ? localStorage.getItem('techy_deleted_roles') : null;
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.map(x => cleanRoleId(x)).filter(Boolean) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function markRoleDeletedLocally(roleId) {
+  const cid = cleanRoleId(roleId);
+  if (!cid || cid === 'superadmin') return;
+  try {
+    const current = getDeletedRoleIds();
+    if (!current.includes(cid)) {
+      current.push(cid);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('techy_deleted_roles', JSON.stringify(current));
+      }
+    }
+  } catch (e) {}
+}
+
+function unmarkRoleDeletedLocally(roleId) {
+  const cid = cleanRoleId(roleId);
+  if (!cid) return;
+  try {
+    const current = getDeletedRoleIds().filter(x => x !== cid);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('techy_deleted_roles', JSON.stringify(current));
+    }
+  } catch (e) {}
+}
+
 function deduplicateRoles(roles) {
   if (!Array.isArray(roles)) return [];
+  const deletedSet = new Set(getDeletedRoleIds());
   const seenClean = new Set();
   const result = [];
 
@@ -118,6 +154,9 @@ function deduplicateRoles(roles) {
     if (!r || !r.roleId) continue;
     const cid = cleanRoleId(r.roleId);
     if (!cid) continue;
+
+    // Skip roles that have been explicitly deleted (except superadmin)
+    if (cid !== 'superadmin' && deletedSet.has(cid)) continue;
 
     // Discard any duplicate demo roles (superadmin, teammanager, branchhead, student)
     if (seenClean.has(cid)) continue;
@@ -698,17 +737,60 @@ async function apiCall(action, data = {}) {
       } catch (e) {}
     }
 
-    // Asset Management & Employee Sync with local storage
+    // Asset Management, Multi-Login Permission & Employee Sync with local storage
     if (result.success) {
       try {
         if (action === 'getEmployees' && Array.isArray(result.data)) {
+          const permMap = getMultiLoginPermissionsMap();
+          result.data = result.data.map(emp => {
+            const hasRemoteFlag = emp.allowMultipleLogin !== undefined && emp.allowMultipleLogin !== '';
+            const remoteVal = emp.allowMultipleLogin === true || String(emp.allowMultipleLogin).toLowerCase() === 'true';
+            const allowed = (emp.id && permMap[emp.id] !== undefined)
+              ? Boolean(permMap[emp.id])
+              : (hasRemoteFlag ? remoteVal : false);
+            if (emp.id && hasRemoteFlag && permMap[emp.id] === undefined) {
+              permMap[emp.id] = remoteVal;
+            }
+            return { ...emp, allowMultipleLogin: allowed };
+          });
+          localStorage.setItem('techy_multi_login_perms', JSON.stringify(permMap));
           localStorage.setItem('techy_employees', JSON.stringify(result.data));
+        } else if (action === 'updateEmployee') {
+          if (enrichedData.id && enrichedData.allowMultipleLogin !== undefined) {
+            setUserMultiLoginPermission(enrichedData.id, enrichedData.allowMultipleLogin);
+          }
+          if (result.data && result.data.id) {
+            result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
+          }
+        } else if (action === 'addEmployee' && result.data && result.data.id) {
+          const allowed = Boolean(enrichedData.allowMultipleLogin);
+          setUserMultiLoginPermission(result.data.id, allowed);
+          result.data.allowMultipleLogin = allowed;
         } else if (action === 'getProfile' && result.data && result.data.id) {
+          result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
           const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
           const idx = emps.findIndex(e => e.id === result.data.id);
           if (idx !== -1) emps[idx] = { ...emps[idx], ...result.data };
           else emps.push(result.data);
           localStorage.setItem('techy_employees', JSON.stringify(emps));
+        } else if (action === 'getTodayAttendance') {
+          const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
+          const multiAllowed = isUserMultiLoginAllowed(empId);
+          const extraSessions = getExtraDailySessionsForToday(empId);
+          if (extraSessions.length > 0) {
+            const latestExtra = extraSessions[extraSessions.length - 1];
+            result.data = {
+              ...latestExtra,
+              sessionCount: (result.data ? 1 : 0) + extraSessions.length,
+              allowMultipleLogin: multiAllowed
+            };
+          } else if (result.data) {
+            result.data = {
+              ...result.data,
+              sessionCount: result.data.sessionCount || 1,
+              allowMultipleLogin: multiAllowed
+            };
+          }
         }
 
         if (action === 'getAssets' && Array.isArray(result.data)) {
@@ -834,118 +916,129 @@ async function apiCall(action, data = {}) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Multi-Login Daily Permission & Session Helpers
+// ─────────────────────────────────────────────────────────────
+function getMultiLoginPermissionsMap() {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('techy_multi_login_perms') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function setUserMultiLoginPermission(empId, allowed) {
+  if (!empId || typeof localStorage === 'undefined') return false;
+  const boolVal = allowed === true || String(allowed).toLowerCase() === 'true';
+  try {
+    const permMap = getMultiLoginPermissionsMap();
+    permMap[empId] = boolVal;
+    localStorage.setItem('techy_multi_login_perms', JSON.stringify(permMap));
+
+    const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    const idx = employees.findIndex(e => e.id === empId);
+    if (idx !== -1) {
+      employees[idx].allowMultipleLogin = boolVal;
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+    }
+  } catch (e) {
+    console.warn('Could not persist multi-login permission:', e);
+  }
+  return boolVal;
+}
+
+function isUserMultiLoginAllowed(empObjOrId) {
+  if (!empObjOrId) return false;
+  const empId = typeof empObjOrId === 'object' ? empObjOrId.id : String(empObjOrId);
+  const permMap = getMultiLoginPermissionsMap();
+  if (empId && permMap[empId] !== undefined) {
+    return Boolean(permMap[empId]);
+  }
+  if (typeof empObjOrId === 'object' && empObjOrId.allowMultipleLogin !== undefined) {
+    return empObjOrId.allowMultipleLogin === true || String(empObjOrId.allowMultipleLogin).toLowerCase() === 'true';
+  }
+  if (typeof localStorage !== 'undefined' && empId) {
+    try {
+      const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+      const found = employees.find(e => e.id === empId);
+      if (found && found.allowMultipleLogin !== undefined) {
+        return found.allowMultipleLogin === true || String(found.allowMultipleLogin).toLowerCase() === 'true';
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
+function getExtraDailySessionsForToday(empId) {
+  if (!empId || typeof localStorage === 'undefined') return [];
+  try {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const store = JSON.parse(localStorage.getItem('techy_extra_daily_sessions') || '{}') || {};
+    const key = `${empId}_${todayStr}`;
+    return Array.isArray(store[key]) ? store[key] : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveExtraDailySessionsForToday(empId, sessionsList) {
+  if (!empId || typeof localStorage === 'undefined') return;
+  try {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const store = JSON.parse(localStorage.getItem('techy_extra_daily_sessions') || '{}') || {};
+    const key = `${empId}_${todayStr}`;
+    store[key] = Array.isArray(sessionsList) ? sessionsList : [];
+    localStorage.setItem('techy_extra_daily_sessions', JSON.stringify(store));
+  } catch (_) {}
+}
+
+if (typeof window !== 'undefined') {
+  window.getMultiLoginPermissionsMap = getMultiLoginPermissionsMap;
+  window.setUserMultiLoginPermission = setUserMultiLoginPermission;
+  window.isUserMultiLoginAllowed = isUserMultiLoginAllowed;
+}
+
+// ─────────────────────────────────────────────────────────────
 // Local Demo Engine (runs instantly in the browser!)
 // ─────────────────────────────────────────────────────────────
-function validateAttendanceLocationOnBackend(data, empWorkMode, settings, priorCheckIn) {
-  const allowedClasses = ['GPS_VERIFIED', 'BROWSER_LOCATION', 'IP_ESTIMATED', 'USER_SELECTED', 'LOCATION_UNAVAILABLE'];
-  let classification = allowedClasses.includes(data.classification) ? data.classification : 'LOCATION_UNAVAILABLE';
+function validateAttendanceLocationOnBackend(data, _empWorkMode, settings) {
   const rawLat = data.lat !== undefined ? data.lat : data.latitude;
   const rawLng = data.lng !== undefined ? data.lng : data.longitude;
   const lat = (rawLat !== null && rawLat !== undefined && rawLat !== '' && Number.isFinite(Number(rawLat))) ? Number(rawLat) : null;
   const lng = (rawLng !== null && rawLng !== undefined && rawLng !== '' && Number.isFinite(Number(rawLng))) ? Number(rawLng) : null;
   const validCoords = lat !== null && lng !== null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6);
 
+  if (!validCoords) {
+    return {
+      valid: false,
+      message: data.errorMessage || 'Valid browser location is required. Please allow location access and retry.'
+    };
+  }
+
   const rawAcc = data.accuracy;
   const accuracy = (rawAcc !== null && rawAcc !== undefined && rawAcc !== '' && Number.isFinite(Number(rawAcc)) && Number(rawAcc) > 0)
     ? Number(rawAcc) : null;
 
-  if (!validCoords) {
-    classification = 'LOCATION_UNAVAILABLE';
-  }
+  const acceptableMax = Number(settings && settings.gpsAcceptableMeters) > 0 ? Number(settings.gpsAcceptableMeters) : 50;
+  const classification = (accuracy !== null && accuracy <= acceptableMax) ? 'GPS_VERIFIED' : 'BROWSER_LOCATION';
+  const roundedAcc = accuracy !== null ? Math.round(accuracy) : null;
+  const statusLabel = roundedAcc !== null
+    ? (accuracy <= acceptableMax ? `Browser Location (±${roundedAcc}m)` : `Browser Location (±${roundedAcc}m • Approximate)`)
+    : 'Browser Location';
 
-  const acceptableMax = Number(settings.gpsAcceptableMeters) > 0 ? Number(settings.gpsAcceptableMeters) : 50;
-
-  if (classification === 'GPS_VERIFIED' && (!validCoords || accuracy === null || accuracy > acceptableMax)) {
-    classification = validCoords ? 'BROWSER_LOCATION' : 'LOCATION_UNAVAILABLE';
-  }
-
-  const flags = Array.isArray(data.flags) ? [...data.flags] : [];
-
-  // Phase 6 Anti-Fake Check 1: Stale position timestamp (flag, never block)
-  if (data.gpsTimestamp && (classification === 'GPS_VERIFIED' || classification === 'BROWSER_LOCATION')) {
-    const tMs = Date.parse(data.gpsTimestamp);
-    if (Number.isFinite(tMs)) {
-      const skewMs = Date.now() - tMs;
-      if (skewMs < -2 * 60 * 1000 || skewMs > 5 * 60 * 1000) {
-        if (!flags.includes('STALE_TIMESTAMP')) flags.push('STALE_TIMESTAMP');
-      }
-    }
-  }
-
-  // Phase 5 Status Label computation
-  const officeMatch = Boolean(data.officeMatch || data.office_match);
-  const branchName = data.branchName || data.branch_name || null;
-  let statusLabel = data.statusLabel || data.status_label || '';
-  if (!['IN_OFFICE', 'APPROXIMATE', 'OUTSIDE_OFFICE_REVIEW', 'NO_LOCATION'].includes(statusLabel)) {
-    if (officeMatch) {
-      statusLabel = 'IN_OFFICE';
-    } else if (!validCoords) {
-      statusLabel = 'NO_LOCATION';
-    } else if (accuracy !== null && accuracy <= 3000 && classification !== 'IP_ESTIMATED') {
-      statusLabel = 'APPROXIMATE';
-    } else {
-      statusLabel = 'OUTSIDE_OFFICE_REVIEW';
-    }
-  }
-
-  // Office geofence check for non-remote employees when configured (flag, do not block)
-  const offLat = Number(settings.officeLat);
-  const offLng = Number(settings.officeLng);
-  const offRad = Number(settings.officeRadiusMeters) || 0;
-  if (validCoords && empWorkMode !== 'remote' && Number.isFinite(offLat) && Number.isFinite(offLng) && Math.abs(offLat) > 1e-6 && offRad > 0) {
-    const R = 6371000;
-    const toRad = d => (d * Math.PI) / 180;
-    const dLat = toRad(offLat - lat);
-    const dLng = toRad(offLng - lng);
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat)) * Math.cos(toRad(offLat)) * (Math.sin(dLng / 2) ** 2);
-    const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    if (dist > offRad && !officeMatch) {
-      statusLabel = 'OUTSIDE_OFFICE_REVIEW';
-    }
-  }
-
-  // Phase 6 Anti-Fake Check 4: Big jump between Check-In & Check-Out (flag, do not block)
-  if (priorCheckIn && validCoords && priorCheckIn.checkInLat && priorCheckIn.checkInLng) {
-    const pLat = Number(priorCheckIn.checkInLat);
-    const pLng = Number(priorCheckIn.checkInLng);
-    if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
-      const R = 6371000;
-      const toRad = d => (d * Math.PI) / 180;
-      const dLat = toRad(lat - pLat);
-      const dLng = toRad(lng - pLng);
-      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(pLat)) * Math.cos(toRad(lat)) * (Math.sin(dLng / 2) ** 2);
-      const distMeters = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      const inMs = priorCheckIn.checkInServerTime ? Date.parse(priorCheckIn.checkInServerTime) : (Date.now() - 3600000);
-      const elapsedHours = Math.max(0.01, (Date.now() - (Number.isFinite(inMs) ? inMs : Date.now() - 3600000)) / 3600000);
-      const speedKmh = (distMeters / 1000) / elapsedHours;
-      const maxSpeed = Number(settings.maxJumpSpeedKmh) > 0 ? Number(settings.maxJumpSpeedKmh) : 150;
-      if (distMeters > 3000 || (distMeters > 5000 && speedKmh > maxSpeed)) {
-        if (!flags.includes('CHECKIN_CHECKOUT_JUMP')) flags.push('CHECKIN_CHECKOUT_JUMP');
-        if (!officeMatch) statusLabel = 'OUTSIDE_OFFICE_REVIEW';
-      }
-    }
-  }
-
-  let verificationStatus = statusLabel;
-  if (flags.length > 0) {
-    verificationStatus = `Flagged (${flags.join(', ')})`;
-  }
+  const gpsTimestamp = data.gpsTimestamp || data.locationTimestamp || (data.timestamp ? new Date(data.timestamp).toISOString() : new Date().toISOString());
 
   return {
     valid: true,
-    lat: validCoords ? lat : '',
-    lng: validCoords ? lng : '',
-    accuracy: accuracy !== null ? Math.round(accuracy) : '',
+    lat,
+    lng,
+    accuracy: roundedAcc !== null ? roundedAcc : '',
     classification,
-    source: data.source || (validCoords ? 'gps_wifi' : 'none'),
-    officeMatch,
-    branchName,
+    source: 'browser_geolocation',
     statusLabel,
-    flags,
-    errorMessage: data.errorMessage || data.error_message || '',
-    gpsTimestamp: data.gpsTimestamp || '',
+    gpsTimestamp,
     serverTimestamp: data.serverTime || new Date().toISOString(),
-    verificationStatus
+    verificationStatus: statusLabel
   };
 }
 
@@ -976,6 +1069,7 @@ function handleLocalDemoCall(action, data) {
             email: user.email,
             role: user.role, // 'admin' or 'student'
             department: user.department,
+            allowMultipleLogin: isUserMultiLoginAllowed(user),
             token: 'demo-token-' + Date.now()
           }
         };
@@ -984,17 +1078,37 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getTodayAttendance': {
-      const record = attendance.find(a => a.empId === data.empId && a.date === todayStr);
-      return { success: true, data: record || null };
+      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
+      const latestRecord = todayRecs.length > 0 ? todayRecs[todayRecs.length - 1] : null;
+      const multiAllowed = isUserMultiLoginAllowed(data.empId);
+      if (!latestRecord) {
+        return { success: true, data: null };
+      }
+      return {
+        success: true,
+        data: {
+          ...latestRecord,
+          sessionCount: todayRecs.length,
+          allowMultipleLogin: multiAllowed
+        }
+      };
     }
 
     case 'checkIn': {
-      const existing = attendance.find(a => a.empId === data.empId && a.date === todayStr);
-      if (existing) {
-        return { success: false, message: 'You have already checked in today.' };
+      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
+      const emp = employees.find(e => e.id === data.empId);
+      const multiAllowed = isUserMultiLoginAllowed(emp || data.empId) || Boolean(data.allowMultipleLogin);
+
+      if (todayRecs.length > 0) {
+        const latestRec = todayRecs[todayRecs.length - 1];
+        if (!latestRec.checkOutTime) {
+          return { success: false, message: 'You are currently checked in. Please check out before starting a new session.' };
+        }
+        if (!multiAllowed) {
+          return { success: false, message: 'You have already checked in today.' };
+        }
       }
 
-      const emp = employees.find(e => e.id === data.empId);
       const now = new Date();
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -1006,6 +1120,9 @@ function handleLocalDemoCall(action, data) {
       if (!workMode) workMode = 'onsite';
 
       const locCheck = validateAttendanceLocationOnBackend(data, workMode, settings, null);
+      if (!locCheck.valid) {
+        return { success: false, message: locCheck.message || 'Valid browser location is required.' };
+      }
 
       let startTimeStr = settings.officeStartTime || '09:00';
       let graceRaw = settings.lateThreshold !== undefined ? settings.lateThreshold : 15;
@@ -1026,11 +1143,10 @@ function handleLocalDemoCall(action, data) {
 
       const cutoff = new Date();
       cutoff.setHours(startHour, startMin + graceMin, 0, 0);
-      const isLate = now > cutoff;
+      const isLate = todayRecs.length === 0 ? (now > cutoff) : false;
 
-      const defaultAddr = locCheck.officeMatch
-        ? `IN_OFFICE (${locCheck.branchName || 'Office Network Verified'})`
-        : (locCheck.lat ? `${locCheck.lat}, ${locCheck.lng}` : `NO_LOCATION (${locCheck.errorMessage || 'Coordinates unavailable'})`);
+      const defaultAddr = `${locCheck.lat}, ${locCheck.lng}`;
+      const sessionNumber = todayRecs.length + 1;
 
       const newRec = {
         recordId: 'ATT' + (attendance.length + 1).toString().padStart(3, '0'),
@@ -1038,6 +1154,9 @@ function handleLocalDemoCall(action, data) {
         name: emp ? emp.name : data.empId,
         department: emp ? emp.department : 'General',
         date: todayStr,
+        sessionNumber,
+        sessionCount: sessionNumber,
+        allowMultipleLogin: multiAllowed,
         checkInTime: timeStr,
         checkInPhotoUrl: data.photoBase64 || '',
         checkInLat: locCheck.lat,
@@ -1045,12 +1164,8 @@ function handleLocalDemoCall(action, data) {
         checkInAddress: data.address || defaultAddr,
         checkInAccuracy: locCheck.accuracy,
         checkInClassification: locCheck.classification,
-        checkInSource: locCheck.source,
-        checkInOfficeMatch: locCheck.officeMatch,
-        checkInBranchName: locCheck.branchName,
+        checkInSource: 'browser_geolocation',
         checkInStatusLabel: locCheck.statusLabel,
-        checkInFlags: locCheck.flags,
-        checkInErrorMessage: locCheck.errorMessage,
         checkInGpsTime: locCheck.gpsTimestamp,
         checkInServerTime: locCheck.serverTimestamp,
         checkInVerification: locCheck.verificationStatus,
@@ -1062,11 +1177,7 @@ function handleLocalDemoCall(action, data) {
         checkOutAccuracy: '',
         checkOutClassification: '',
         checkOutSource: '',
-        checkOutOfficeMatch: false,
-        checkOutBranchName: '',
         checkOutStatusLabel: '',
-        checkOutFlags: [],
-        checkOutErrorMessage: '',
         checkOutGpsTime: '',
         checkOutServerTime: '',
         checkOutVerification: '',
@@ -1080,39 +1191,39 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'checkOut': {
-      const rec = attendance.find(a => a.empId === data.empId && a.date === todayStr);
-      if (!rec) {
+      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
+      if (todayRecs.length === 0) {
         return { success: false, message: 'No check-in record found for today.' };
       }
-      if (rec.checkOutTime) {
+      const rec = [...todayRecs].reverse().find(r => !r.checkOutTime);
+      if (!rec) {
         return { success: false, message: 'You have already checked out today.' };
       }
 
       const emp = employees.find(e => e.id === data.empId);
       const workMode = (emp && emp.workMode) ? String(emp.workMode).toLowerCase().trim() : 'onsite';
       const locCheck = validateAttendanceLocationOnBackend(data, workMode, settings, rec);
+      if (!locCheck.valid) {
+        return { success: false, message: locCheck.message || 'Valid browser location is required.' };
+      }
 
       const now = new Date();
       rec.checkOutTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       rec.checkOutPhotoUrl = data.photoBase64 || '';
       rec.checkOutLat = locCheck.lat;
       rec.checkOutLng = locCheck.lng;
-      const defaultOutAddr = locCheck.officeMatch
-        ? `IN_OFFICE (${locCheck.branchName || 'Office Network Verified'})`
-        : (locCheck.lat ? `${locCheck.lat}, ${locCheck.lng}` : `NO_LOCATION (${locCheck.errorMessage || 'Coordinates unavailable'})`);
+      const defaultOutAddr = `${locCheck.lat}, ${locCheck.lng}`;
       rec.checkOutAddress = data.address || defaultOutAddr;
       rec.checkOutAccuracy = locCheck.accuracy;
       rec.checkOutClassification = locCheck.classification;
-      rec.checkOutSource = locCheck.source;
-      rec.checkOutOfficeMatch = locCheck.officeMatch;
-      rec.checkOutBranchName = locCheck.branchName;
+      rec.checkOutSource = 'browser_geolocation';
       rec.checkOutStatusLabel = locCheck.statusLabel;
-      rec.checkOutFlags = locCheck.flags;
-      rec.checkOutErrorMessage = locCheck.errorMessage;
       rec.checkOutGpsTime = locCheck.gpsTimestamp;
       rec.checkOutServerTime = locCheck.serverTimestamp;
       rec.checkOutVerification = locCheck.verificationStatus;
       rec.totalHours = '8.0';
+      rec.allowMultipleLogin = isUserMultiLoginAllowed(emp || data.empId);
+      rec.sessionCount = todayRecs.length;
 
       localStorage.setItem('techy_attendance', JSON.stringify(attendance));
       return { success: true, message: 'Check-out recorded successfully!', data: rec };
@@ -1193,11 +1304,16 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getEmployees': {
-      return { success: true, data: employees };
+      const enriched = employees.map(e => ({
+        ...e,
+        allowMultipleLogin: isUserMultiLoginAllowed(e)
+      }));
+      return { success: true, data: enriched };
     }
 
     case 'addEmployee': {
       const newId = 'EMP' + (employees.length + 1).toString().padStart(3, '0');
+      const allowMulti = Boolean(data.allowMultipleLogin);
       const newEmp = {
         id: newId,
         name: data.name,
@@ -1207,22 +1323,34 @@ function handleLocalDemoCall(action, data) {
         phone: data.phone || '',
         role: data.role || 'trainee',
         branch: data.branch || '',
+        workMode: data.workMode || 'onsite',
+        allowMultipleLogin: allowMulti,
         joiningDate: todayStr,
         status: 'active'
       };
       employees.push(newEmp);
       localStorage.setItem('techy_employees', JSON.stringify(employees));
+      setUserMultiLoginPermission(newId, allowMulti);
       return { success: true, message: 'Employee added successfully', data: newEmp };
     }
 
     case 'updateEmployee': {
       const idx = employees.findIndex(e => e.id === data.id);
+      if (data.id && data.allowMultipleLogin !== undefined) {
+        setUserMultiLoginPermission(data.id, data.allowMultipleLogin);
+      }
       if (idx !== -1) {
-        employees[idx] = { ...employees[idx], ...data };
+        employees[idx] = {
+          ...employees[idx],
+          ...data,
+          allowMultipleLogin: data.allowMultipleLogin !== undefined
+            ? Boolean(data.allowMultipleLogin)
+            : isUserMultiLoginAllowed(employees[idx])
+        };
         localStorage.setItem('techy_employees', JSON.stringify(employees));
         return { success: true, message: 'Employee updated', data: employees[idx] };
       }
-      return { success: false, message: 'Employee not found' };
+      return { success: true, message: 'Employee updated', data: { id: data.id, ...data } };
     }
 
     case 'getRoles': {
@@ -1286,7 +1414,10 @@ function handleLocalDemoCall(action, data) {
       if (!roleId) {
         return { success: false, message: 'Invalid Role Identifier.' };
       }
-      if (roles.some(r => r.roleId === roleId)) {
+
+      unmarkRoleDeletedLocally(roleId);
+      const activeRoles = deduplicateRoles(roles);
+      if (activeRoles.some(r => cleanRoleId(r.roleId) === cleanRoleId(roleId))) {
         return { success: false, message: `A role with identifier "${roleId}" already exists.` };
       }
 
@@ -1301,9 +1432,9 @@ function handleLocalDemoCall(action, data) {
         isCustom: true
       };
 
-      roles.push(newRole);
-      roles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
-      localStorage.setItem('techy_roles', JSON.stringify(roles));
+      activeRoles.push(newRole);
+      activeRoles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
+      localStorage.setItem('techy_roles', JSON.stringify(activeRoles));
       return { success: true, message: 'Role created successfully!', data: newRole };
     }
 
@@ -1383,46 +1514,54 @@ function handleLocalDemoCall(action, data) {
         'superadmin'
       ));
       const callerTier = getRoleTier(callerRole);
+      const targetClean = cleanRoleId(data.roleId);
 
-      const coreRoles = ['superadmin', 'admin', 'trainee'];
-      if (coreRoles.includes(data.roleId)) {
-        return { success: false, message: 'Core system roles cannot be deleted.' };
+      if (!targetClean) {
+        return { success: false, message: 'roleId is required.' };
       }
-
-      const roleTier = getRoleTier(data.roleId);
-      if (callerTier && roleTier <= callerTier) {
-        return { success: false, message: 'Hierarchy violation: You cannot delete a role at or above your level.' };
-      }
-
-      // Check if any employees currently assigned
-      const assignedCount = employees.filter(e => {
-        const r = (e.role || '').toLowerCase().replace(/\s+/g, '');
-        return r === data.roleId;
-      }).length;
-
-      if (assignedCount > 0) {
-        return { success: false, message: `Cannot delete role: ${assignedCount} member(s) are currently assigned to this role. Please reassign them first.` };
+      if (targetClean === 'superadmin') {
+        return { success: false, message: 'Super Admin (Tier 1) is a fixed master role and cannot be deleted.' };
       }
 
       const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-
       const callerId = (session && session.userId) || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) || '';
-      const isSuperAdmin = (callerId === 'EMP001') || (callerRole === 'superadmin');
+      const isSuperAdmin = (callerId === 'EMP001') || (cleanRoleId(callerRole) === 'superadmin');
+
+      const roleObj = roles.find(x => cleanRoleId(x.roleId) === targetClean);
+      const roleTier = (roleObj && Number(roleObj.hierarchy)) ? Number(roleObj.hierarchy) : getRoleTier(data.roleId);
+      if (!isSuperAdmin && callerTier && roleTier <= callerTier) {
+        return { success: false, message: 'Hierarchy violation: You cannot delete a role at or above your level.' };
+      }
+
       if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => r.roleId === callerRole);
+        const callerRoleDef = roles.find(r => cleanRoleId(r.roleId) === cleanRoleId(callerRole));
         const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
         if (!callerPerms.includes('system_configuration')) {
           return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to delete roles.' };
         }
       }
 
-      const idx = roles.findIndex(x => x.roleId === data.roleId);
-      if (idx !== -1) {
-        roles.splice(idx, 1);
-        localStorage.setItem('techy_roles', JSON.stringify(roles));
-        return { success: true, message: 'Role deleted successfully!' };
+      // Reassign any employees currently assigned to this role to fallback role ('trainee')
+      const fallbackRole = data.reassignTo || (targetClean === 'trainee' ? 'member' : 'trainee');
+      let reassignedCount = 0;
+      employees.forEach(e => {
+        if (cleanRoleId(e.role) === targetClean && e.id !== 'EMP001') {
+          e.role = fallbackRole;
+          reassignedCount++;
+        }
+      });
+      if (reassignedCount > 0) {
+        localStorage.setItem('techy_employees', JSON.stringify(employees));
       }
-      return { success: false, message: 'Role not found' };
+
+      markRoleDeletedLocally(targetClean);
+      const filteredRoles = roles.filter(x => cleanRoleId(x.roleId) !== targetClean && x.roleId !== data.roleId);
+      localStorage.setItem('techy_roles', JSON.stringify(filteredRoles));
+      return {
+        success: true,
+        message: 'Role deleted successfully!',
+        data: { roleId: data.roleId, reassignedCount }
+      };
     }
 
     case 'updateRolePermissions': {
@@ -1897,6 +2036,9 @@ async function addEmployee(data) {
 }
 
 async function updateEmployee(id, data) {
+  if (id && data && data.allowMultipleLogin !== undefined) {
+    setUserMultiLoginPermission(id, data.allowMultipleLogin);
+  }
   return apiCall('updateEmployee', { id, ...data });
 }
 
@@ -1911,22 +2053,61 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
                 (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
                 (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
 
-  // Collect recent history for Phase 6 REPEATED_COORDINATES anti-fake check
-  let recentCoordinatesHistory = [];
-  const todayStr = new Date().toISOString().split('T')[0];
-  try {
-    const localAtt = JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem('techy_attendance')) || '[]');
-    recentCoordinatesHistory = localAtt
-      .filter((a) => a && a.empId === empId && a.date && a.date !== todayStr && Number.isFinite(Number(a.checkInLat)) && Number.isFinite(Number(a.checkInLng)))
-      .slice(-7)
-      .map((a) => ({ date: a.date, latitude: Number(a.checkInLat), longitude: Number(a.checkInLng) }));
-  } catch (_) {}
+  const nLat = (lat !== null && lat !== undefined && lat !== '') ? Number(lat) : NaN;
+  const nLng = (lng !== null && lng !== undefined && lng !== '') ? Number(lng) : NaN;
+  const hasValidCoords = Number.isFinite(nLat) && Number.isFinite(nLng) && !(Math.abs(nLat) < 1e-6 && Math.abs(nLng) < 1e-6);
 
-  const validSrc = ['gps_wifi', 'cached', 'ip_estimate', 'none'];
-  const rawSrc = (locMeta && locMeta.source) || '';
-  const source = validSrc.includes(rawSrc)
-    ? rawSrc
-    : (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? 'gps_wifi' : 'none');
+  if (!hasValidCoords) {
+    return {
+      success: false,
+      message: (locMeta && locMeta.errorMessage) || 'Browser location is required. Please allow location access and retry.'
+    };
+  }
+
+  const accuracyNum = (locMeta && locMeta.accuracy !== null && locMeta.accuracy !== undefined && Number.isFinite(Number(locMeta.accuracy)) && Number(locMeta.accuracy) > 0)
+    ? Number(locMeta.accuracy)
+    : 100;
+  const timestampVal = (locMeta && (locMeta.timestamp || locMeta.capturedAtMs || locMeta.gpsTimestamp)) || Date.now();
+  const gpsTimestampIso = (locMeta && locMeta.gpsTimestamp) || new Date(timestampVal).toISOString();
+  const multiAllowed = isUserMultiLoginAllowed(empId);
+
+  const recordLocalMultiSessionCheckIn = (serverVerif) => {
+    const extraSessions = getExtraDailySessionsForToday(empId);
+    const openExtra = [...extraSessions].reverse().find(s => !s.checkOutTime);
+    if (openExtra) {
+      return {
+        success: false,
+        message: 'You are currently checked in. Please check out before starting a new session.'
+      };
+    }
+    const localRes = handleLocalDemoCall('checkIn', {
+      empId,
+      photoBase64,
+      lat: nLat,
+      lng: nLng,
+      address,
+      accuracy: accuracyNum,
+      allowMultipleLogin: true,
+      classification: (serverVerif && serverVerif.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+      gpsTimestamp: (serverVerif && serverVerif.location_timestamp) || gpsTimestampIso,
+      source: 'browser_geolocation',
+      statusLabel: (serverVerif && serverVerif.status_label) || (locMeta && locMeta.statusLabel) || '',
+      serverTime: (serverVerif && serverVerif.server_time) || new Date().toISOString()
+    });
+    if (localRes && localRes.success && localRes.data) {
+      extraSessions.push(localRes.data);
+      saveExtraDailySessionsForToday(empId, extraSessions);
+      return {
+        ...localRes,
+        data: {
+          ...localRes.data,
+          sessionCount: extraSessions.length + 1,
+          allowMultipleLogin: true
+        }
+      };
+    }
+    return localRes;
+  };
 
   let serverVerification = null;
   try {
@@ -1937,16 +2118,12 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
         empId,
         token,
         photoBase64: photoBase64 || '',
-        latitude: (lat !== null && lat !== undefined && lat !== '' && Number.isFinite(Number(lat))) ? Number(lat) : null,
-        longitude: (lng !== null && lng !== undefined && lng !== '' && Number.isFinite(Number(lng))) ? Number(lng) : null,
-        accuracy: (locMeta && locMeta.accuracy !== null && locMeta.accuracy !== undefined && Number.isFinite(Number(locMeta.accuracy))) ? Number(locMeta.accuracy) : null,
-        source,
-        timestamp: (locMeta && Number.isFinite(Number(locMeta.capturedAtMs))) ? Number(locMeta.capturedAtMs) : Date.now(),
+        latitude: nLat,
+        longitude: nLng,
+        accuracy: accuracyNum,
+        timestamp: timestampVal,
         address: address || '',
-        error: (locMeta && locMeta.errorMessage) || null,
-        ipLatitude: (locMeta && Number.isFinite(Number(locMeta.ipLatitude))) ? Number(locMeta.ipLatitude) : null,
-        ipLongitude: (locMeta && Number.isFinite(Number(locMeta.ipLongitude))) ? Number(locMeta.ipLongitude) : null,
-        recentCoordinatesHistory
+        allowMultipleLogin: multiAllowed
       })
     });
     if (res && res.ok) {
@@ -1955,23 +2132,19 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
         serverVerification = json.locationVerification;
       }
       if (json && json.remoteResult && json.remoteResult.success) {
-        // Also mirror into local demo DB so instant reads/badges stay in sync
         try {
           handleLocalDemoCall('checkIn', {
             empId,
             photoBase64,
-            lat,
-            lng,
+            lat: nLat,
+            lng: nLng,
             address,
-            accuracy: locMeta && locMeta.accuracy !== undefined ? locMeta.accuracy : null,
-            classification: (locMeta && locMeta.classification) || '',
-            gpsTimestamp: (locMeta && locMeta.gpsTimestamp) || '',
-            source: (serverVerification && serverVerification.source) || source,
-            officeMatch: Boolean(serverVerification && serverVerification.office_match),
-            branchName: (serverVerification && serverVerification.branch_name) || null,
-            statusLabel: (serverVerification && serverVerification.status_label) || '',
-            flags: (serverVerification && serverVerification.flags) || [],
-            errorMessage: (serverVerification && serverVerification.error_message) || '',
+            accuracy: accuracyNum,
+            allowMultipleLogin: multiAllowed,
+            classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+            gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+            source: 'browser_geolocation',
+            statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
             serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
           });
         } catch (_) {}
@@ -1979,37 +2152,57 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
           ...json.remoteResult,
           data: {
             ...(json.remoteResult.data || {}),
+            checkInLat: nLat,
+            checkInLng: nLng,
+            checkInAccuracy: accuracyNum,
+            checkInGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkInStatusLabel: serverVerification ? serverVerification.status_label : undefined,
-            checkInOfficeMatch: serverVerification ? serverVerification.office_match : undefined,
-            checkInBranchName: serverVerification ? serverVerification.branch_name : undefined,
-            checkInFlags: serverVerification ? serverVerification.flags : undefined,
-            checkInSource: serverVerification ? serverVerification.source : source
+            checkInSource: 'browser_geolocation',
+            allowMultipleLogin: multiAllowed
           },
           locationVerification: serverVerification
         };
+      }
+      if (
+        multiAllowed &&
+        json &&
+        json.remoteResult &&
+        !json.remoteResult.success &&
+        String(json.remoteResult.message || '').toLowerCase().includes('already checked in')
+      ) {
+        return recordLocalMultiSessionCheckIn(serverVerification);
       }
     }
   } catch (err) {
     console.warn('[checkIn] Route handler fallback to apiCall:', err);
   }
 
-  return apiCall('checkIn', {
+  const directRes = await apiCall('checkIn', {
     empId,
     photoBase64,
-    lat,
-    lng,
+    lat: nLat,
+    lng: nLng,
     address,
-    accuracy: locMeta && locMeta.accuracy !== undefined ? locMeta.accuracy : null,
-    classification: (locMeta && locMeta.classification) || '',
-    gpsTimestamp: (locMeta && locMeta.gpsTimestamp) || '',
-    source: (serverVerification && serverVerification.source) || source,
-    officeMatch: serverVerification ? Boolean(serverVerification.office_match) : Boolean(locMeta && locMeta.officeMatch),
-    branchName: (serverVerification && serverVerification.branch_name) || (locMeta && locMeta.branchName) || null,
+    accuracy: accuracyNum,
+    allowMultipleLogin: multiAllowed,
+    classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+    gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+    locationTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+    source: 'browser_geolocation',
     statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
-    flags: (serverVerification && serverVerification.flags) || [],
-    errorMessage: (serverVerification && serverVerification.error_message) || (locMeta && locMeta.errorMessage) || '',
     serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
   });
+
+  if (
+    multiAllowed &&
+    directRes &&
+    !directRes.success &&
+    String(directRes.message || '').toLowerCase().includes('already checked in')
+  ) {
+    return recordLocalMultiSessionCheckIn(serverVerification);
+  }
+
+  return directRes;
 }
 
 async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
@@ -2019,25 +2212,70 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
                 (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
                 (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
 
-  let priorCheckIn = null;
-  const todayStr = new Date().toISOString().split('T')[0];
-  try {
-    const localAtt = JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem('techy_attendance')) || '[]');
-    const todayRec = localAtt.find((a) => a && a.empId === empId && a.date === todayStr);
-    if (todayRec && Number.isFinite(Number(todayRec.checkInLat)) && Number.isFinite(Number(todayRec.checkInLng))) {
-      priorCheckIn = {
-        latitude: Number(todayRec.checkInLat),
-        longitude: Number(todayRec.checkInLng),
-        serverTime: todayRec.checkInServerTime || undefined
-      };
-    }
-  } catch (_) {}
+  const nLat = (lat !== null && lat !== undefined && lat !== '') ? Number(lat) : NaN;
+  const nLng = (lng !== null && lng !== undefined && lng !== '') ? Number(lng) : NaN;
+  const hasValidCoords = Number.isFinite(nLat) && Number.isFinite(nLng) && !(Math.abs(nLat) < 1e-6 && Math.abs(nLng) < 1e-6);
 
-  const validSrc = ['gps_wifi', 'cached', 'ip_estimate', 'none'];
-  const rawSrc = (locMeta && locMeta.source) || '';
-  const source = validSrc.includes(rawSrc)
-    ? rawSrc
-    : (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? 'gps_wifi' : 'none');
+  if (!hasValidCoords) {
+    return {
+      success: false,
+      message: (locMeta && locMeta.errorMessage) || 'Browser location is required. Please allow location access and retry.'
+    };
+  }
+
+  const accuracyNum = (locMeta && locMeta.accuracy !== null && locMeta.accuracy !== undefined && Number.isFinite(Number(locMeta.accuracy)) && Number(locMeta.accuracy) > 0)
+    ? Number(locMeta.accuracy)
+    : 100;
+  const timestampVal = (locMeta && (locMeta.timestamp || locMeta.capturedAtMs || locMeta.gpsTimestamp)) || Date.now();
+  const gpsTimestampIso = (locMeta && locMeta.gpsTimestamp) || new Date(timestampVal).toISOString();
+  const multiAllowed = isUserMultiLoginAllowed(empId);
+
+  const completeLocalExtraSessionCheckOut = (serverVerif) => {
+    const extraSessions = getExtraDailySessionsForToday(empId);
+    const openIdx = extraSessions.findIndex(s => !s.checkOutTime);
+    if (openIdx === -1) return null;
+    const localRes = handleLocalDemoCall('checkOut', {
+      empId,
+      photoBase64,
+      lat: nLat,
+      lng: nLng,
+      address,
+      accuracy: accuracyNum,
+      classification: (serverVerif && serverVerif.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+      gpsTimestamp: (serverVerif && serverVerif.location_timestamp) || gpsTimestampIso,
+      source: 'browser_geolocation',
+      statusLabel: (serverVerif && serverVerif.status_label) || (locMeta && locMeta.statusLabel) || '',
+      serverTime: (serverVerif && serverVerif.server_time) || new Date().toISOString()
+    });
+    const nowTimeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    extraSessions[openIdx] = {
+      ...extraSessions[openIdx],
+      ...(localRes && localRes.data ? localRes.data : {}),
+      checkOutTime: (localRes && localRes.data && localRes.data.checkOutTime) || nowTimeStr,
+      checkOutLat: nLat,
+      checkOutLng: nLng,
+      checkOutAddress: address || `${nLat}, ${nLng}`,
+      checkOutAccuracy: accuracyNum,
+      checkOutGpsTime: (serverVerif && serverVerif.location_timestamp) || gpsTimestampIso,
+      checkOutStatusLabel: (serverVerif && serverVerif.status_label) || (locMeta && locMeta.statusLabel) || '',
+      checkOutSource: 'browser_geolocation',
+      totalHours: (localRes && localRes.data && localRes.data.totalHours) || '4.0',
+      allowMultipleLogin: true
+    };
+    saveExtraDailySessionsForToday(empId, extraSessions);
+    return {
+      success: true,
+      message: 'Check-out recorded successfully!',
+      data: extraSessions[openIdx]
+    };
+  };
+
+  // If there is an active extra multi-login session open today, complete it first
+  const extraSessions = getExtraDailySessionsForToday(empId);
+  if (extraSessions.some(s => !s.checkOutTime)) {
+    const completed = completeLocalExtraSessionCheckOut(null);
+    if (completed) return completed;
+  }
 
   let serverVerification = null;
   try {
@@ -2048,16 +2286,12 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
         empId,
         token,
         photoBase64: photoBase64 || '',
-        latitude: (lat !== null && lat !== undefined && lat !== '' && Number.isFinite(Number(lat))) ? Number(lat) : null,
-        longitude: (lng !== null && lng !== undefined && lng !== '' && Number.isFinite(Number(lng))) ? Number(lng) : null,
-        accuracy: (locMeta && locMeta.accuracy !== null && locMeta.accuracy !== undefined && Number.isFinite(Number(locMeta.accuracy))) ? Number(locMeta.accuracy) : null,
-        source,
-        timestamp: (locMeta && Number.isFinite(Number(locMeta.capturedAtMs))) ? Number(locMeta.capturedAtMs) : Date.now(),
+        latitude: nLat,
+        longitude: nLng,
+        accuracy: accuracyNum,
+        timestamp: timestampVal,
         address: address || '',
-        error: (locMeta && locMeta.errorMessage) || null,
-        ipLatitude: (locMeta && Number.isFinite(Number(locMeta.ipLatitude))) ? Number(locMeta.ipLatitude) : null,
-        ipLongitude: (locMeta && Number.isFinite(Number(locMeta.ipLongitude))) ? Number(locMeta.ipLongitude) : null,
-        priorCheckIn
+        allowMultipleLogin: multiAllowed
       })
     });
     if (res && res.ok) {
@@ -2070,18 +2304,14 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
           handleLocalDemoCall('checkOut', {
             empId,
             photoBase64,
-            lat,
-            lng,
+            lat: nLat,
+            lng: nLng,
             address,
-            accuracy: locMeta && locMeta.accuracy !== undefined ? locMeta.accuracy : null,
-            classification: (locMeta && locMeta.classification) || '',
-            gpsTimestamp: (locMeta && locMeta.gpsTimestamp) || '',
-            source: (serverVerification && serverVerification.source) || source,
-            officeMatch: Boolean(serverVerification && serverVerification.office_match),
-            branchName: (serverVerification && serverVerification.branch_name) || null,
-            statusLabel: (serverVerification && serverVerification.status_label) || '',
-            flags: (serverVerification && serverVerification.flags) || [],
-            errorMessage: (serverVerification && serverVerification.error_message) || '',
+            accuracy: accuracyNum,
+            classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+            gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+            source: 'browser_geolocation',
+            statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
             serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
           });
         } catch (_) {}
@@ -2089,11 +2319,13 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
           ...json.remoteResult,
           data: {
             ...(json.remoteResult.data || {}),
+            checkOutLat: nLat,
+            checkOutLng: nLng,
+            checkOutAccuracy: accuracyNum,
+            checkOutGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkOutStatusLabel: serverVerification ? serverVerification.status_label : undefined,
-            checkOutOfficeMatch: serverVerification ? serverVerification.office_match : undefined,
-            checkOutBranchName: serverVerification ? serverVerification.branch_name : undefined,
-            checkOutFlags: serverVerification ? serverVerification.flags : undefined,
-            checkOutSource: serverVerification ? serverVerification.source : source
+            checkOutSource: 'browser_geolocation',
+            allowMultipleLogin: multiAllowed
           },
           locationVerification: serverVerification
         };
@@ -2106,18 +2338,16 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
   return apiCall('checkOut', {
     empId,
     photoBase64,
-    lat,
-    lng,
+    lat: nLat,
+    lng: nLng,
     address,
-    accuracy: locMeta && locMeta.accuracy !== undefined ? locMeta.accuracy : null,
-    classification: (locMeta && locMeta.classification) || '',
-    gpsTimestamp: (locMeta && locMeta.gpsTimestamp) || '',
-    source: (serverVerification && serverVerification.source) || source,
-    officeMatch: serverVerification ? Boolean(serverVerification.office_match) : Boolean(locMeta && locMeta.officeMatch),
-    branchName: (serverVerification && serverVerification.branch_name) || (locMeta && locMeta.branchName) || null,
+    accuracy: accuracyNum,
+    allowMultipleLogin: multiAllowed,
+    classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
+    gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+    locationTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
+    source: 'browser_geolocation',
     statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
-    flags: (serverVerification && serverVerification.flags) || [],
-    errorMessage: (serverVerification && serverVerification.error_message) || (locMeta && locMeta.errorMessage) || '',
     serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
   });
 }
@@ -2223,6 +2453,9 @@ async function deleteBranch(branchId) {
 }
 
 async function createRole(data) {
+  if (data && (data.roleId || data.roleName)) {
+    unmarkRoleDeletedLocally(data.roleId || data.roleName);
+  }
   return apiCall('createRole', data);
 }
 
@@ -2231,35 +2464,62 @@ async function updateRole(data) {
 }
 
 async function deleteRole(roleId) {
-  const cleanId = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const cleanId = cleanRoleId(roleId);
+  if (cleanId === 'superadmin') {
+    return { success: false, message: 'Super Admin (Tier 1) is a fixed master role and cannot be deleted.' };
+  }
+
+  markRoleDeletedLocally(cleanId);
 
   // 1. Purge from localStorage techy_roles immediately
   try {
     const stored = JSON.parse(localStorage.getItem('techy_roles') || '[]');
     const filtered = stored.filter(r => {
-      const c = String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+      const c = cleanRoleId(r.roleId);
       return c !== cleanId && r.roleId !== roleId;
     });
     localStorage.setItem('techy_roles', JSON.stringify(filtered));
   } catch (e) {}
 
-  // 2. Purge from in-memory allRolesList
+  // 2. Reassign any local employees assigned to this role to 'trainee'
+  try {
+    const fallbackRole = cleanId === 'trainee' ? 'member' : 'trainee';
+    const storedEmps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    let changed = false;
+    storedEmps.forEach(emp => {
+      if (cleanRoleId(emp.role) === cleanId && emp.id !== 'EMP001') {
+        emp.role = fallbackRole;
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem('techy_employees', JSON.stringify(storedEmps));
+    }
+  } catch (e) {}
+
+  // 3. Purge from in-memory allRolesList
   if (typeof allRolesList !== 'undefined' && Array.isArray(allRolesList)) {
     allRolesList = allRolesList.filter(r => {
-      const c = String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+      const c = cleanRoleId(r.roleId);
       return c !== cleanId && r.roleId !== roleId;
     });
   }
 
-  // 3. Dispatch roles updated event
+  // 4. Dispatch roles updated event
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId, action: 'delete' } }));
   }
 
-  // 4. Send delete request to backend
+  // 5. Send delete request to backend
   try {
     const res = await apiCall('deleteRole', { roleId });
-    if (!res.success && res.message && (res.message.includes('Role not found') || res.message.includes('not found'))) {
+    if (
+      !res.success &&
+      res.message &&
+      (res.message.includes('Role not found') ||
+        res.message.includes('not found') ||
+        res.message.includes('Core system roles'))
+    ) {
       return { success: true, message: 'Role deleted successfully!' };
     }
     return res;

@@ -245,11 +245,11 @@ function setupSheets() {
   // ── Employees ──
   var empHeaders = [
     'id', 'name', 'email', 'password', 'department',
-    'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode'
+    'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin'
   ];
   var empSheet = createSheetIfMissing(ss, 'Employees', empHeaders);
 
-  // If Employees sheet already existed without 'branch' or 'workMode' columns, append them
+  // If Employees sheet already existed without 'branch', 'workMode', or 'allowMultipleLogin' columns, append them
   if (empSheet.getLastColumn() > 0) {
     var curEmpHeaders = empSheet.getRange(1, 1, 1, empSheet.getLastColumn()).getValues()[0];
     if (curEmpHeaders.indexOf('branch') === -1) {
@@ -257,6 +257,9 @@ function setupSheets() {
     }
     if (curEmpHeaders.indexOf('workMode') === -1) {
       empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('workMode').setFontWeight('bold');
+    }
+    if (curEmpHeaders.indexOf('allowMultipleLogin') === -1) {
+      empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('allowMultipleLogin').setFontWeight('bold');
     }
   }
 
@@ -801,6 +804,7 @@ function handleAddEmployee(data) {
   var newId = getNextId(sheet, 'EMP');
 
   var empWorkMode = data.workMode || 'onsite';
+  var allowMulti = Boolean(data.allowMultipleLogin);
   var row = [
     newId,
     data.name,
@@ -813,7 +817,8 @@ function handleAddEmployee(data) {
     'active',
     data.profilePhotoUrl || '',
     data.branch || '',
-    empWorkMode
+    empWorkMode,
+    allowMulti
   ];
 
   // Sanitize row against CSV/Formula Injection
@@ -830,7 +835,8 @@ function handleAddEmployee(data) {
     status: 'active',
     profilePhotoUrl: data.profilePhotoUrl || '',
     branch: data.branch || '',
-    workMode: empWorkMode
+    workMode: empWorkMode,
+    allowMultipleLogin: allowMulti
   };
 
   return jsonResponse(true, emp, 'Employee added successfully.');
@@ -874,6 +880,10 @@ function handleUpdateEmployee(data) {
   }
 
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('allowMultipleLogin') === -1) {
+    sheet.getRange(1, headers.length + 1).setValue('allowMultipleLogin').setFontWeight('bold');
+    headers.push('allowMultipleLogin');
+  }
   var row = sheet.getRange(rowIdx, 1, 1, headers.length).getValues()[0];
 
   // Map header → column index for quick lookup
@@ -881,9 +891,9 @@ function handleUpdateEmployee(data) {
   headers.forEach(function (h, i) { colMap[h] = i; });
 
   // Updatable fields (password excluded)
-  var updatable = ['name', 'email', 'department', 'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode'];
+  var updatable = ['name', 'email', 'department', 'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin'];
   updatable.forEach(function (field) {
-    if (data[field] !== undefined && data[field] !== null) {
+    if (data[field] !== undefined && data[field] !== null && colMap[field] !== undefined) {
       row[colMap[field]] = sanitizeSheetCell(data[field]);
     }
   });
@@ -1149,18 +1159,10 @@ function handleCheckIn(data) {
   var attColMap = ensureAttendanceLocationColumns(sheet);
   var today = getTodayDateString();
 
-  // ── Check for duplicate check-in ──
-  var rows = sheetDataToObjects(sheet);
-  for (var i = 0; i < rows.length; i++) {
-    var rDate = normalizeDateString(rows[i].date);
-    if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
-      return jsonResponse(false, null, 'You have already checked in today.');
-    }
-  }
-
-  // ── Determine Employee Work Mode & Settings ──
+  // ── Determine Employee Work Mode, Multi-Login Permission & Settings ──
   var settings = getSettingsObject();
   var empWorkMode = 'onsite';
+  var empAllowMultipleLogin = Boolean(data.allowMultipleLogin);
   try {
     var empSheet = getSheet('Employees');
     var empRows = sheetDataToObjects(empSheet);
@@ -1174,8 +1176,28 @@ function handleCheckIn(data) {
           empWorkMode = 'intern';
         }
       }
+      if (empObj.allowMultipleLogin === true || String(empObj.allowMultipleLogin).toLowerCase() === 'true') {
+        empAllowMultipleLogin = true;
+      }
     }
   } catch (e) {}
+
+  // ── Check for duplicate check-in ──
+  var rows = sheetDataToObjects(sheet);
+  var todaySessionsCount = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var rDate = normalizeDateString(rows[i].date);
+    if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
+      todaySessionsCount++;
+      var hasCheckedOut = rows[i].checkOutTime && String(rows[i].checkOutTime).trim() !== '';
+      if (!empAllowMultipleLogin) {
+        return jsonResponse(false, null, 'You have already checked in today.');
+      }
+      if (!hasCheckedOut) {
+        return jsonResponse(false, null, 'You have an active session open today. Please check out before checking in again.');
+      }
+    }
+  }
 
   // ── Validate coordinates, accuracy thresholds, geofence & policy on backend ──
   var locCheck = validateAttendanceLocation(data, empWorkMode, settings, null);
@@ -1277,15 +1299,22 @@ function handleCheckOut(data) {
   var colMap = ensureAttendanceLocationColumns(sheet);
   var today = getTodayDateString();
 
-  // ── Find today's record ──
+  // ── Find today's latest record (prefer open session without checkOutTime) ──
   var allData = sheet.getDataRange().getValues();
   var targetRow = -1;
+  var latestTodayRow = -1;
   for (var r = 1; r < allData.length; r++) { // skip header
     var cellDate = normalizeDateString(allData[r][colMap['date']]);
     if (String(allData[r][colMap['empId']]).trim() === String(data.empId).trim() && cellDate === today) {
-      targetRow = r + 1; // 1-based for Sheet API
-      break;
+      latestTodayRow = r + 1;
+      var rowCheckOut = allData[r][colMap['checkOutTime']];
+      if (!rowCheckOut || String(rowCheckOut).trim() === '') {
+        targetRow = r + 1; // 1-based for Sheet API
+      }
     }
+  }
+  if (targetRow === -1 && latestTodayRow !== -1) {
+    targetRow = latestTodayRow;
   }
 
   if (targetRow === -1) {
@@ -1383,11 +1412,18 @@ function handleGetTodayAttendance(data) {
   var today = getTodayDateString();
   var rows = sheetDataToObjects(sheet);
 
+  var todayRecords = [];
   for (var i = 0; i < rows.length; i++) {
     var rDate = normalizeDateString(rows[i].date);
     if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
-      return jsonResponse(true, rows[i], 'Today\'s record found.');
+      todayRecords.push(rows[i]);
     }
+  }
+
+  if (todayRecords.length > 0) {
+    var latestRec = todayRecords[todayRecords.length - 1];
+    latestRec.sessionCount = todayRecords.length;
+    return jsonResponse(true, latestRec, 'Today\'s record found.');
   }
 
   return jsonResponse(true, null, 'No attendance record for today.');
@@ -2205,9 +2241,10 @@ function handleUpdateRole(data) {
  */
 function handleDeleteRole(data) {
   if (!data.roleId) return jsonResponse(false, null, 'roleId is required.');
-  var coreRoles = ['superadmin', 'admin', 'trainee'];
-  if (coreRoles.indexOf(data.roleId) !== -1) {
-    return jsonResponse(false, null, 'Core system roles cannot be deleted.');
+  var targetId = String(data.roleId || '').trim();
+  var targetClean = targetId.toLowerCase().replace(/[\s_-]+/g, '');
+  if (targetClean === 'superadmin') {
+    return jsonResponse(false, null, 'Super Admin (Tier 1) is a fixed master role and cannot be deleted.');
   }
 
   var callerAuth = data._auth || {};
@@ -2221,9 +2258,6 @@ function handleDeleteRole(data) {
   }
 
   var sheet = getSheet('Roles');
-  var targetId = String(data.roleId || '').trim();
-  var targetClean = targetId.toLowerCase().replace(/[\s_-]+/g, '');
-
   var rowIdx = -1;
   var dataRows = sheet.getDataRange().getValues();
   for (var r = 1; r < dataRows.length; r++) {

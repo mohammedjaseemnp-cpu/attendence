@@ -68,9 +68,6 @@ function initStudentPortalCommon() {
       if (r && r.success && r.data) configureLocationPolicy(r.data);
     }).catch(() => {});
   }
-  if (typeof initLocationWarmup === 'function' && (document.getElementById('checkInBtn') || document.getElementById('checkOutBtn'))) {
-    initLocationWarmup();
-  }
 }
 
 if (document.readyState === 'loading') {
@@ -211,6 +208,16 @@ async function refreshTodayStatus(userId) {
     const res = await getTodayAttendance(userId);
     const att = res.success && res.data ? res.data : null;
 
+    let noticeEl = document.getElementById('studentAttendanceCompleteNotice');
+    if (!noticeEl && actionContainer) {
+      noticeEl = document.createElement('div');
+      noticeEl.id = 'studentAttendanceCompleteNotice';
+      noticeEl.className = 'alert alert-success';
+      noticeEl.style.marginTop = '0.85rem';
+      noticeEl.style.display = 'none';
+      actionContainer.appendChild(noticeEl);
+    }
+
     if (!att || !att.checkInTime) {
       // Not checked in yet
       if (statusBadge) {
@@ -221,29 +228,31 @@ async function refreshTodayStatus(userId) {
       if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
       if (checkInLocEl) checkInLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked in yet</span>';
       if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked out yet</span>';
-      if (checkInBtn) checkInBtn.style.display = 'inline-flex';
+      if (checkInBtn) {
+        checkInBtn.style.display = 'inline-flex';
+        checkInBtn.innerHTML = '<span>📸</span> Check In';
+      }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
+      if (noticeEl) noticeEl.style.display = 'none';
     } else if (att.checkInTime && !att.checkOutTime) {
       // Checked in, not checked out
+      const sessionNum = att.sessionCount || 1;
+      const sessionSuffix = sessionNum > 1 ? ` • Session #${sessionNum}` : '';
       if (statusBadge) {
         statusBadge.className = att.status === 'Late' ? 'badge badge-late' : 'badge badge-present';
-        statusBadge.textContent = att.status === 'Late' ? 'Checked In (Late)' : 'Checked In (Present)';
+        statusBadge.textContent = (att.status === 'Late' ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
       if (checkInLocEl) {
-        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(4)}, ${Number(att.checkInLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded');
         const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml({
-              statusLabel: att.checkInStatusLabel,
-              officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
-              branchName: att.checkInBranchName,
               accuracy: att.checkInAccuracy,
               classification: att.checkInClassification,
-              verification: att.checkInVerification,
               lat: att.checkInLat,
               lng: att.checkInLng,
-              flags: att.checkInFlags,
+              timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
               errorMessage: att.checkInErrorMessage
             })
           : '';
@@ -252,54 +261,64 @@ async function refreshTodayStatus(userId) {
       if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Pending check-out</span>';
       if (checkInBtn) checkInBtn.style.display = 'none';
       if (checkOutBtn) checkOutBtn.style.display = 'inline-flex';
+      if (noticeEl) noticeEl.style.display = 'none';
     } else {
-      // Checked out for today
+      // Checked out for current session today
+      const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
+      const sessionNum = att.sessionCount || 1;
       if (statusBadge) {
         statusBadge.className = 'badge badge-present';
-        statusBadge.textContent = 'Completed (Checked Out)';
+        statusBadge.textContent = multiAllowed
+          ? `Completed (Session #${sessionNum}) • Multi-Login Active`
+          : 'Completed (Checked Out)';
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
       if (checkInLocEl) {
-        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(4)}, ${Number(att.checkInLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const addr = att.checkInAddress || (att.checkInLat ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded');
         const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml({
-              statusLabel: att.checkInStatusLabel,
-              officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
-              branchName: att.checkInBranchName,
               accuracy: att.checkInAccuracy,
               classification: att.checkInClassification,
-              verification: att.checkInVerification,
               lat: att.checkInLat,
               lng: att.checkInLng,
-              flags: att.checkInFlags,
+              timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
               errorMessage: att.checkInErrorMessage
             })
           : '';
         checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${inBadgeHtml}</div>`;
       }
       if (checkOutLocEl) {
-        const outAddr = att.checkOutAddress || (att.checkOutLat ? `${Number(att.checkOutLat).toFixed(4)}, ${Number(att.checkOutLng).toFixed(4)}` : 'IN_OFFICE (Network Verified)');
+        const outAddr = att.checkOutAddress || (att.checkOutLat ? `${Number(att.checkOutLat).toFixed(5)}, ${Number(att.checkOutLng).toFixed(5)}` : 'Location recorded');
         const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml({
-              statusLabel: att.checkOutStatusLabel,
-              officeMatch: att.checkOutOfficeMatch !== undefined ? att.checkOutOfficeMatch : true,
-              branchName: att.checkOutBranchName,
               accuracy: att.checkOutAccuracy,
               classification: att.checkOutClassification,
-              verification: att.checkOutVerification,
               lat: att.checkOutLat,
               lng: att.checkOutLng,
-              flags: att.checkOutFlags,
+              timestamp: att.checkOutTimestamp || att.checkOutGpsTimestamp,
               errorMessage: att.checkOutErrorMessage
             })
           : '';
         checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">📍 ${escapeHtml(outAddr.length > 35 ? outAddr.slice(0, 35) + '...' : outAddr)}</span>${outBadgeHtml}</div>`;
       }
-      if (checkInBtn) checkInBtn.style.display = 'none';
-      if (checkOutBtn) checkOutBtn.style.display = 'none';
-      if (actionContainer) {
-        actionContainer.innerHTML = '<div class="alert alert-success" style="margin-top:1rem;">✅ You have completed attendance for today.</div>';
+      if (multiAllowed) {
+        if (checkInBtn) {
+          checkInBtn.style.display = 'inline-flex';
+          checkInBtn.innerHTML = '<span>📸</span> Check In Again (New Session)';
+        }
+        if (checkOutBtn) checkOutBtn.style.display = 'none';
+        if (noticeEl) {
+          noticeEl.style.display = 'block';
+          noticeEl.innerHTML = `🔄 Session #${sessionNum} completed. Multiple daily logins enabled — you can check in again for a new session.`;
+        }
+      } else {
+        if (checkInBtn) checkInBtn.style.display = 'none';
+        if (checkOutBtn) checkOutBtn.style.display = 'none';
+        if (noticeEl) {
+          noticeEl.style.display = 'block';
+          noticeEl.innerHTML = '✅ You have completed attendance for today.';
+        }
       }
     }
   } catch (err) {
@@ -400,28 +419,53 @@ function getStatusBadgeClass(status) {
   return 'badge-present';
 }
 
+/**
+ * Render a clear location error banner with Retry action on the student attendance card
+ */
+function showStudentLocationErrorWithRetry(errorMessage, retryActionName) {
+  const actionContainer = document.getElementById('actionContainer');
+  if (!actionContainer) return;
+  let banner = document.getElementById('studentLocationErrorBanner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'studentLocationErrorBanner';
+    actionContainer.appendChild(banner);
+  }
+  const safeMsg = escapeHtml(errorMessage || 'Unable to fetch your current location from the browser Geolocation API.');
+  const retryHandler = retryActionName === 'checkOut' ? 'handleCheckOut()' : 'handleCheckIn()';
+  banner.innerHTML = `
+    <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
+      <span style="font-size:0.84rem;font-weight:600;">⚠️ ${safeMsg}</span>
+      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;">
+        🔄 Retry Location
+      </button>
+    </div>
+  `;
+}
+
+function clearStudentLocationErrorBanner() {
+  const banner = document.getElementById('studentLocationErrorBanner');
+  if (banner) banner.remove();
+}
+
 // ── Check-In Handler ─────────────────────────────────────────
 async function handleCheckIn() {
   const session = getSession();
   if (!session) return;
 
   const btn = document.getElementById('checkInBtn');
-  if (btn) btn.disabled = true;
+  const originalBtnHtml = btn ? btn.innerHTML : '<span>📸</span> Check In Now';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Fetching location...';
+  }
+  clearStudentLocationErrorBanner();
 
   try {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
-    getSettings().then((sRes) => {
-      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
-        configureLocationPolicy(sRes.data);
-      }
-    }).catch(() => {});
-
-    if (typeof requestLocationPermission === 'function') {
-      showToast('Requesting GPS location permission...', 'info');
-      await requestLocationPermission();
-    }
 
     let modalProgressCb = null;
+    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -431,8 +475,8 @@ async function handleCheckIn() {
 
     const locPromise = startFreshGeo();
 
-    // Step 1: Camera for Selfie (GPS resolves & validates before confirmation)
-    showToast('Opening camera & acquiring fresh GPS...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves
+    showToast('Fetching location...', 'info');
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,
@@ -444,41 +488,47 @@ async function handleCheckIn() {
       onLocationSelected: (l) => { selectedLoc = l; }
     });
     if (!photoBase64) {
-      showToast('Check-in cancelled: Photo not taken', 'warning');
-      if (btn) btn.disabled = false;
+      const latestLoc = selectedLoc || (await locPromise.catch(() => null));
+      if (latestLoc && (!latestLoc.ok || latestLoc.lat === null || latestLoc.lng === null)) {
+        const errMsg = latestLoc.errorMessage || 'Location permission denied, unavailable, or timed out.';
+        showStudentLocationErrorWithRetry(errMsg, 'checkIn');
+        showToast(errMsg, 'error');
+      } else {
+        showToast('Check-in cancelled: Photo not taken', 'warning');
+      }
       return;
     }
 
-    // Step 2: Await GPS Geolocation
+    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
         loc = await locPromise;
       } catch (e) {
-        console.warn('[CheckIn] Location note:', e);
+        console.warn('[CheckIn] Geolocation error:', e);
       }
     }
-    if (!loc) {
-      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+
+    if (!loc || !loc.ok || loc.lat === null || loc.lng === null || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) {
+      const errMsg = (loc && loc.errorMessage) || 'Unable to retrieve your location. Please enable browser location permissions and retry.';
+      showStudentLocationErrorWithRetry(errMsg, 'checkIn');
+      showToast(errMsg, 'error');
+      return;
     }
 
-    // Step 3: Call Check-In API with full location metadata (never blocks check-in)
+    // Submit attendance with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting attendance...', 'info');
     const result = await checkIn(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
-      classification: loc.classification,
+      timestamp: loc.timestamp,
       gpsTimestamp: loc.gpsTimestamp,
-      source: loc.source,
-      officeMatch: loc.officeMatch,
-      branchName: loc.branchName,
-      statusLabel: loc.statusLabel,
-      ipLatitude: loc.ipLatitude,
-      ipLongitude: loc.ipLongitude,
-      capturedAtMs: loc.capturedAtMs,
-      errorMessage: loc.errorMessage
+      classification: loc.classification,
+      source: 'browser_geolocation',
+      statusLabel: loc.statusLabel
     });
 
     if (result.success) {
+      clearStudentLocationErrorBanner();
       showToast('🎉 Check-in recorded successfully!', 'success');
       if (result.data) {
         const inTimeEl = document.getElementById('checkInTimeDisplay');
@@ -498,13 +548,19 @@ async function handleCheckIn() {
       refreshTodayStatus(session.userId).catch(() => {});
       loadDashboardStats(session.userId).catch(() => {});
     } else {
-      showToast(result.message || 'Check-in failed. Please try again.', 'error');
+      const failMsg = result.message || 'Check-in failed. Please try again.';
+      showStudentLocationErrorWithRetry(failMsg, 'checkIn');
+      showToast(failMsg, 'error');
     }
   } catch (err) {
     console.error(err);
+    showStudentLocationErrorWithRetry(err.message || 'An error occurred during check-in.', 'checkIn');
     showToast('An error occurred during check-in: ' + err.message, 'error');
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+    }
   }
 }
 
@@ -514,22 +570,18 @@ async function handleCheckOut() {
   if (!session) return;
 
   const btn = document.getElementById('checkOutBtn');
-  if (btn) btn.disabled = true;
+  const originalBtnHtml = btn ? btn.innerHTML : '<span>👋</span> Check Out Now';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Fetching location...';
+  }
+  clearStudentLocationErrorBanner();
 
   try {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
-    getSettings().then((sRes) => {
-      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
-        configureLocationPolicy(sRes.data);
-      }
-    }).catch(() => {});
-
-    if (typeof requestLocationPermission === 'function') {
-      showToast('Requesting GPS location permission...', 'info');
-      await requestLocationPermission();
-    }
 
     let modalProgressCb = null;
+    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -539,8 +591,8 @@ async function handleCheckOut() {
 
     const locPromise = startFreshGeo();
 
-    // Step 1: Camera (GPS resolves & validates before confirmation)
-    showToast('Opening camera for check-out selfie...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves
+    showToast('Fetching location...', 'info');
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,
@@ -552,41 +604,47 @@ async function handleCheckOut() {
       onLocationSelected: (l) => { selectedLoc = l; }
     });
     if (!photoBase64) {
-      showToast('Check-out cancelled: Photo not taken', 'warning');
-      if (btn) btn.disabled = false;
+      const latestLoc = selectedLoc || (await locPromise.catch(() => null));
+      if (latestLoc && (!latestLoc.ok || latestLoc.lat === null || latestLoc.lng === null)) {
+        const errMsg = latestLoc.errorMessage || 'Location permission denied, unavailable, or timed out.';
+        showStudentLocationErrorWithRetry(errMsg, 'checkOut');
+        showToast(errMsg, 'error');
+      } else {
+        showToast('Check-out cancelled: Photo not taken', 'warning');
+      }
       return;
     }
 
-    // Step 2: Await GPS Geolocation
+    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
         loc = await locPromise;
       } catch (e) {
-        console.warn('[CheckOut] Location note:', e);
+        console.warn('[CheckOut] Geolocation error:', e);
       }
     }
-    if (!loc) {
-      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+
+    if (!loc || !loc.ok || loc.lat === null || loc.lng === null || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) {
+      const errMsg = (loc && loc.errorMessage) || 'Unable to retrieve your location. Please enable browser location permissions and retry.';
+      showStudentLocationErrorWithRetry(errMsg, 'checkOut');
+      showToast(errMsg, 'error');
+      return;
     }
 
-    // Step 3: API call (never blocks check-out)
+    // Submit check-out with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting check-out...', 'info');
     const result = await checkOut(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
-      classification: loc.classification,
+      timestamp: loc.timestamp,
       gpsTimestamp: loc.gpsTimestamp,
-      source: loc.source,
-      officeMatch: loc.officeMatch,
-      branchName: loc.branchName,
-      statusLabel: loc.statusLabel,
-      ipLatitude: loc.ipLatitude,
-      ipLongitude: loc.ipLongitude,
-      capturedAtMs: loc.capturedAtMs,
-      errorMessage: loc.errorMessage
+      classification: loc.classification,
+      source: 'browser_geolocation',
+      statusLabel: loc.statusLabel
     });
 
     if (result.success) {
+      clearStudentLocationErrorBanner();
       showToast('👋 Check-out recorded successfully! Have a great evening!', 'success');
       if (result.data) {
         const outTimeEl = document.getElementById('checkOutTimeDisplay');
@@ -606,13 +664,19 @@ async function handleCheckOut() {
       refreshTodayStatus(session.userId).catch(() => {});
       loadDashboardStats(session.userId).catch(() => {});
     } else {
-      showToast(result.message || 'Check-out failed. Please try again.', 'error');
+      const failMsg = result.message || 'Check-out failed. Please try again.';
+      showStudentLocationErrorWithRetry(failMsg, 'checkOut');
+      showToast(failMsg, 'error');
     }
   } catch (err) {
     console.error(err);
+    showStudentLocationErrorWithRetry(err.message || 'An error occurred during check-out.', 'checkOut');
     showToast('An error occurred during check-out: ' + err.message, 'error');
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+    }
   }
 }
 

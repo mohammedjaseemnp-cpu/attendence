@@ -90,13 +90,15 @@ export default function LoginPage() {
       <div className="login-page">
         <div className="login-orb"></div>
 
-        <div style={{ width: '100%', maxWidth: '420px' }}>
+        <div style={{ width: '100%', maxWidth: '395px' }}>
           <div className="login-card">
-            <img
-              src="/assets/logo.png"
-              alt="Techythrone Academy"
-              className="login-logo"
-            />
+            <div className="login-logo-circle">
+              <img
+                src="/assets/logo.png"
+                alt="Techythrone Academy"
+                className="login-logo"
+              />
+            </div>
 
             <h2 className="login-title">Welcome Back</h2>
             <p className="login-subtitle">Attendance Management System</p>
@@ -139,8 +141,8 @@ export default function LoginPage() {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   >
-                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-                    <path d="M22 4L12 13 2 4"></path>
+                    <circle cx="12" cy="8" r="4"></circle>
+                    <rect x="4" y="14" width="16" height="6" rx="3"></rect>
                   </svg>
                 </span>
                 <input
@@ -168,8 +170,11 @@ export default function LoginPage() {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   >
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                    <rect x="4" y="11" width="16" height="10" rx="2.5"></rect>
+                    <circle cx="12" cy="16" r="1.3" fill="currentColor"></circle>
+                    <line x1="8" y1="11" x2="8" y2="7.5"></line>
+                    <line x1="16" y1="11" x2="16" y2="7.5"></line>
+                    <line x1="8" y1="7.5" x2="16" y2="7.5"></line>
                   </svg>
                 </span>
                 <input
@@ -202,8 +207,8 @@ export default function LoginPage() {
                     strokeLinejoin="round"
                     style={{ display: showPassword ? 'none' : 'block' }}
                   >
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
+                    <rect x="2" y="7" width="20" height="10" rx="5"></rect>
+                    <circle cx="12" cy="12" r="2.8"></circle>
                   </svg>
                   <svg
                     id="eyeClosed"
@@ -217,10 +222,8 @@ export default function LoginPage() {
                     strokeLinejoin="round"
                     style={{ display: showPassword ? 'block' : 'none' }}
                   >
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
-                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                    <line x1="1" y1="1" x2="23" y2="23"></line>
-                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
+                    <rect x="2" y="7" width="20" height="10" rx="5"></rect>
+                    <line x1="3" y1="3" x2="21" y2="21"></line>
                   </svg>
                 </button>
               </div>
@@ -237,6 +240,12 @@ export default function LoginPage() {
                   id="spinner"
                 ></div>
               </button>
+
+              <div className="login-card-caption">
+                <span>Authorized Portal</span>
+                <strong>&bull;</strong>
+                <span>Techythrone Academy</span>
+              </div>
             </form>
           </div>
 

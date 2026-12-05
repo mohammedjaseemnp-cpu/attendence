@@ -68,24 +68,35 @@ export default function AdminRolesPage() {
                   id="btnEditRoleName"
                   onClick={() => (window as any).openEditRoleModal?.()}
                   title="Edit Role Name & Details"
-                  style={{ display: 'none', padding: '4px 10px', fontSize: '0.8rem', borderRadius: '6px' }}
+                  style={{
+                    display: 'none',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '5px 12px',
+                    fontSize: '0.8rem',
+                    borderRadius: '999px',
+                    fontWeight: 700,
+                  }}
                 >
-                  ✏️ Edit Role Name
+                  ✏️ Edit Role
                 </button>
                 <button
                   className="btn btn-sm"
                   id="btnDeleteCustomRole"
                   onClick={() => (window as any).confirmDeleteRole?.()}
-                  title="Delete this custom role"
+                  title="Delete this role"
                   style={{
                     display: 'none',
-                    background: '#DC2626',
+                    alignItems: 'center',
+                    gap: '5px',
+                    background: 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)',
                     color: '#fff',
                     border: 'none',
-                    padding: '4px 10px',
+                    padding: '5px 13px',
                     fontSize: '0.8rem',
-                    borderRadius: '6px',
-                    fontWeight: 600,
+                    borderRadius: '999px',
+                    fontWeight: 700,
+                    boxShadow: '0 4px 12px rgba(220, 38, 38, 0.25)',
                   }}
                 >
                   🗑️ Delete Role
@@ -423,6 +434,157 @@ export default function AdminRolesPage() {
                 onClick={() => (window as any).handleAssignMember?.()}
               >
                 Assign Role
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="deleteRoleModalOverlay"
+        style={{
+          display: 'none',
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(17, 7, 46, 0.55)',
+          backdropFilter: 'blur(4px)',
+          zIndex: 10005,
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '1rem',
+        }}
+      >
+        <div
+          className="card"
+          style={{
+            width: '100%',
+            maxWidth: '460px',
+            borderRadius: '24px',
+            border: '1.5px solid #EDE9FE',
+            boxShadow: '0 25px 60px rgba(76, 29, 149, 0.28)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            className="card-header"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '1.25rem 1.5rem 1rem',
+              borderBottom: '1px solid #EDE9FE',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div
+                style={{
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '14px',
+                  background: 'linear-gradient(135deg, #FEE2E2 0%, #FECACA 100%)',
+                  color: '#DC2626',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '1.2rem',
+                  boxShadow: '0 4px 12px rgba(220, 38, 38, 0.16)',
+                }}
+              >
+                🗑️
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.18rem', fontWeight: 800, color: '#1E1B4B' }}>
+                  Delete Role
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: '#6B7280' }}>
+                  Confirm permanent role removal
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (window as any).closeDeleteRoleModal?.()}
+              style={{
+                fontSize: '1.5rem',
+                cursor: 'pointer',
+                color: '#6B7280',
+                border: 'none',
+                background: 'none',
+                lineHeight: 1,
+              }}
+            >
+              &times;
+            </button>
+          </div>
+          <div className="card-body" style={{ padding: '1.35rem 1.5rem 1.5rem' }}>
+            <div style={{ marginBottom: '1rem', textAlign: 'center' }}>
+              <span
+                id="deleteRoleTargetBadge"
+                className="badge"
+                style={{
+                  display: 'inline-block',
+                  padding: '6px 14px',
+                  borderRadius: '999px',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                  marginBottom: '0.75rem',
+                }}
+              ></span>
+              <p style={{ fontSize: '0.92rem', color: '#1E1B4B', margin: 0, lineHeight: 1.5 }}>
+                Are you sure you want to delete the{' '}
+                <strong id="deleteRoleTargetName" style={{ color: '#5B21B6' }}></strong> role?
+              </p>
+            </div>
+
+            <div
+              id="deleteRoleMemberNotice"
+              style={{
+                display: 'none',
+                background: '#FEF3C7',
+                border: '1px solid #F59E0B',
+                color: '#92400E',
+                padding: '10px 14px',
+                borderRadius: '14px',
+                fontSize: '0.82rem',
+                lineHeight: 1.45,
+                marginBottom: '1.15rem',
+              }}
+            ></div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+                paddingTop: '0.9rem',
+                borderTop: '1px solid #EDE9FE',
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => (window as any).closeDeleteRoleModal?.()}
+                style={{ borderRadius: '999px', padding: '0.62rem 1.35rem', fontWeight: 700 }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                id="confirmDeleteRoleSubmitBtn"
+                onClick={() => (window as any).executeDeleteRole?.()}
+                style={{
+                  borderRadius: '999px',
+                  padding: '0.62rem 1.45rem',
+                  fontWeight: 700,
+                  background: 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 16px rgba(220, 38, 38, 0.3)',
+                }}
+              >
+                🗑️ Delete Role
               </button>
             </div>
           </div>

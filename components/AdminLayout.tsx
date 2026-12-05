@@ -16,6 +16,9 @@ const CORE_ADMIN_SCRIPTS = [
   '/js/rbac.js',
   '/js/sidebar.js',
   '/js/admin.js',
+  '/js/assets.js',
+  '/js/tasks.js',
+  '/js/backend-config.js',
 ];
 
 interface SidebarPermissions {
@@ -127,14 +130,22 @@ export function AdminSidebar({
   pageKey,
   search,
   onLogout,
+  isExpanded,
+  isPinned,
+  onHoverChange,
+  onTogglePin,
 }: {
   perms: SidebarPermissions;
   pageKey: string;
   search: string;
   onLogout: () => void;
+  isExpanded: boolean;
+  isPinned: boolean;
+  onHoverChange: (hovered: boolean) => void;
+  onTogglePin: () => void;
 }) {
   const isMgmtRoute = isManagementRoute(pageKey);
-  const [mgmtOpen, setMgmtOpen] = useState<boolean>(isMgmtRoute);
+  const [mgmtOpen, setMgmtOpen] = useState<boolean>(true);
 
   useEffect(() => {
     if (isMgmtRoute) {
@@ -163,9 +174,43 @@ export function AdminSidebar({
   const isMyLeavesActive = pageKey === 'leaves' && !isReviewLeaves;
 
   return (
-    <aside className="sidebar" id="sidebar">
+    <aside
+      className={`sidebar ios-fluid-sidebar${isExpanded ? ' is-expanded' : ''}${isPinned ? ' is-pinned' : ''}`}
+      id="sidebar"
+      onMouseEnter={() => onHoverChange(true)}
+      onMouseLeave={() => onHoverChange(false)}
+    >
       <div className="sidebar-brand">
-        <img src="/assets/logo.png?v=7.0" alt="Techythrone Academy" />
+        <div className="sidebar-brand-orb" title="Techythrone Academy">
+          <img src="/assets/logo.png?v=7.0" alt="Techythrone Academy" />
+        </div>
+        <div className="sidebar-brand-title">
+          <span className="brand-main">Techythrone</span>
+          <span className="brand-sub">Academy Portal</span>
+        </div>
+        <button
+          type="button"
+          className="sidebar-collapse-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePin();
+          }}
+          title={isPinned ? 'Auto-collapse sidebar' : 'Pin sidebar open'}
+          aria-label="Toggle sidebar pin"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
       </div>
 
       <nav className="sidebar-nav">
@@ -174,88 +219,97 @@ export function AdminSidebar({
         <NavLink
           to="/admin/dashboard"
           onClick={closeMobileSidebarIfOpen}
+          title="Dashboard"
           className={({ isActive }) =>
             `nav-item${isActive || pageKey === 'dashboard' ? ' active' : ''}`
           }
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-            <polyline points="9 22 9 12 15 12 15 22"></polyline>
-          </svg>
-          Dashboard
+          <span className="nav-icon-wrap">
+            <svg
+              className="nav-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+              <polyline points="9 22 9 12 15 12 15 22"></polyline>
+            </svg>
+          </span>
+          <span className="nav-item-text">Dashboard</span>
         </NavLink>
 
         <NavLink
           to="/admin/attendance?tab=my"
           onClick={closeMobileSidebarIfOpen}
-          title="My Personal Attendance & Geo-Locations"
+          title="My Attendance"
           className={() => `nav-item${isMyAttendanceActive ? ' active' : ''}`}
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-            <line x1="16" y1="2" x2="16" y2="6"></line>
-            <line x1="8" y1="2" x2="8" y2="6"></line>
-            <line x1="3" y1="10" x2="21" y2="10"></line>
-          </svg>
-          My Attendance
+          <span className="nav-icon-wrap">
+            <svg
+              className="nav-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </span>
+          <span className="nav-item-text">My Attendance</span>
         </NavLink>
 
         <NavLink
           to="/admin/leaves?tab=my"
           onClick={closeMobileSidebarIfOpen}
-          title="Apply for Leave & View My Requests"
+          title="Leave Requests"
           className={() => `nav-item${isMyLeavesActive ? ' active' : ''}`}
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-            <line x1="16" y1="13" x2="8" y2="13"></line>
-            <line x1="16" y1="17" x2="8" y2="17"></line>
-            <polyline points="10 9 9 9 8 9"></polyline>
-          </svg>
-          Leave Requests
+          <span className="nav-icon-wrap">
+            <svg
+              className="nav-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+              <polyline points="10 9 9 9 8 9"></polyline>
+            </svg>
+          </span>
+          <span className="nav-item-text">Leave Requests</span>
         </NavLink>
 
         <NavLink
           to="/admin/profile"
           onClick={closeMobileSidebarIfOpen}
-          title="Personal Profile & Password Settings"
+          title="My Profile"
           className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
-          </svg>
-          My Profile
+          <span className="nav-icon-wrap">
+            <svg
+              className="nav-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+          </span>
+          <span className="nav-item-text">My Profile</span>
         </NavLink>
 
         {hasAdminSection && (
           <>
-            <div className="nav-label" style={{ marginTop: '1.25rem' }}>
+            <div className="nav-label" style={{ marginTop: '0.85rem' }}>
               Administration
             </div>
 
@@ -265,22 +319,25 @@ export function AdminSidebar({
                 id="managementGroup"
               >
                 <div
-                  className={`nav-group-toggle${isMgmtRoute ? ' active' : ''}`}
+                  className={`nav-group-toggle${isMgmtRoute ? ' is-group-active' : ''}`}
                   onClick={() => setMgmtOpen((prev) => !prev)}
+                  title="Management"
                 >
-                  <svg
-                    className="nav-icon"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="9" cy="7" r="4"></circle>
-                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                  </svg>
-                  <span className="nav-label-text">Management</span>
+                  <span className="nav-icon-wrap">
+                    <svg
+                      className="nav-icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                      <circle cx="9" cy="7" r="4"></circle>
+                      <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                  </span>
+                  <span className="nav-label-text nav-item-text">Management</span>
                   <svg
                     className="nav-group-arrow"
                     viewBox="0 0 24 24"
@@ -297,21 +354,24 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/users"
                       onClick={closeMobileSidebarIfOpen}
+                      title="Users"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive || pageKey === 'users' ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                        <circle cx="12" cy="7" r="4"></circle>
-                      </svg>
-                      Users
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                          <circle cx="12" cy="7" r="4"></circle>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Users</span>
                     </NavLink>
                   )}
 
@@ -319,20 +379,23 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/roles"
                       onClick={closeMobileSidebarIfOpen}
+                      title="Roles"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                      </svg>
-                      Roles
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Roles</span>
                     </NavLink>
                   )}
 
@@ -340,23 +403,26 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/branches"
                       onClick={closeMobileSidebarIfOpen}
+                      title="Branches"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <line x1="6" y1="3" x2="6" y2="15"></line>
-                        <circle cx="18" cy="6" r="3"></circle>
-                        <circle cx="6" cy="18" r="3"></circle>
-                        <path d="M18 9a9 9 0 0 1-9 9"></path>
-                      </svg>
-                      Branches
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <line x1="6" y1="3" x2="6" y2="15"></line>
+                          <circle cx="18" cy="6" r="3"></circle>
+                          <circle cx="6" cy="18" r="3"></circle>
+                          <path d="M18 9a9 9 0 0 1-9 9"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Branches</span>
                     </NavLink>
                   )}
 
@@ -364,22 +430,25 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/assets"
                       onClick={closeMobileSidebarIfOpen}
+                      title="Assets"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                        <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                        <line x1="12" y1="22.08" x2="12" y2="12"></line>
-                      </svg>
-                      Assets
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                          <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                          <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Assets</span>
                     </NavLink>
                   )}
 
@@ -387,21 +456,24 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/tasks"
                       onClick={closeMobileSidebarIfOpen}
+                      title="Tasks"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M9 11l3 3L22 4"></path>
-                        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-                      </svg>
-                      Tasks
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M9 11l3 3L22 4"></path>
+                          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Tasks</span>
                     </NavLink>
                   )}
 
@@ -409,23 +481,25 @@ export function AdminSidebar({
                     <NavLink
                       to="/admin/backend"
                       onClick={closeMobileSidebarIfOpen}
-                      title="Super Admin: Switch Backend API Deployment"
+                      title="Backend Config"
                       className={({ isActive }) =>
                         `nav-sub-item${isActive ? ' active' : ''}`
                       }
                     >
-                      <svg
-                        className="nav-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-                        <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-                        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
-                      </svg>
-                      Backend Config
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Backend Config</span>
                     </NavLink>
                   )}
                 </div>
@@ -436,21 +510,24 @@ export function AdminSidebar({
               <NavLink
                 to="/admin/attendance?tab=all"
                 onClick={closeMobileSidebarIfOpen}
+                title="Attendance Logs"
                 className={() => `nav-item${isAllAttendance ? ' active' : ''}`}
               >
-                <svg
-                  className="nav-icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                  <line x1="16" y1="2" x2="16" y2="6"></line>
-                  <line x1="8" y1="2" x2="8" y2="6"></line>
-                  <line x1="3" y1="10" x2="21" y2="10"></line>
-                </svg>
-                Attendance Logs
+                <span className="nav-icon-wrap">
+                  <svg
+                    className="nav-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                  </svg>
+                </span>
+                <span className="nav-item-text">Attendance Logs</span>
               </NavLink>
             )}
 
@@ -458,22 +535,25 @@ export function AdminSidebar({
               <NavLink
                 to="/admin/ratios"
                 onClick={closeMobileSidebarIfOpen}
+                title="Attendance Ratios"
                 className={({ isActive }) =>
                   `nav-item${isActive ? ' active' : ''}`
                 }
               >
-                <svg
-                  className="nav-icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <line x1="18" y1="20" x2="18" y2="10"></line>
-                  <line x1="12" y1="20" x2="12" y2="4"></line>
-                  <line x1="6" y1="20" x2="6" y2="14"></line>
-                </svg>
-                Attendance Ratios
+                <span className="nav-icon-wrap">
+                  <svg
+                    className="nav-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <line x1="18" y1="20" x2="18" y2="10"></line>
+                    <line x1="12" y1="20" x2="12" y2="4"></line>
+                    <line x1="6" y1="20" x2="6" y2="14"></line>
+                  </svg>
+                </span>
+                <span className="nav-item-text">Attendance Ratios</span>
               </NavLink>
             )}
 
@@ -481,21 +561,24 @@ export function AdminSidebar({
               <NavLink
                 to="/admin/leaves?tab=review"
                 onClick={closeMobileSidebarIfOpen}
+                title="Review Leave Applications"
                 className={() => `nav-item${isReviewLeaves ? ' active' : ''}`}
               >
-                <svg
-                  className="nav-icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="16" y1="13" x2="8" y2="13"></line>
-                  <line x1="16" y1="17" x2="8" y2="17"></line>
-                </svg>
-                Review Leave Applications
+                <span className="nav-icon-wrap">
+                  <svg
+                    className="nav-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                  </svg>
+                </span>
+                <span className="nav-item-text">Review Leave Applications</span>
               </NavLink>
             )}
 
@@ -503,22 +586,24 @@ export function AdminSidebar({
               <NavLink
                 to="/admin/settings"
                 onClick={closeMobileSidebarIfOpen}
-                title="Company Settings & Configuration"
+                title="Company Settings"
                 className={({ isActive }) =>
                   `nav-item${isActive ? ' active' : ''}`
                 }
               >
-                <svg
-                  className="nav-icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <circle cx="12" cy="12" r="3"></circle>
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                </svg>
-                Company Settings
+                <span className="nav-icon-wrap">
+                  <svg
+                    className="nav-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                </span>
+                <span className="nav-item-text">Company Settings</span>
               </NavLink>
             )}
           </>
@@ -529,23 +614,26 @@ export function AdminSidebar({
         <a
           href="#logout"
           className="nav-item logout-item"
+          title="Sign Out"
           onClick={(e) => {
             e.preventDefault();
             onLogout();
           }}
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-            <polyline points="16 17 21 12 16 7"></polyline>
-            <line x1="21" y1="12" x2="9" y2="12"></line>
-          </svg>
-          Sign Out
+          <span className="nav-icon-wrap">
+            <svg
+              className="nav-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </span>
+          <span className="nav-item-text">Sign Out</span>
         </a>
       </div>
     </aside>
@@ -599,6 +687,10 @@ export default function AdminLayout() {
   const [perms, setPerms] = useState<SidebarPermissions>(() =>
     readAdminPermissions()
   );
+  const [isHovered, setIsHovered] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
+
+  const isExpanded = isHovered || isPinned;
 
   const refreshSidebarState = useCallback(() => {
     setPerms(readAdminPermissions());
@@ -652,7 +744,7 @@ export default function AdminLayout() {
   }, [navigate]);
 
   return (
-    <div className="app-layout">
+    <div className={`app-layout ios-app-layout${isExpanded ? ' sidebar-expanded' : ' sidebar-collapsed'}`}>
       <div
         className="sidebar-overlay"
         id="sidebarOverlay"
@@ -663,6 +755,10 @@ export default function AdminLayout() {
         pageKey={pageKey}
         search={location.search}
         onLogout={handleLogout}
+        isExpanded={isExpanded}
+        isPinned={isPinned}
+        onHoverChange={setIsHovered}
+        onTogglePin={() => setIsPinned((prev) => !prev)}
       />
       <AdminHeader
         pageTitle={pageTitle}

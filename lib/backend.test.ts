@@ -9,6 +9,18 @@ import {
   decodeTokenClaims,
   isBlockedPath,
 } from './backend';
+import {
+  AttendanceSubmissionSchema,
+  classifyBrowserLocationAccuracy,
+  normalizeLocationTimestamp,
+} from './officeIpVerify';
+import {
+  normalizeLegacyRoute,
+  getAdminPageKeyFromPath,
+  getAdminPageTitle,
+  getStudentPageTitle,
+  isManagementRoute,
+} from './routeUtils';
 
 test('normalizeAppsScriptUrl validates Deployment IDs and full URLs', () => {
   const depId = 'AKfycbxyqfktkAqK3LynXqGNAVWezEGncV0Rnl7upodIJaPxTfWOTdTR6dzWP_7WC4ePDKDh';
@@ -60,9 +72,13 @@ test('isBlockedPath blocks sensitive files and allows public routes', () => {
   assert.equal(isBlockedPath('/js/api.js?v=46.0'), false);
 });
 
-test('public/js/location.js classifies accuracy tiers, disables server IP fallback, and has no DISABLE_SERVER_WIFI_SCAN', () => {
+test('public/js/location.js uses ONLY native browser Geolocation API with enableHighAccuracy:true, timeout:10000, maximumAge:0', async () => {
   const code = fs.readFileSync('./public/js/location.js', 'utf-8');
-  assert.equal(code.includes('DISABLE_SERVER_WIFI_SCAN'), false);
+  assert.equal(code.includes('/api/location/ip-estimate'), false);
+  assert.equal(code.includes('navigator.geolocation.watchPosition'), false);
+
+  let capturedOptions: Record<string, any> | null = null;
+  let mockBehavior: 'success' | 'denied' | 'timeout' = 'success';
 
   const sandbox: Record<string, any> = {
     module: { exports: {} },
@@ -76,185 +92,115 @@ test('public/js/location.js classifies accuracy tiers, disables server IP fallba
     Set,
     setTimeout,
     clearTimeout,
+    console,
+    navigator: {
+      geolocation: {
+        getCurrentPosition: (
+          onSuccess: (pos: any) => void,
+          onError: (err: any) => void,
+          options: Record<string, any>
+        ) => {
+          capturedOptions = options;
+          if (mockBehavior === 'success') {
+            onSuccess({
+              coords: {
+                latitude: 11.2588,
+                longitude: 75.7804,
+                accuracy: 42,
+              },
+              timestamp: 1733385600000,
+            });
+          } else if (mockBehavior === 'denied') {
+            onError({ code: 1, message: 'User denied Geolocation' });
+          } else {
+            onError({ code: 3, message: 'Timeout expired' });
+          }
+        },
+      },
+    },
   };
   vm.runInNewContext(code, sandbox);
   const locMod = sandbox.module.exports;
+
+  assert.deepEqual({ ...locMod.NATIVE_GEOLOCATION_OPTIONS }, {
+    enableHighAccuracy: true,
+    timeout: 10000,
+    maximumAge: 0,
+  });
 
   assert.equal(locMod.isValidCoordinates(11.2588, 75.7804), true);
   assert.equal(locMod.isValidCoordinates(0, 0), false);
   assert.equal(locMod.isValidCoordinates(null, null), false);
 
-  const good = locMod.classifyBrowserAccuracy(15);
-  assert.equal(good.classification, 'GPS_VERIFIED');
-  assert.equal(good.verified, true);
+  // Never claims GPS accuracy when accuracy is coarse (> 50m)
+  const highAcc = locMod.classifyBrowserAccuracy(18);
+  assert.equal(highAcc.classification, 'GPS_VERIFIED');
+  assert.equal(highAcc.verified, true);
 
-  const coarse = locMod.classifyBrowserAccuracy(250);
-  assert.equal(coarse.classification, 'BROWSER_LOCATION');
-  assert.equal(coarse.verified, false);
+  const coarseAcc = locMod.classifyBrowserAccuracy(250);
+  assert.equal(coarseAcc.classification, 'BROWSER_LOCATION');
+  assert.equal(coarseAcc.verified, false);
 
-  const policy = locMod.getLocationPolicy();
-  assert.equal(policy.maxWaitMs, 2000);
-
-  // Never block check-in when location fails
-  const noLocCheck = locMod.evaluateLocationPolicy({
-    lat: null,
-    lng: null,
-    classification: 'LOCATION_UNAVAILABLE',
-    errorMessage: 'Permission denied',
+  // Success case: fetches latitude, longitude, accuracy in meters, and timestamp
+  mockBehavior = 'success';
+  const locResult = await locMod.getCurrentLocation({ skipReverseGeocode: true });
+  assert.deepEqual({ ...(capturedOptions || {}) }, {
+    enableHighAccuracy: true,
+    timeout: 10000,
+    maximumAge: 0,
   });
-  assert.equal(noLocCheck.allowed, true);
-  assert.equal(noLocCheck.statusLabel, 'NO_LOCATION');
+  assert.equal(locResult.ok, true);
+  assert.equal(locResult.lat, 11.2588);
+  assert.equal(locResult.lng, 75.7804);
+  assert.equal(locResult.accuracy, 42);
+  assert.equal(locResult.timestamp, 1733385600000);
+  assert.equal(locResult.source, 'browser_geolocation');
 
-  // Phase 5 status badge HTML generation
-  const inOfficeBadge = locMod.formatPhase5StatusBadgeHtml({
-    statusLabel: 'IN_OFFICE',
-    officeMatch: true,
-    branchName: 'Kozhikode Main Branch',
-  });
-  assert.equal(inOfficeBadge.includes('IN_OFFICE'), true);
-  assert.equal(inOfficeBadge.includes('Kozhikode Main Branch'), true);
+  const okPolicyCheck = locMod.evaluateLocationPolicy(locResult);
+  assert.equal(okPolicyCheck.allowed, true);
 
-  const flaggedBadge = locMod.formatPhase5StatusBadgeHtml({
-    statusLabel: 'OUTSIDE_OFFICE_REVIEW',
-    accuracy: 420,
-    flags: ['STALE_TIMESTAMP', 'IP_BROWSER_GAP'],
-  });
-  assert.equal(flaggedBadge.includes('OUTSIDE_OFFICE_REVIEW'), true);
-  assert.equal(flaggedBadge.includes('Flagged'), true);
+  // Failure case (permission denied): returns ok: false with clear error message and does NOT allow silent substitution
+  mockBehavior = 'denied';
+  const deniedResult = await locMod.getCurrentLocation();
+  assert.equal(deniedResult.ok, false);
+  assert.equal(deniedResult.lat, null);
+  assert.equal(deniedResult.lng, null);
+  assert.equal(deniedResult.errorCode, 'PERMISSION_DENIED');
+  assert.equal(deniedResult.errorMessage.includes('Location permission was denied'), true);
+
+  const deniedPolicyCheck = locMod.evaluateLocationPolicy(deniedResult);
+  assert.equal(deniedPolicyCheck.allowed, false);
+
+  // Failure case (timeout): returns ok: false with clear timeout error message
+  mockBehavior = 'timeout';
+  const timeoutResult = await locMod.getCurrentLocation();
+  assert.equal(timeoutResult.ok, false);
+  assert.equal(timeoutResult.errorCode, 'TIMEOUT');
+  assert.equal(timeoutResult.errorMessage.includes('timed out'), true);
 });
 
-import {
-  extractClientIp,
-  parseOfficeIpAllowlist,
-  verifyOfficeIp,
-  computeLocationStatusLabel,
-  runAntiFakeChecks,
-  AttendanceSubmissionSchema,
-} from './officeIpVerify';
-
-test('Phase 4: extractClientIp reads x-forwarded-for first IP and strips ::ffff:', () => {
-  const headers1 = new Headers({
-    'x-forwarded-for': '::ffff:103.42.196.10, 172.16.0.1',
-    'x-real-ip': '10.0.0.1',
-  });
-  assert.equal(extractClientIp(headers1), '103.42.196.10');
-
-  const headers2 = new Headers({
-    'x-real-ip': '::ffff:117.201.48.22',
-  });
-  assert.equal(extractClientIp(headers2), '117.201.48.22');
-});
-
-test('Phase 4: parseOfficeIpAllowlist and verifyOfficeIp match multi-branch IPs and CIDR', () => {
-  const branches = parseOfficeIpAllowlist(
-    'Kozhikode Main Branch=103.42.196.10,103.42.196.11;Kochi Branch=117.201.48.22;Trivandrum Campus=49.15.64.0/24'
-  );
-  assert.equal(branches.length, 3);
-
-  const match1 = verifyOfficeIp('103.42.196.10', branches, false);
-  assert.equal(match1.officeMatch, true);
-  assert.equal(match1.branchName, 'Kozhikode Main Branch');
-
-  const matchCidr = verifyOfficeIp('49.15.64.199', branches, false);
-  assert.equal(matchCidr.officeMatch, true);
-  assert.equal(matchCidr.branchName, 'Trivandrum Campus');
-
-  const noMatch = verifyOfficeIp('8.8.8.8', branches, false);
-  assert.equal(noMatch.officeMatch, false);
-  assert.equal(noMatch.branchName, null);
-});
-
-test('Phase 5: computeLocationStatusLabel maps officeMatch, accuracy, and missing coords', () => {
-  assert.equal(
-    computeLocationStatusLabel({
-      officeMatch: true,
-      latitude: null,
-      longitude: null,
-      accuracy: null,
-      source: 'none',
-    }),
-    'IN_OFFICE'
-  );
-
-  assert.equal(
-    computeLocationStatusLabel({
-      officeMatch: false,
-      latitude: 11.2588,
-      longitude: 75.7804,
-      accuracy: 85,
-      source: 'gps_wifi',
-    }),
-    'APPROXIMATE'
-  );
-
-  assert.equal(
-    computeLocationStatusLabel({
-      officeMatch: false,
-      latitude: 11.2588,
-      longitude: 75.7804,
-      accuracy: 5000,
-      source: 'ip_estimate',
-    }),
-    'OUTSIDE_OFFICE_REVIEW'
-  );
-
-  assert.equal(
-    computeLocationStatusLabel({
-      officeMatch: false,
-      latitude: null,
-      longitude: null,
-      accuracy: null,
-      source: 'none',
-    }),
-    'NO_LOCATION'
-  );
-});
-
-test('Phase 6: runAntiFakeChecks flags stale timestamps, repeated coordinates, IP-browser gap, and check-in/out jump without blocking', () => {
-  const nowMs = Date.now();
-  const flags = runAntiFakeChecks({
-    serverTimeMs: nowMs,
-    clientTimestampMs: nowMs - 10 * 60 * 1000, // 10 minutes stale
-    latitude: 11.2588,
-    longitude: 75.7804,
-    source: 'gps_wifi',
-    ipLatitude: 8.5241, // Trivandrum (~370km from Kozhikode)
-    ipLongitude: 76.9366,
-    priorCheckIn: {
-      latitude: 9.9312, // Kochi (~155km jump)
-      longitude: 76.2673,
-      serverTime: new Date(nowMs - 3600000).toISOString(),
-    },
-    recentCoordinatesHistory: [
-      { date: '2026-12-03', latitude: 11.2588, longitude: 75.7804 },
-    ],
-  });
-
-  assert.equal(flags.includes('STALE_TIMESTAMP'), true);
-  assert.equal(flags.includes('REPEATED_COORDINATES'), true);
-  assert.equal(flags.includes('IP_BROWSER_GAP'), true);
-  assert.equal(flags.includes('CHECKIN_CHECKOUT_JUMP'), true);
-});
-
-test('Phase 4: AttendanceSubmissionSchema validates check-in payload with zod', () => {
+test('AttendanceSubmissionSchema, classifyBrowserLocationAccuracy, and normalizeLocationTimestamp validate browser geolocation payloads', () => {
   const parsed = AttendanceSubmissionSchema.safeParse({
     empId: 'EMP001',
     latitude: 11.2588,
     longitude: 75.7804,
     accuracy: 42,
-    source: 'cached',
-    timestamp: Date.now(),
+    timestamp: 1733385600000,
   });
   assert.equal(parsed.success, true);
-});
 
-import {
-  normalizeLegacyRoute,
-  getAdminPageKeyFromPath,
-  getAdminPageTitle,
-  getStudentPageTitle,
-  isManagementRoute,
-} from './routeUtils';
+  const high = classifyBrowserLocationAccuracy(20);
+  assert.equal(high.classification, 'GPS_VERIFIED');
+  assert.equal(high.statusLabel, 'Browser Location (±20m)');
+
+  const low = classifyBrowserLocationAccuracy(450);
+  assert.equal(low.classification, 'BROWSER_LOCATION');
+  assert.equal(low.statusLabel.includes('GPS'), false);
+  assert.equal(low.statusLabel, 'Browser Location (±450m • Approximate)');
+
+  const tsIso = normalizeLocationTimestamp(1733385600000);
+  assert.equal(tsIso, new Date(1733385600000).toISOString());
+});
 
 test('React Router DOM: normalizeLegacyRoute converts legacy .html and relative links to canonical routes', () => {
   assert.equal(normalizeLegacyRoute('../index.html', '/admin/dashboard'), '/');
@@ -298,3 +244,176 @@ test('React Router DOM: getAdminPageKeyFromPath, isManagementRoute, and page tit
   assert.equal(getStudentPageTitle('/student/attendance'), 'My Attendance History');
   assert.equal(getStudentPageTitle('/student/tasks'), '🎯 My Assigned Tasks');
 });
+
+test('Multiple Daily Logins: blocks second check-in when disabled and allows multi-session check-in/out when enabled', () => {
+  const code = fs.readFileSync('./public/js/api.js', 'utf-8');
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: (k: string, v: string) => { store[k] = String(v); },
+    removeItem: (k: string) => { delete store[k]; }
+  };
+  const sandbox: Record<string, any> = {
+    localStorage: mockStorage,
+    sessionStorage: mockStorage,
+    window: { location: { origin: 'https://attendance.techythrone.com', hostname: 'attendance.techythrone.com' } },
+    document: { querySelector: () => null },
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Promise,
+    setTimeout,
+    clearTimeout
+  };
+  vm.runInNewContext(code, sandbox);
+  const apiMod = sandbox;
+
+  // Default: multi-login is disabled for EMP901
+  assert.equal(apiMod.isUserMultiLoginAllowed('EMP901'), false);
+
+  // First check-in succeeds
+  const ci1 = apiMod.handleLocalDemoCall('checkIn', {
+    empId: 'EMP901',
+    lat: 11.2588,
+    lng: 75.7804,
+    accuracy: 18,
+    address: 'Kozhikode, Kerala',
+    timestamp: Date.now()
+  });
+  assert.equal(ci1.success, true);
+  assert.equal(ci1.data.sessionNumber, 1);
+
+  // Check-out for session 1 succeeds
+  const co1 = apiMod.handleLocalDemoCall('checkOut', {
+    empId: 'EMP901',
+    lat: 11.2588,
+    lng: 75.7804,
+    accuracy: 18,
+    address: 'Kozhikode, Kerala',
+    timestamp: Date.now()
+  });
+  assert.equal(co1.success, true);
+
+  // Second check-in while allowMultipleLogin is disabled should be blocked
+  const ciBlocked = apiMod.handleLocalDemoCall('checkIn', {
+    empId: 'EMP901',
+    lat: 11.2588,
+    lng: 75.7804,
+    accuracy: 18,
+    address: 'Kozhikode, Kerala',
+    timestamp: Date.now()
+  });
+  assert.equal(ciBlocked.success, false);
+  assert.equal(ciBlocked.message, 'You have already checked in today.');
+
+  // Enable allowMultipleLogin via admin updateEmployee or setUserMultiLoginPermission
+  apiMod.setUserMultiLoginPermission('EMP901', true);
+  assert.equal(apiMod.isUserMultiLoginAllowed('EMP901'), true);
+
+  // Second check-in now succeeds as Session #2
+  const ci2 = apiMod.handleLocalDemoCall('checkIn', {
+    empId: 'EMP901',
+    lat: 11.2588,
+    lng: 75.7804,
+    accuracy: 15,
+    address: 'Kozhikode, Kerala',
+    timestamp: Date.now()
+  });
+  assert.equal(ci2.success, true);
+  assert.equal(ci2.data.sessionNumber, 2);
+
+  // getTodayAttendance returns latest open session #2
+  const todayOpen = apiMod.handleLocalDemoCall('getTodayAttendance', { empId: 'EMP901' });
+  assert.equal(todayOpen.success, true);
+  assert.equal(todayOpen.data.sessionCount, 2);
+  assert.equal(todayOpen.data.checkOutTime, '');
+
+  // Second check-out closes session #2
+  const co2 = apiMod.handleLocalDemoCall('checkOut', {
+    empId: 'EMP901',
+    lat: 11.2588,
+    lng: 75.7804,
+    accuracy: 15,
+    address: 'Kozhikode, Kerala',
+    timestamp: Date.now()
+  });
+  assert.equal(co2.success, true);
+  assert.ok(co2.data.checkOutTime);
+});
+
+test('Role Deletion: deletes editable roles, reassigns members to trainee, filters deleted roles, and protects superadmin', () => {
+  const code = fs.readFileSync('./public/js/api.js', 'utf-8');
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: (k: string, v: string) => { store[k] = String(v); },
+    removeItem: (k: string) => { delete store[k]; }
+  };
+  const sandbox: Record<string, any> = {
+    localStorage: mockStorage,
+    sessionStorage: mockStorage,
+    window: { location: { origin: 'https://attendance.techythrone.com', hostname: 'attendance.techythrone.com' } },
+    document: { querySelector: () => null },
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Promise,
+    setTimeout,
+    clearTimeout
+  };
+  vm.runInNewContext(code, sandbox);
+  const apiMod = sandbox;
+
+  // Super Admin (Tier 1 Fixed) cannot be deleted
+  const delSuper = apiMod.handleLocalDemoCall('deleteRole', { roleId: 'superadmin' });
+  assert.equal(delSuper.success, false);
+
+  // Create an employee with 'instructor' role
+  apiMod.handleLocalDemoCall('addEmployee', {
+    empId: 'EMP777',
+    name: 'Test Instructor',
+    email: 'instructor@techythrone.com',
+    role: 'instructor',
+    status: 'Active'
+  });
+
+  // Delete the editable 'instructor' role
+  const delInst = apiMod.handleLocalDemoCall('deleteRole', { roleId: 'instructor' });
+  assert.equal(delInst.success, true);
+
+  // Verify 'instructor' is removed from roles list and marked deleted locally
+  const rolesAfter = apiMod.handleLocalDemoCall('getRoles', {});
+  assert.equal(rolesAfter.success, true);
+  assert.equal(rolesAfter.data.some((r: any) => r.roleId === 'instructor'), false);
+  assert.equal(apiMod.getDeletedRoleIds().includes('instructor'), true);
+
+  // Verify employee was reassigned to 'trainee'
+  const empsAfter = apiMod.handleLocalDemoCall('getEmployees', {});
+  const emp777 = empsAfter.data.find((e: any) => e.email === 'instructor@techythrone.com');
+  assert.equal(emp777.role, 'trainee');
+
+  // Re-creating the role unmarks it from deleted roles
+  const recreated = apiMod.handleLocalDemoCall('createRole', {
+    roleName: 'Instructor',
+    tier: 7,
+    icon: '👨‍🏫',
+    color: '#db2777',
+    permissions: ['dashboard', 'attendance']
+  });
+  assert.equal(recreated.success, true);
+  assert.equal(apiMod.getDeletedRoleIds().includes('instructor'), false);
+});
+
+

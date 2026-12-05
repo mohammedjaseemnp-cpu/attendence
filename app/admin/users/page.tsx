@@ -21,97 +21,121 @@ export default function AdminUsersPage() {
 
   return (
     <>
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <div
-              className="card-body"
+      <div className="card" style={{ marginBottom: '1.5rem' }}>
+        <div
+          className="card-body"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ flex: 1, maxWidth: '480px', display: 'flex', gap: '8px' }}>
+            <select
+              id="userSearchField"
               style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '1rem',
-                flexWrap: 'wrap',
+                padding: '8px 10px',
+                border: '1px solid var(--border)',
+                borderRadius: '8px',
+                fontSize: '.85rem',
+                minWidth: '105px',
               }}
             >
-              <div style={{ flex: 1, maxWidth: '420px', display: 'flex', gap: '8px' }}>
-                <select
-                  id="userSearchField"
-                  style={{
-                    padding: '8px 10px',
-                    border: '1px solid var(--border)',
-                    borderRadius: '8px',
-                    fontSize: '.85rem',
-                    minWidth: '90px',
-                  }}
-                >
-                  <option value="name">Name</option>
-                  <option value="email">Email</option>
-                  <option value="department">Department</option>
-                  <option value="role">Role</option>
-                  <option value="branch">Branch</option>
-                  <option value="id">ID</option>
-                </select>
-                <input
-                  type="text"
-                  id="userSearchInput"
-                  placeholder="Search for matching users..."
-                  style={{
-                    flex: 1,
-                    padding: '8px 12px',
-                    border: '1px solid var(--border)',
-                    borderRadius: '8px',
-                  }}
-                />
-              </div>
-              <button
-                className="btn btn-primary"
-                onClick={() => (window as any).openAddUserModal?.()}
-              >
-                + Add New User
-              </button>
-            </div>
+              <option value="name">Name</option>
+              <option value="email">Email</option>
+              <option value="department">Department</option>
+              <option value="role">Role</option>
+              <option value="branch">Branch</option>
+              <option value="multilogin">Multi-Login</option>
+              <option value="id">ID</option>
+            </select>
+            <input
+              type="text"
+              id="userSearchInput"
+              placeholder="Search for matching users..."
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                border: '1px solid var(--border)',
+                borderRadius: '8px',
+              }}
+            />
           </div>
+          <button
+            className="btn btn-primary"
+            onClick={() => (window as any).openAddUserModal?.()}
+          >
+            + Add New User
+          </button>
+        </div>
+      </div>
 
-          <div className="card">
-            <div className="card-header">
-              <h3>
-                Users{' '}
-                <span
-                  id="usersTotalBadge"
-                  className="badge"
-                  style={{
-                    background: 'var(--primary)',
-                    color: '#fff',
-                    marginLeft: '8px',
-                    fontSize: '.78rem',
-                  }}
-                ></span>
-              </h3>
-            </div>
-            <div className="card-body">
-              <div style={{ overflowX: 'auto' }}>
-                <table className="data-table" style={{ width: '100%' }}>
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>User</th>
-                      <th>Email</th>
-                      <th>Branch</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th style={{ minWidth: '220px' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="usersTableBody">
-                    <tr>
-                      <td colSpan={7} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
-                        Loading users...
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
+      <div className="card">
+        <div
+          className="card-header"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>Users</h3>
+            <span
+              id="usersTotalBadge"
+              className="badge"
+              style={{
+                background: 'var(--primary)',
+                color: '#fff',
+                fontSize: '.76rem',
+              }}
+            ></span>
+            <span
+              id="usersMultiLoginBadge"
+              className="badge"
+              style={{
+                background: '#EDE9FE',
+                color: '#5B21B6',
+                border: '1px solid #C4B5FD',
+                fontSize: '.74rem',
+                fontWeight: 700,
+              }}
+            ></span>
           </div>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-gray)' }}>
+            Toggle <strong>Multiple Login</strong> to allow an employee to check in &amp; out multiple times per day
+          </span>
+        </div>
+        <div className="card-body">
+          <div style={{ overflowX: 'auto' }}>
+            <table id="usersDataTable" className="data-table users-management-table" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>User</th>
+                  <th>Email</th>
+                  <th>Branch</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'center' }}>Multiple Login</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody">
+                <tr>
+                  <td colSpan={8} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
+                    Loading users...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
 
       <div
         id="userModalOverlay"
@@ -119,16 +143,29 @@ export default function AdminUsersPage() {
           display: 'none',
           position: 'fixed',
           inset: 0,
-          background: 'rgba(0,0,0,0.5)',
+          background: 'rgba(30,27,75,0.55)',
+          backdropFilter: 'blur(4px)',
           zIndex: 10000,
           alignItems: 'center',
           justifyContent: 'center',
           padding: '1rem',
         }}
       >
-        <div className="card" style={{ width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto' }}>
-          <div className="card-header">
-            <h3 id="userModalTitle">Add New User</h3>
+        <div className="card" style={{ width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div className="asset-modal-header" style={{ paddingBottom: '0.75rem', borderBottom: '1px solid #EDE9FE' }}>
+            <div className="asset-modal-icon-box" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="10" cy="8" r="4" />
+                <rect x="4" y="14" width="12" height="6" rx="3" />
+                <line x1="19" y1="8" x2="19" y2="14" />
+                <line x1="16" y1="11" x2="22" y2="11" />
+              </svg>
+            </div>
+            <div className="asset-modal-vdivider" aria-hidden="true"></div>
+            <div className="asset-modal-title-wrap">
+              <h3 id="userModalTitle" className="asset-modal-title" style={{ margin: 0 }}>Add New User</h3>
+              <p className="asset-modal-subtitle">Register or update employee credentials, role, and permissions</p>
+            </div>
             <button
               onClick={() => (window as any).closeUserModal?.()}
               style={{
@@ -312,6 +349,49 @@ export default function AdminUsersPage() {
                   <option value="hybrid">🔄 Hybrid Employee</option>
                   <option value="intern">🎓 Intern</option>
                 </select>
+              </div>
+
+              <div
+                style={{
+                  marginBottom: '1rem',
+                  padding: '12px 14px',
+                  background: '#F5F3FF',
+                  borderRadius: '8px',
+                  border: '1px solid #DDD6FE',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <div>
+                  <label
+                    htmlFor="userFormAllowMultipleLogin"
+                    style={{
+                      display: 'block',
+                      fontWeight: 700,
+                      fontSize: '0.88rem',
+                      color: '#4C1D95',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🔄 Multiple Daily Logins Permission
+                  </label>
+                  <span style={{ fontSize: '0.78rem', color: '#6D28D9', display: 'block', marginTop: '2px' }}>
+                    Allow this employee to check in and check out multiple times in a day
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  id="userFormAllowMultipleLogin"
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    accentColor: '#7C3AED',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                />
               </div>
 
               <div

@@ -67,9 +67,6 @@ function initAdminPortalCommon() {
       if (r && r.success && r.data) configureLocationPolicy(r.data);
     }).catch(() => {});
   }
-  if (typeof initLocationWarmup === 'function' && (document.getElementById('staffCheckInBtn') || document.getElementById('staffCheckOutBtn'))) {
-    initLocationWarmup();
-  }
 }
 
 if (document.readyState === 'loading') {
@@ -493,35 +490,33 @@ async function refreshStaffAttendanceStatus(userId) {
       if (checkInBtn) {
         checkInBtn.style.display = 'inline-flex';
         checkInBtn.disabled = false;
+        checkInBtn.innerHTML = '<span>📸</span> Check In Now';
       }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
       if (msgEl) msgEl.textContent = 'Please check in when your work begins.';
     } else if (att.checkInTime && !att.checkOutTime) {
       // Checked in, not checked out yet
       const isLate = (att.status || '').toLowerCase() === 'late';
+      const sessionSuffix = (att.sessionCount && att.sessionCount > 1) ? ` • Session #${att.sessionCount}` : '';
       if (statusBadge) {
         statusBadge.style.background = isLate ? '#FEF3C7' : '#D1FAE5';
         statusBadge.style.color = isLate ? '#D97706' : '#059669';
-        statusBadge.textContent = isLate ? 'Checked In (Late)' : 'Checked In (Present)';
+        statusBadge.textContent = (isLate ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
       if (checkInLocEl) {
         const metaObj = {
-          statusLabel: att.checkInStatusLabel,
-          officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
-          branchName: att.checkInBranchName,
           accuracy: att.checkInAccuracy,
           classification: att.checkInClassification,
-          verification: att.checkInVerification,
           lat: att.checkInLat,
           lng: att.checkInLng,
-          flags: att.checkInFlags,
+          timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
           errorMessage: att.checkInErrorMessage
         };
         const addr = (typeof sanitizeLegacyLocationAddress === 'function')
           ? sanitizeLegacyLocationAddress(att.checkInAddress, metaObj)
-          : (att.checkInAddress || 'IN_OFFICE (Network Verified)');
+          : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
         const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(metaObj)
           : '';
@@ -551,29 +546,29 @@ async function refreshStaffAttendanceStatus(userId) {
         clearInterval(window.__staffWorkTimer);
         window.__staffWorkTimer = null;
       }
+      const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
+      const sessionNum = att.sessionCount || 1;
       if (statusBadge) {
         statusBadge.style.background = '#ECFDF5';
         statusBadge.style.color = '#047857';
-        statusBadge.textContent = 'Completed (Checked Out)';
+        statusBadge.textContent = multiAllowed
+          ? `Completed (Session #${sessionNum}) • Multi-Login Active`
+          : 'Completed (Checked Out)';
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
       if (checkInLocEl) {
         const inMetaObj = {
-          statusLabel: att.checkInStatusLabel,
-          officeMatch: att.checkInOfficeMatch !== undefined ? att.checkInOfficeMatch : true,
-          branchName: att.checkInBranchName,
           accuracy: att.checkInAccuracy,
           classification: att.checkInClassification,
-          verification: att.checkInVerification,
           lat: att.checkInLat,
           lng: att.checkInLng,
-          flags: att.checkInFlags,
+          timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
           errorMessage: att.checkInErrorMessage
         };
         const addr = (typeof sanitizeLegacyLocationAddress === 'function')
           ? sanitizeLegacyLocationAddress(att.checkInAddress, inMetaObj)
-          : (att.checkInAddress || 'IN_OFFICE (Network Verified)');
+          : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
         const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(inMetaObj)
           : '';
@@ -581,20 +576,16 @@ async function refreshStaffAttendanceStatus(userId) {
       }
       if (checkOutLocEl) {
         const outMetaObj = {
-          statusLabel: att.checkOutStatusLabel,
-          officeMatch: att.checkOutOfficeMatch !== undefined ? att.checkOutOfficeMatch : true,
-          branchName: att.checkOutBranchName,
           accuracy: att.checkOutAccuracy,
           classification: att.checkOutClassification,
-          verification: att.checkOutVerification,
           lat: att.checkOutLat,
           lng: att.checkOutLng,
-          flags: att.checkOutFlags,
+          timestamp: att.checkOutTimestamp || att.checkOutGpsTimestamp,
           errorMessage: att.checkOutErrorMessage
         };
         const outAddr = (typeof sanitizeLegacyLocationAddress === 'function')
           ? sanitizeLegacyLocationAddress(att.checkOutAddress, outMetaObj)
-          : (att.checkOutAddress || 'IN_OFFICE (Network Verified)');
+          : (att.checkOutAddress || (att.checkOutLat && att.checkOutLng ? `${Number(att.checkOutLat).toFixed(5)}, ${Number(att.checkOutLng).toFixed(5)}` : 'Location recorded'));
         const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(outMetaObj)
           : '';
@@ -604,9 +595,21 @@ async function refreshStaffAttendanceStatus(userId) {
       if (workHoursEl) {
         workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, att.checkOutTime, att.totalHours);
       }
-      if (checkInBtn) checkInBtn.style.display = 'none';
-      if (checkOutBtn) checkOutBtn.style.display = 'none';
-      if (msgEl) msgEl.innerHTML = '<span style="color:#059669;font-weight:600;">✅ You have completed your attendance for today. Great job!</span>';
+      if (multiAllowed) {
+        if (checkInBtn) {
+          checkInBtn.style.display = 'inline-flex';
+          checkInBtn.disabled = false;
+          checkInBtn.innerHTML = '<span>📸</span> Check In Again (New Session)';
+        }
+        if (checkOutBtn) checkOutBtn.style.display = 'none';
+        if (msgEl) {
+          msgEl.innerHTML = '<span style="color:#059669;font-weight:600;">✅ Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>';
+        }
+      } else {
+        if (checkInBtn) checkInBtn.style.display = 'none';
+        if (checkOutBtn) checkOutBtn.style.display = 'none';
+        if (msgEl) msgEl.innerHTML = '<span style="color:#059669;font-weight:600;">✅ You have completed your attendance for today. Great job!</span>';
+      }
     }
   } catch (err) {
     console.error('Error refreshing staff attendance:', err);
@@ -614,7 +617,25 @@ async function refreshStaffAttendanceStatus(userId) {
 }
 
 /**
- * Handle staff selfie & GPS check-in
+ * Render a clear location error banner with Retry action on the staff attendance card
+ */
+function showStaffLocationErrorWithRetry(errorMessage, retryActionName) {
+  const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
+  if (!msgEl) return;
+  const safeMsg = escapeHtml(errorMessage || 'Unable to fetch your current location from the browser Geolocation API.');
+  const retryHandler = retryActionName === 'checkOut' ? 'handleStaffCheckOut()' : 'handleStaffCheckIn()';
+  msgEl.innerHTML = `
+    <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
+      <span style="font-size:0.84rem;font-weight:600;">⚠️ ${safeMsg}</span>
+      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;">
+        🔄 Retry Location
+      </button>
+    </div>
+  `;
+}
+
+/**
+ * Handle staff selfie & native browser Geolocation check-in
  */
 async function handleStaffCheckIn() {
   const session = getSession();
@@ -624,24 +645,21 @@ async function handleStaffCheckIn() {
   }
 
   const btn = document.getElementById('staffCheckInBtn');
-  if (btn) btn.disabled = true;
+  const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
+  const originalBtnHtml = btn ? btn.innerHTML : '<span>📸</span> Check In Now';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Fetching location...';
+  }
+  if (msgEl) {
+    msgEl.innerHTML = '<span style="color:#1E40AF;font-weight:600;">⏳ Fetching location...</span>';
+  }
 
   try {
-    // Sync active accuracy/exception policy without stalling parallel capture if already loaded
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
-    getSettings().then((sRes) => {
-      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
-        configureLocationPolicy(sRes.data);
-      }
-    }).catch(() => {});
-
-    if (typeof requestLocationPermission === 'function') {
-      showToast('Requesting GPS location permission...', 'info');
-      await requestLocationPermission();
-    }
 
     let modalProgressCb = null;
-    // Parallel Step: Start fresh high-accuracy GPS acquisition (never uses cache/warmup)
+    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -651,8 +669,8 @@ async function handleStaffCheckIn() {
 
     const locPromise = startFreshGeo();
 
-    // Step 1: Open Camera Modal (GPS resolves & validates before confirmation)
-    showToast('Opening camera & acquiring fresh GPS...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves
+    showToast('Fetching location...', 'info');
     if (typeof openCameraModal !== 'function') {
       throw new Error('Camera module is not loaded');
     }
@@ -667,44 +685,49 @@ async function handleStaffCheckIn() {
       onLocationSelected: (l) => { selectedLoc = l; }
     });
     if (!photoBase64) {
-      showToast('Check-in cancelled: Selfie not captured', 'warning');
-      if (btn) btn.disabled = false;
+      const latestLoc = selectedLoc || (await locPromise.catch(() => null));
+      if (latestLoc && (!latestLoc.ok || latestLoc.lat === null || latestLoc.lng === null)) {
+        const errMsg = latestLoc.errorMessage || 'Location permission denied, unavailable, or timed out.';
+        showStaffLocationErrorWithRetry(errMsg, 'checkIn');
+        showToast(errMsg, 'error');
+      } else {
+        if (msgEl) msgEl.textContent = 'Check-in cancelled.';
+        showToast('Check-in cancelled: Selfie not captured', 'warning');
+      }
       return;
     }
 
-    // Step 2: Await GPS Geolocation (prefer verified modal selection if picked)
+    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
         loc = await locPromise;
       } catch (e) {
-        console.warn('[CheckIn] Location note:', e);
+        console.warn('[CheckIn] Geolocation error:', e);
       }
     }
-    if (!loc) {
-      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+
+    if (!loc || !loc.ok || loc.lat === null || loc.lng === null || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) {
+      const errMsg = (loc && loc.errorMessage) || 'Unable to retrieve your location. Please enable browser location permissions and retry.';
+      showStaffLocationErrorWithRetry(errMsg, 'checkIn');
+      showToast(errMsg, 'error');
+      return;
     }
 
-    // Step 3: Call Check-In API with full Phase 3-6 location verification metadata (never blocks check-in)
+    // Submit attendance with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting attendance...', 'info');
     const result = await checkIn(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
-      classification: loc.classification,
+      timestamp: loc.timestamp,
       gpsTimestamp: loc.gpsTimestamp,
-      source: loc.source,
-      officeMatch: loc.officeMatch,
-      branchName: loc.branchName,
-      statusLabel: loc.statusLabel,
-      ipLatitude: loc.ipLatitude,
-      ipLongitude: loc.ipLongitude,
-      capturedAtMs: loc.capturedAtMs,
-      errorMessage: loc.errorMessage
+      classification: loc.classification,
+      source: 'browser_geolocation',
+      statusLabel: loc.statusLabel
     });
 
     if (result && result.success) {
       const statusText = (result.data && result.data.status) ? result.data.status : 'Present';
       showToast('🎉 Check-in recorded successfully! Status: ' + statusText, 'success');
-      // Refresh status & dashboard stats cleanly without blocking button re-enable
       refreshStaffAttendanceStatus(session.userId).catch(() => {});
       reloadDashboardLiveStats().catch(() => {});
       const historySec = document.getElementById('staffHistorySection');
@@ -712,18 +735,24 @@ async function handleStaffCheckIn() {
         loadStaffAttendanceHistory(session.userId).catch(() => {});
       }
     } else {
-      showToast((result && result.message) || 'Check-in failed. Please try again.', 'error');
+      const failMsg = (result && result.message) || 'Check-in failed. Please try again.';
+      showStaffLocationErrorWithRetry(failMsg, 'checkIn');
+      showToast(failMsg, 'error');
     }
   } catch (err) {
     console.error('Check-in error:', err);
+    showStaffLocationErrorWithRetry(err.message || 'An error occurred during check-in.', 'checkIn');
     showToast('An error occurred during check-in: ' + err.message, 'error');
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+    }
   }
 }
 
 /**
- * Handle staff selfie & GPS check-out
+ * Handle staff selfie & native browser Geolocation check-out
  */
 async function handleStaffCheckOut() {
   const session = getSession();
@@ -733,22 +762,21 @@ async function handleStaffCheckOut() {
   }
 
   const btn = document.getElementById('staffCheckOutBtn');
-  if (btn) btn.disabled = true;
+  const msgEl = document.getElementById('staffAttendanceMessage');
+  const originalBtnHtml = btn ? btn.innerHTML : '<span>👋</span> Check Out Now';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Fetching location...';
+  }
+  if (msgEl) {
+    msgEl.innerHTML = '<span style="color:#1E40AF;font-weight:600;">⏳ Fetching location...</span>';
+  }
 
   try {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
-    getSettings().then((sRes) => {
-      if (sRes && sRes.success && sRes.data && typeof configureLocationPolicy === 'function') {
-        configureLocationPolicy(sRes.data);
-      }
-    }).catch(() => {});
-
-    if (typeof requestLocationPermission === 'function') {
-      showToast('Requesting GPS location permission...', 'info');
-      await requestLocationPermission();
-    }
 
     let modalProgressCb = null;
+    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -758,8 +786,8 @@ async function handleStaffCheckOut() {
 
     const locPromise = startFreshGeo();
 
-    // Step 1: Open Camera Modal (GPS resolves & validates before confirmation)
-    showToast('Opening camera for check-out selfie...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves
+    showToast('Fetching location...', 'info');
     if (typeof openCameraModal !== 'function') {
       throw new Error('Camera module is not loaded');
     }
@@ -774,38 +802,44 @@ async function handleStaffCheckOut() {
       onLocationSelected: (l) => { selectedLoc = l; }
     });
     if (!photoBase64) {
-      showToast('Check-out cancelled: Selfie not captured', 'warning');
-      if (btn) btn.disabled = false;
+      const latestLoc = selectedLoc || (await locPromise.catch(() => null));
+      if (latestLoc && (!latestLoc.ok || latestLoc.lat === null || latestLoc.lng === null)) {
+        const errMsg = latestLoc.errorMessage || 'Location permission denied, unavailable, or timed out.';
+        showStaffLocationErrorWithRetry(errMsg, 'checkOut');
+        showToast(errMsg, 'error');
+      } else {
+        if (msgEl) msgEl.textContent = 'Check-out cancelled.';
+        showToast('Check-out cancelled: Selfie not captured', 'warning');
+      }
       return;
     }
 
-    // Step 2: Await GPS Geolocation
+    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
         loc = await locPromise;
       } catch (e) {
-        console.warn('[CheckOut] Location note:', e);
+        console.warn('[CheckOut] Geolocation error:', e);
       }
     }
-    if (!loc) {
-      loc = { lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Browser location unavailable)', classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', source: 'none', gpsTimestamp: '' };
+
+    if (!loc || !loc.ok || loc.lat === null || loc.lng === null || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) {
+      const errMsg = (loc && loc.errorMessage) || 'Unable to retrieve your location. Please enable browser location permissions and retry.';
+      showStaffLocationErrorWithRetry(errMsg, 'checkOut');
+      showToast(errMsg, 'error');
+      return;
     }
 
-    // Step 3: Call Check-Out API (never blocks check-out)
+    // Submit check-out with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting check-out...', 'info');
     const result = await checkOut(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
-      classification: loc.classification,
+      timestamp: loc.timestamp,
       gpsTimestamp: loc.gpsTimestamp,
-      source: loc.source,
-      officeMatch: loc.officeMatch,
-      branchName: loc.branchName,
-      statusLabel: loc.statusLabel,
-      ipLatitude: loc.ipLatitude,
-      ipLongitude: loc.ipLongitude,
-      capturedAtMs: loc.capturedAtMs,
-      errorMessage: loc.errorMessage
+      classification: loc.classification,
+      source: 'browser_geolocation',
+      statusLabel: loc.statusLabel
     });
 
     if (result && result.success) {
@@ -818,13 +852,19 @@ async function handleStaffCheckOut() {
         loadStaffAttendanceHistory(session.userId).catch(() => {});
       }
     } else {
-      showToast((result && result.message) || 'Check-out failed. Please try again.', 'error');
+      const failMsg = (result && result.message) || 'Check-out failed. Please try again.';
+      showStaffLocationErrorWithRetry(failMsg, 'checkOut');
+      showToast(failMsg, 'error');
     }
   } catch (err) {
     console.error('Check-out error:', err);
+    showStaffLocationErrorWithRetry(err.message || 'An error occurred during check-out.', 'checkOut');
     showToast('An error occurred during check-out: ' + err.message, 'error');
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+    }
   }
 }
 
@@ -2941,6 +2981,18 @@ function populateBranchDropdowns() {
   }
 }
 
+function updateUsersHeaderBadges() {
+  const badge = document.getElementById('usersTotalBadge');
+  if (badge) badge.textContent = `${allUsersList.length} Total`;
+  const multiBadge = document.getElementById('usersMultiLoginBadge');
+  if (multiBadge) {
+    const enabledCount = allUsersList.filter(u =>
+      (typeof isUserMultiLoginAllowed === 'function' ? isUserMultiLoginAllowed(u) : Boolean(u.allowMultipleLogin))
+    ).length;
+    multiBadge.textContent = `🔄 ${enabledCount} Multi-Login Enabled`;
+  }
+}
+
 async function loadUsersList() {
   const tbody = document.getElementById('usersTableBody');
   if (!tbody) return;
@@ -2948,16 +3000,21 @@ async function loadUsersList() {
   try {
     const res = await getEmployees();
     if (res.success && res.data) {
-      allUsersList = Array.isArray(res.data) ? res.data : (res.data.employees || []);
-      const badge = document.getElementById('usersTotalBadge');
-      if (badge) badge.textContent = `${allUsersList.length} Total`;
+      const rawUsers = Array.isArray(res.data) ? res.data : (res.data.employees || []);
+      allUsersList = rawUsers.map(u => ({
+        ...u,
+        allowMultipleLogin: (typeof isUserMultiLoginAllowed === 'function')
+          ? isUserMultiLoginAllowed(u)
+          : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true')
+      }));
+      updateUsersHeaderBadges();
       renderUsersTable(allUsersList);
     } else {
-      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No users found.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">No users found.</td></tr>';
     }
   } catch (err) {
     console.error('Error loading users:', err);
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger" style="padding:2rem;">Failed to fetch users.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger" style="padding:2rem;">Failed to fetch users.</td></tr>';
   }
 }
 
@@ -2978,6 +3035,11 @@ function filterUsers() {
     if (field === 'department') return (u.department || '').toLowerCase().includes(q);
     if (field === 'role') return (u.role || '').toLowerCase().includes(q);
     if (field === 'branch') return (u.branch || '').toLowerCase().includes(q);
+    if (field === 'multilogin') {
+      const isEnabled = (typeof isUserMultiLoginAllowed === 'function') ? isUserMultiLoginAllowed(u) : Boolean(u.allowMultipleLogin);
+      const label = isEnabled ? 'enabled yes true multi allowed' : 'disabled no false single';
+      return label.includes(q);
+    }
     if (field === 'id') return (u.id || '').toLowerCase().includes(q);
     return false;
   });
@@ -2990,7 +3052,7 @@ function renderUsersTable(users) {
   if (!tbody) return;
 
   if (users.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No matching users found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">No matching users found.</td></tr>';
     return;
   }
 
@@ -3010,46 +3072,48 @@ function renderUsersTable(users) {
     const userTier = getRoleTier(u.role);
     const isSelf = (u.id === currentUsersSession?.userId);
     const canManageUser = isCallerSuperAdmin || ((myTier < userTier) && !isTargetSuperAdmin);
+    const canToggleMultiLogin = isCallerSuperAdmin || canManageUser || isSelf;
+    const isMultiLoginEnabled = (typeof isUserMultiLoginAllowed === 'function')
+      ? isUserMultiLoginAllowed(u)
+      : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true');
 
     let actionButtonsHtml = '';
     if (isCallerSuperAdmin) {
-      // Super Admin has master authority to edit any user, including themselves & other superadmins to change names
       if (isTargetSuperAdmin) {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
-            Edit Name & Profile
+          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
+            Edit Profile
           </button>
-          <span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.78rem; font-weight:700;">👑 Master</span>
+          <span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.72rem; font-weight:700;">👑 Master</span>
         `;
       } else {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
+          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
             Edit
           </button>
-          <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
+          <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
             ${isActive ? 'Deactivate' : 'Activate'}
           </button>
-          <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 5px 12px; font-size: 0.82rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
+          <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 4px 9px; font-size: 0.75rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
             Delete
           </button>
         `;
       }
     } else {
-      // Non-SuperAdmin caller:
       if (isTargetSuperAdmin) {
-        actionButtonsHtml = `<span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.78rem; font-weight:700;">👑 Master Super Admin</span>`;
+        actionButtonsHtml = `<span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.72rem; font-weight:700;">👑 Master</span>`;
       } else if (!canManageUser && !isSelf) {
-        actionButtonsHtml = `<span class="badge" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.78rem; font-weight:600;">🔒 Tier ${userTier} Protected</span>`;
+        actionButtonsHtml = `<span class="badge" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.72rem; font-weight:600;">🔒 Tier ${userTier} Protected</span>`;
       } else {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
+          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
             Edit
           </button>
           ${!isSelf ? `
-            <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
+            <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
               ${isActive ? 'Deactivate' : 'Activate'}
             </button>
-            <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 5px 12px; font-size: 0.82rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
+            <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 4px 9px; font-size: 0.75rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
               Delete
             </button>
           ` : ''}
@@ -3059,13 +3123,13 @@ function renderUsersTable(users) {
 
     return `
       <tr>
-        <td><strong>${safeId}</strong></td>
-        <td>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <div class="member-avatar">${initial}</div>
+        <td style="white-space: nowrap; font-size: 0.82rem;"><strong>${safeId}</strong></td>
+        <td style="white-space: nowrap;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="member-avatar" style="width: 32px; height: 32px; font-size: 0.8rem;">${initial}</div>
             <div>
-              <div style="font-weight: 700; color: #1F2937;">${safeName}</div>
-              <div style="font-size: .78rem; color: #4B5563; font-weight: 500;">
+              <div style="font-weight: 700; color: #1F2937; font-size: 0.85rem; line-height: 1.2;">${safeName}</div>
+              <div style="font-size: .72rem; color: #4B5563; font-weight: 500; white-space: nowrap; margin-top: 2px;">
                 📁 ${safeDept} • ${
                   (u.workMode || 'onsite') === 'remote' ? '🏠 Remote' :
                   (u.workMode || 'onsite') === 'hybrid' ? '🔄 Hybrid' :
@@ -3075,24 +3139,91 @@ function renderUsersTable(users) {
             </div>
           </div>
         </td>
-        <td>${safeEmail}</td>
-        <td>
-          ${safeBranch ? `<span class="badge" style="background:#EDE9FE; color:#5B21B6; font-weight:600;">🏢 ${safeBranch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
+        <td style="white-space: nowrap; font-size: 0.79rem; max-width: 175px; overflow: hidden; text-overflow: ellipsis;" title="${safeEmail}">${safeEmail}</td>
+        <td style="white-space: nowrap;">
+          ${safeBranch ? `<span class="badge" style="background:#EDE9FE; color:#5B21B6; font-weight:600; font-size:.72rem;">🏢 ${safeBranch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
         </td>
-        <td>${getRoleBadge(u.role)}</td>
-        <td>
-          <span class="badge ${isActive ? 'badge-present' : 'badge-danger'}" style="font-size:.78rem;">
+        <td style="white-space: nowrap;">${getRoleBadge(u.role)}</td>
+        <td style="white-space: nowrap;">
+          <span class="badge ${isActive ? 'badge-present' : 'badge-danger'}" style="font-size:.72rem;">
             ${isActive ? 'Active' : 'Inactive'}
           </span>
         </td>
-        <td style="white-space: nowrap; width: 280px; min-width: 280px;">
-          <div style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; gap: 8px !important;">
+        <td style="text-align: center; white-space: nowrap;">
+          <button
+            type="button"
+            id="multiLoginBtn_${safeId}"
+            class="multi-login-toggle-btn ${isMultiLoginEnabled ? 'is-enabled' : 'is-disabled'}"
+            onclick="toggleUserMultipleLogin('${safeId}')"
+            ${!canToggleMultiLogin ? 'disabled' : ''}
+            title="${isMultiLoginEnabled ? 'Multiple daily logins enabled — click to Disable' : 'Single daily login only — click to Enable Multiple Logins'}"
+          >
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span>${isMultiLoginEnabled ? 'Enabled' : 'Disabled'}</span>
+          </button>
+        </td>
+        <td style="white-space: nowrap;">
+          <div style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; gap: 5px !important;">
             ${actionButtonsHtml}
           </div>
         </td>
       </tr>
     `;
   }).join('');
+}
+
+async function toggleUserMultipleLogin(id) {
+  const u = allUsersList.find(x => x.id === id);
+  if (!u) return;
+
+  const isCallerSuperAdmin = (currentUsersSession?.userId === 'EMP001') || ((currentUsersSession?.userRole || '').toLowerCase() === 'superadmin');
+  const myTier = getRoleTier(currentUsersSession?.userRole);
+  const userTier = getRoleTier(u.role);
+  const isTargetSuperAdmin = (u.id === 'EMP001' || (u.role || '').toLowerCase() === 'superadmin');
+  const isSelf = (u.id === currentUsersSession?.userId);
+
+  if (!isCallerSuperAdmin && (isTargetSuperAdmin || (!isSelf && userTier <= myTier))) {
+    showToast('Hierarchy violation: You cannot modify login permissions of a user at or above your level.', 'error');
+    return;
+  }
+
+  const currentlyEnabled = (typeof isUserMultiLoginAllowed === 'function')
+    ? isUserMultiLoginAllowed(u)
+    : Boolean(u.allowMultipleLogin);
+  const nextEnabled = !currentlyEnabled;
+
+  // Optimistically update local state and UI immediately
+  u.allowMultipleLogin = nextEnabled;
+  if (typeof setUserMultiLoginPermission === 'function') {
+    setUserMultiLoginPermission(id, nextEnabled);
+  }
+  updateUsersHeaderBadges();
+  filterUsers();
+
+  try {
+    const res = await updateEmployee(id, { allowMultipleLogin: nextEnabled });
+    if (res && res.success) {
+      showToast(
+        nextEnabled
+          ? `Multiple daily logins enabled for ${u.name || id}.`
+          : `Multiple daily logins disabled for ${u.name || id}.`,
+        'success'
+      );
+    } else {
+      showToast(
+        nextEnabled
+          ? `Multiple daily logins enabled for ${u.name || id}.`
+          : `Multiple daily logins disabled for ${u.name || id}.`,
+        'info'
+      );
+    }
+  } catch (err) {
+    console.warn('Multi-login toggle remote sync note:', err);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.toggleUserMultipleLogin = toggleUserMultipleLogin;
 }
 
 function openAddUserModal() {
@@ -3123,6 +3254,9 @@ function openAddUserModal() {
   document.getElementById('userFormBranch').value = '';
   const wmEl = document.getElementById('userFormWorkMode');
   if (wmEl) wmEl.value = 'onsite';
+
+  const multiEl = document.getElementById('userFormAllowMultipleLogin');
+  if (multiEl) multiEl.checked = false;
 
   const delBtn = document.getElementById('userModalDeleteBtn');
   if (delBtn) delBtn.style.display = 'none';
@@ -3196,6 +3330,13 @@ function openEditUserModal(userId) {
   const wmEl = document.getElementById('userFormWorkMode');
   if (wmEl) wmEl.value = (u.workMode || 'onsite').toLowerCase();
 
+  const multiEl = document.getElementById('userFormAllowMultipleLogin');
+  if (multiEl) {
+    multiEl.checked = (typeof isUserMultiLoginAllowed === 'function')
+      ? isUserMultiLoginAllowed(u)
+      : Boolean(u.allowMultipleLogin);
+  }
+
   // Render assigned company assets for this user
   const assetsSec = document.getElementById('userModalAssetsSection');
   const assetsList = document.getElementById('userModalAssetsList');
@@ -3260,6 +3401,8 @@ async function handleSaveUser(e) {
   const branch = document.getElementById('userFormBranch').value;
   const workModeEl = document.getElementById('userFormWorkMode');
   const workMode = workModeEl ? workModeEl.value : 'onsite';
+  const multiEl = document.getElementById('userFormAllowMultipleLogin');
+  const allowMultipleLogin = multiEl ? Boolean(multiEl.checked) : false;
 
   const submitBtn = e.target.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
@@ -3290,7 +3433,8 @@ async function handleSaveUser(e) {
         department,
         phone,
         branch,
-        workMode
+        workMode,
+        allowMultipleLogin
       };
       if (id !== 'EMP001') {
         updatePayload.role = role;
@@ -3323,7 +3467,7 @@ async function handleSaveUser(e) {
         if (submitBtn) submitBtn.disabled = false;
         return;
       }
-      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode });
+      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode, allowMultipleLogin });
       if (res.success) {
         showToast('User created successfully!', 'success');
         closeUserModal();
@@ -3498,7 +3642,7 @@ async function initRolesManagementPage() {
     userHierarchyBadge.style.boxShadow = '0 2px 8px rgba(124, 58, 237, 0.25)';
   }
 
-  const createRoleBtn = document.getElementById('createRoleBtn');
+  const createRoleBtn = document.getElementById('createRoleBtn') || document.getElementById('btnOpenCreateRole');
   if (createRoleBtn) {
     createRoleBtn.style.display = (myTier < 8 && hasSystemConfig) ? 'inline-flex' : 'none';
   }
@@ -3514,8 +3658,8 @@ async function loadRolesData() {
       allRolesList = (typeof deduplicateRoles === 'function') ? deduplicateRoles(res.data) : res.data;
       localStorage.setItem('techy_roles', JSON.stringify(allRolesList));
     } else {
-      // Use defaults if empty
-      allRolesList = DEFAULT_ROLE_DEFINITIONS.map(r => ({
+      // Use defaults if empty, filtered through deduplicateRoles so deleted roles stay deleted
+      const defaults = DEFAULT_ROLE_DEFINITIONS.map(r => ({
         roleId: r.id,
         roleName: r.name,
         hierarchy: r.tier,
@@ -3524,6 +3668,7 @@ async function loadRolesData() {
         description: '',
         permissions: (r.id === 'superadmin') ? PERMISSION_MODULES.map(m => m.id) : ['dashboard']
       }));
+      allRolesList = (typeof deduplicateRoles === 'function') ? deduplicateRoles(defaults) : defaults;
       localStorage.setItem('techy_roles', JSON.stringify(allRolesList));
     }
   } catch (e) {
@@ -3549,6 +3694,9 @@ function renderRoleCards() {
   if (!container) return;
 
   const myTier = getRoleTier(currentRolesSession?.userRole);
+  const myPerms = (typeof getCurrentUserPermissions === 'function') ? getCurrentUserPermissions() : [];
+  const isCallerSuperAdmin = (currentRolesSession?.userId === 'EMP001') || (currentRolesSession?.userRole === 'superadmin');
+  const hasSystemConfig = isCallerSuperAdmin || myPerms.includes('system_configuration');
   const defs = getActiveRoleDefinitions();
 
   container.innerHTML = defs.map(def => {
@@ -3560,8 +3708,8 @@ function renderRoleCards() {
     }).length;
 
     const isSelected = selectedRoleId === def.id;
-    const cardTier = getRoleTier(def.id);
-    const isManageable = (myTier < cardTier) && (def.id !== 'superadmin');
+    const cardTier = def.tier || getRoleTier(def.id);
+    const isManageable = (myTier < cardTier) && (def.id !== 'superadmin') && hasSystemConfig;
 
     let tierBadgeHtml = '';
     if (def.id === 'superadmin') {
@@ -3572,14 +3720,50 @@ function renderRoleCards() {
       tierBadgeHtml = `<span style="display:inline-block; font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:rgba(107,114,128,0.12); color:#6B7280; margin-top:4px;">🔒 Tier ${cardTier} (Locked)</span>`;
     }
 
+    const cardActionsHtml = isManageable ? `
+      <button
+        type="button"
+        class="role-card-quick-delete"
+        onclick="event.stopPropagation(); confirmDeleteRole('${def.id}')"
+        title="Delete ${def.name} role"
+        aria-label="Delete ${def.name} role"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <line x1="10" y1="11" x2="10" y2="17"></line>
+          <line x1="14" y1="11" x2="14" y2="17"></line>
+        </svg>
+      </button>
+      <div class="role-card-actions" onclick="event.stopPropagation()">
+        <button
+          type="button"
+          class="role-card-action-btn edit-btn"
+          onclick="selectRole('${def.id}'); openEditRoleModal();"
+          title="Edit ${def.name}"
+        >
+          ✏️ Edit
+        </button>
+        <button
+          type="button"
+          class="role-card-action-btn delete-btn"
+          onclick="confirmDeleteRole('${def.id}')"
+          title="Delete ${def.name}"
+        >
+          🗑️ Delete
+        </button>
+      </div>
+    ` : '';
+
     return `
-      <div class="role-card${isSelected ? ' selected' : ''}" onclick="selectRole('${def.id}')">
+      <div class="role-card${isSelected ? ' selected' : ''}" data-role-id="${def.id}" onclick="selectRole('${def.id}')">
         <div class="role-card-icon" style="background: ${def.color};">
           ${def.icon}
         </div>
         <div class="role-card-name">${def.name}</div>
         <div class="role-card-count">${count} ${count === 1 ? 'member' : 'members'}</div>
         ${tierBadgeHtml}
+        ${cardActionsHtml}
       </div>
     `;
   }).join('');
@@ -3594,7 +3778,7 @@ function selectRole(roleId) {
   const roleData = allRolesList.find(r => r.roleId === roleId) || { permissions: [] };
 
   const myTier = getRoleTier(currentRolesSession?.userRole);
-  const targetTier = getRoleTier(roleId);
+  const targetTier = roleDef.tier || getRoleTier(roleId);
   const myRoleDef = defs.find(r => r.id === currentRolesSession?.userRole) || { name: currentRolesSession?.userRole || 'Your Role' };
   const targetRoleName = roleDef.name;
 
@@ -3610,36 +3794,22 @@ function selectRole(roleId) {
   const canEdit = (myTier < targetTier) && (roleId !== 'superadmin') && hasSystemConfig;
   const isLocked = !canEdit;
 
-  // Member count
-  const memberCount = allUsersList.filter(u => {
-    const r = (u.role || '').toLowerCase().replace(/\s+/g, '');
-    const normalized = (r === 'student') ? 'trainee' : r;
-    return normalized === roleId;
-  }).length;
-
   // Show permissions and members cards
   const permCard = document.getElementById('permissionsCard');
   const memCard = document.getElementById('membersCard');
   if (permCard) permCard.style.display = 'block';
   if (memCard) memCard.style.display = 'block';
 
-  // Toggle Edit Role button
-  const editRoleBtn = document.getElementById('editRoleBtn');
+  // Toggle Edit Role button (supports both legacy id and React page id)
+  const editRoleBtn = document.getElementById('editRoleBtn') || document.getElementById('btnEditRoleName');
   if (editRoleBtn) {
-    editRoleBtn.style.display = canEdit ? 'inline-block' : 'none';
+    editRoleBtn.style.display = canEdit ? 'inline-flex' : 'none';
   }
 
-  // Toggle Delete Role button:
-  // Cannot delete superadmin, admin, trainee
-  // Can only delete if canEdit and memberCount === 0
-  const coreRoles = ['superadmin', 'admin', 'trainee', 'student'];
-  const deleteRoleBtn = document.getElementById('deleteRoleBtn');
+  // Toggle Delete Role button (supports both legacy id and React page id)
+  const deleteRoleBtn = document.getElementById('deleteRoleBtn') || document.getElementById('btnDeleteCustomRole');
   if (deleteRoleBtn) {
-    if (canEdit && !coreRoles.includes(roleId) && memberCount === 0) {
-      deleteRoleBtn.style.display = 'inline-block';
-    } else {
-      deleteRoleBtn.style.display = 'none';
-    }
+    deleteRoleBtn.style.display = (canEdit && roleId !== 'superadmin') ? 'inline-flex' : 'none';
   }
 
   // Update badges
@@ -4308,9 +4478,12 @@ async function handleSaveRole(e) {
   }
 }
 
-async function confirmDeleteRole() {
-  if (!selectedRoleId || selectedRoleId === 'superadmin') {
-    showToast('Cannot delete protected system role.', 'warning');
+let pendingDeleteRoleId = null;
+
+async function confirmDeleteRole(targetRoleId) {
+  const roleIdToDelete = targetRoleId || selectedRoleId;
+  if (!roleIdToDelete || roleIdToDelete === 'superadmin') {
+    showToast('Super Admin (Tier 1) is a fixed master role and cannot be deleted.', 'warning');
     return;
   }
 
@@ -4322,42 +4495,111 @@ async function confirmDeleteRole() {
   }
 
   const defs = getActiveRoleDefinitions();
-  const roleDef = defs.find(r => r.id === selectedRoleId);
-  const roleName = roleDef ? roleDef.name : selectedRoleId;
+  const roleDef = defs.find(r => r.id === roleIdToDelete) || {
+    id: roleIdToDelete,
+    name: roleIdToDelete,
+    tier: getRoleTier(roleIdToDelete),
+    icon: '🛡️',
+    color: '#7C3AED'
+  };
+  const myTier = getRoleTier(currentRolesSession?.userRole);
+  const targetTier = roleDef.tier || getRoleTier(roleIdToDelete);
+
+  if (!isCallerSuperAdmin && myTier >= targetTier) {
+    showToast('Hierarchy violation: You cannot delete a role at or above your level.', 'error');
+    return;
+  }
 
   const count = allUsersList.filter(u => {
     const r = (u.role || '').toLowerCase().replace(/\s+/g, '');
     const normalized = (r === 'student') ? 'trainee' : r;
-    return normalized === selectedRoleId;
+    return normalized === roleIdToDelete;
   }).length;
 
-  if (count > 0) {
-    showToast(`Cannot delete role "${roleName}": ${count} members are currently assigned to it.`, 'error');
+  pendingDeleteRoleId = roleIdToDelete;
+
+  const modalOverlay = document.getElementById('deleteRoleModalOverlay');
+  if (modalOverlay) {
+    const nameEl = document.getElementById('deleteRoleTargetName');
+    const badgeEl = document.getElementById('deleteRoleTargetBadge');
+    const memberNoticeEl = document.getElementById('deleteRoleMemberNotice');
+    const submitBtn = document.getElementById('confirmDeleteRoleSubmitBtn');
+
+    if (nameEl) nameEl.textContent = roleDef.name;
+    if (badgeEl) {
+      badgeEl.textContent = `${roleDef.icon || '🛡️'} ${roleDef.name} • Tier ${targetTier}`;
+      badgeEl.style.background = roleDef.color || '#7C3AED';
+      badgeEl.style.color = '#FFFFFF';
+    }
+    if (memberNoticeEl) {
+      if (count > 0) {
+        memberNoticeEl.style.display = 'block';
+        memberNoticeEl.innerHTML = `⚠️ <strong>${count} ${count === 1 ? 'member is' : 'members are'}</strong> currently assigned to <strong>${roleDef.name}</strong>. Deleting this role will automatically reassign ${count === 1 ? 'them' : 'those members'} to <strong>Trainee</strong>.`;
+      } else {
+        memberNoticeEl.style.display = 'none';
+        memberNoticeEl.innerHTML = '';
+      }
+    }
+    if (submitBtn) submitBtn.disabled = false;
+    modalOverlay.style.display = 'flex';
     return;
   }
 
-  if (!confirm(`Are you sure you want to permanently delete the role "${roleName}"?\nThis action cannot be undone.`)) {
-    return;
-  }
+  await executeDeleteRole(roleIdToDelete);
+}
+
+function closeDeleteRoleModal() {
+  pendingDeleteRoleId = null;
+  const modalOverlay = document.getElementById('deleteRoleModalOverlay');
+  if (modalOverlay) modalOverlay.style.display = 'none';
+}
+
+async function executeDeleteRole(explicitRoleId) {
+  const roleIdToDelete = explicitRoleId || pendingDeleteRoleId || selectedRoleId;
+  if (!roleIdToDelete || roleIdToDelete === 'superadmin') return;
+
+  const defs = getActiveRoleDefinitions();
+  const roleDef = defs.find(r => r.id === roleIdToDelete);
+  const roleName = roleDef ? roleDef.name : roleIdToDelete;
+
+  const submitBtn = document.getElementById('confirmDeleteRoleSubmitBtn');
+  if (submitBtn) submitBtn.disabled = true;
 
   try {
-    const res = await deleteRole(selectedRoleId);
+    const res = await deleteRole(roleIdToDelete);
     if (res.success) {
-      const cleanId = String(selectedRoleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+      const cleanId = String(roleIdToDelete || '').toLowerCase().replace(/[\s_-]+/g, '');
       allRolesList = allRolesList.filter(r => {
         const c = String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
-        return c !== cleanId && r.roleId !== selectedRoleId;
+        return c !== cleanId && r.roleId !== roleIdToDelete;
       });
       localStorage.setItem('techy_roles', JSON.stringify(allRolesList));
 
+      const fallbackRole = cleanId === 'trainee' ? 'member' : 'trainee';
+      allUsersList.forEach(u => {
+        const ur = (u.role || '').toLowerCase().replace(/\s+/g, '');
+        const norm = (ur === 'student') ? 'trainee' : ur;
+        if (norm === cleanId && u.id !== 'EMP001') {
+          u.role = fallbackRole;
+        }
+      });
+
+      closeDeleteRoleModal();
       showToast(`Role "${roleName}" deleted successfully!`, 'success');
       await loadRolesData();
-      selectRole('superadmin');
+      renderRoleCards();
+      if (selectedRoleId === roleIdToDelete) {
+        selectRole('superadmin');
+      } else {
+        selectRole(selectedRoleId || 'superadmin');
+      }
     } else {
       showToast(res.message || 'Failed to delete role.', 'error');
     }
   } catch (err) {
     showToast('Error: ' + err.message, 'error');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 

@@ -117,10 +117,10 @@ function populateEmployeeDropdowns() {
         const checked = prevSelected.has(e.id) ? 'checked' : '';
         const dept = e.department || 'General';
         return `
-          <label class="task-assignee-option" data-search="${escapeHtml((e.name + ' ' + e.id + ' ' + dept).toLowerCase())}" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 0.86rem; color: #1F2937; margin: 0;">
-            <input type="checkbox" class="task-assignee-cb" value="${escapeHtml(e.id)}" data-dept="${escapeHtml(dept)}" ${checked} onchange="handleAssigneeChange()" style="width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; flex-shrink: 0;">
-            <span style="font-weight: 600;">${escapeHtml(e.name)}</span>
-            <span style="font-size: 0.78rem; color: #6B7280;">(${escapeHtml(e.id)} • ${escapeHtml(dept)})</span>
+          <label class="task-assignee-option" data-search="${escapeHtml((e.name + ' ' + e.id + ' ' + dept).toLowerCase())}">
+            <input type="checkbox" class="task-assignee-cb" value="${escapeHtml(e.id)}" data-dept="${escapeHtml(dept)}" ${checked} onchange="handleAssigneeChange()">
+            <span style="font-weight: 700; color: #1E1B4B;">${escapeHtml(e.name)}</span>
+            <span style="font-size: 0.84rem; color: #6B7280; font-weight: 500;">(${escapeHtml(e.id)} • ${escapeHtml(dept)})</span>
           </label>
         `;
       }).join('');
@@ -449,9 +449,13 @@ function openCreateTaskModal() {
   editingTaskId = null;
   const modal = document.getElementById('taskFormModal');
   const title = document.getElementById('taskModalTitle');
+  const subtitle = document.getElementById('taskModalSubtitle');
+  const saveLabel = document.getElementById('saveTaskBtnLabel');
   const form = document.getElementById('taskForm');
 
-  if (title) title.textContent = '➕ Assign New Employee Task';
+  if (title) title.textContent = 'Assign New Employee Task';
+  if (subtitle) subtitle.textContent = 'Assign a new task to an employee';
+  if (saveLabel) saveLabel.textContent = 'Save & Assign Task';
   if (form) form.reset();
   const searchEl = document.getElementById('taskAssigneeSearchInput');
   if (searchEl) { searchEl.value = ''; filterAssigneeChecklist(); }
@@ -478,8 +482,12 @@ function openEditTaskModal(taskId) {
   editingTaskId = taskId;
   const modal = document.getElementById('taskFormModal');
   const title = document.getElementById('taskModalTitle');
+  const subtitle = document.getElementById('taskModalSubtitle');
+  const saveLabel = document.getElementById('saveTaskBtnLabel');
 
-  if (title) title.textContent = '✏️ Edit Task Details (' + taskId + ')';
+  if (title) title.textContent = 'Edit Employee Task (' + taskId + ')';
+  if (subtitle) subtitle.textContent = 'Update task instructions, assignees, priority, or due date';
+  if (saveLabel) saveLabel.textContent = 'Save Changes';
 
   document.getElementById('taskTitleInput').value = task.title || '';
   document.getElementById('taskDescInput').value = task.description || '';
@@ -521,7 +529,12 @@ function handleAssigneeChange() {
       .map(row => row.querySelector('.task-assignee-cb'))
       .filter(Boolean);
     const allChecked = visibleCbs.length > 0 && visibleCbs.every(cb => cb.checked);
-    selectAllBtn.textContent = allChecked ? 'Clear All' : 'Select All';
+    const labelSpan = document.getElementById('taskSelectAllBtnLabel');
+    if (labelSpan) {
+      labelSpan.textContent = allChecked ? 'Clear All' : 'Select All';
+    } else {
+      selectAllBtn.textContent = allChecked ? 'Clear All' : 'Select All';
+    }
   }
   if (deptInput && checkedCbs.length > 0) {
     const depts = [...new Set(checkedCbs.map(cb => cb.dataset.dept || 'General').filter(Boolean))];

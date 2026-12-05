@@ -1,34 +1,33 @@
 /**
  * ============================================================
  * Techythrone Academy — Attendance Management System
- * Camera Capture Utility (camera.js)
+ * Camera Capture & Native Browser Geolocation Modal (camera.js)
  * ============================================================
- * Provides openCameraModal() — a promise-based full-screen
- * camera modal that captures a selfie as a base64 JPEG string.
+ * - Displays "Fetching location..." while waiting for
+ *   navigator.geolocation.getCurrentPosition({
+ *     enableHighAccuracy: true,
+ *     timeout: 10000,
+ *     maximumAge: 0
+ *   }).
+ * - Displays Latitude, Longitude, Accuracy in meters, and
+ *   Location timestamp once fetched.
+ * - If location permission is denied, location is unavailable,
+ *   or the request times out, displays a clear error message
+ *   and allows the employee to retry.
+ * - Does not allow submitting attendance without actual browser
+ *   geolocation coordinates and never substitutes an IP or
+ *   manual/simulated location.
  * ============================================================
  */
 
-/**
- * Open a camera modal, let the user take a selfie, and return
- * the captured image as a base64-encoded JPEG string.
- *
- * Flow:
- *   1. Show live video preview (front-facing, mirrored).
- *   2. User clicks "Capture" → freeze frame shown as still image.
- *   3. User clicks "Retake" to go back, or "Confirm" to accept.
- *   4. Promise resolves with the base64 string (or null on cancel).
- *
- * @returns {Promise<string|null>} Base64 JPEG data URL, or null.
- */
 async function openCameraModal(options = {}) {
   return new Promise((resolve) => {
-    // ── State ────────────────────────────────────────────────
-    let mediaStream = null; // active camera stream
+    let mediaStream = null;
     let resolvedLoc = null;
+    let isFetchingLocation = false;
     let activeLocPromise = (options && options.locationPromise) || null;
     let isCancelled = false;
 
-    // ── Helper: stop all media tracks ────────────────────────
     const stopCamera = () => {
       if (mediaStream) {
         mediaStream.getTracks().forEach((track) => track.stop());
@@ -36,7 +35,6 @@ async function openCameraModal(options = {}) {
       }
     };
 
-    // ── Helper: tear down the modal DOM & stop camera ────────
     const destroyModal = (cancelGeo = false) => {
       stopCamera();
       if (cancelGeo && typeof cancelPendingLocationAcquisition === 'function') {
@@ -47,7 +45,6 @@ async function openCameraModal(options = {}) {
       }
     };
 
-    // ── Build the overlay ────────────────────────────────────
     const overlay = document.createElement('div');
     overlay.style.cssText = `
       position: fixed; inset: 0; z-index: 10000;
@@ -56,7 +53,6 @@ async function openCameraModal(options = {}) {
       animation: cameraFadeIn 0.2s ease;
     `;
 
-    // ── Build the modal card ─────────────────────────────────
     const modal = document.createElement('div');
     modal.style.cssText = `
       background: #FFFFFF; border-radius: 12px;
@@ -65,7 +61,6 @@ async function openCameraModal(options = {}) {
       position: relative; font-family: 'Inter', sans-serif;
     `;
 
-    // ── Title bar ────────────────────────────────────────────
     const header = document.createElement('div');
     header.style.cssText = `
       display: flex; align-items: center; justify-content: space-between;
@@ -73,12 +68,11 @@ async function openCameraModal(options = {}) {
     `;
 
     const title = document.createElement('h3');
-    title.textContent = 'Capture Photo';
+    title.textContent = 'Capture Photo & Location';
     title.style.cssText = `
       margin: 0; font-size: 18px; font-weight: 600; color: #1F2937;
     `;
 
-    // Close (X) button
     const closeBtn = document.createElement('button');
     closeBtn.innerHTML = '&times;';
     closeBtn.style.cssText = `
@@ -97,7 +91,6 @@ async function openCameraModal(options = {}) {
     header.appendChild(title);
     header.appendChild(closeBtn);
 
-    // ── Video preview ────────────────────────────────────────
     const video = document.createElement('video');
     video.setAttribute('autoplay', '');
     video.setAttribute('playsinline', '');
@@ -106,30 +99,27 @@ async function openCameraModal(options = {}) {
       transform: scaleX(-1); display: block;
     `;
 
-    // ── Hidden canvas (for frame capture) ────────────────────
     const canvas = document.createElement('canvas');
     canvas.style.display = 'none';
 
-    // ── Captured image preview ───────────────────────────────
     const imgPreview = document.createElement('img');
     imgPreview.style.cssText = `
       width: 100%; border-radius: 8px; display: none;
     `;
 
-    // ── Error message area ───────────────────────────────────
     const errorMsg = document.createElement('p');
+    errorMsg.id = 'cameraModalErrorMsg';
     errorMsg.style.cssText = `
-      color: #EF4444; font-size: 14px; text-align: center;
-      margin: 12px 0 0; display: none;
+      color: #DC2626; font-size: 13.5px; font-weight: 600; text-align: center;
+      margin: 12px 0 0; display: none; background: #FEF2F2; border: 1px solid #FECACA;
+      padding: 8px 12px; border-radius: 8px;
     `;
 
-    // ── Button container ─────────────────────────────────────
     const btnContainer = document.createElement('div');
     btnContainer.style.cssText = `
       display: flex; gap: 12px; margin-top: 16px; justify-content: center;
     `;
 
-    // Shared button style helper
     const createButton = (text, bgColor, textColor = '#FFFFFF') => {
       const btn = document.createElement('button');
       btn.textContent = text;
@@ -143,19 +133,15 @@ async function openCameraModal(options = {}) {
       return btn;
     };
 
-    // "Capture" button (shown during live preview)
     const captureBtn = createButton('📸  Capture', '#7C3AED');
     captureBtn.style.width = '100%';
 
-    // "Retake" button (shown after capture)
     const retakeBtn = createButton('Retake', '#6B7280');
     retakeBtn.style.display = 'none';
 
-    // "Confirm" button (shown after capture)
     const confirmBtn = createButton('Confirm', '#10B981');
     confirmBtn.style.display = 'none';
 
-    // ── Button hover effects ─────────────────────────────────
     captureBtn.addEventListener('mouseenter', () => (captureBtn.style.background = '#6D28D9'));
     captureBtn.addEventListener('mouseleave', () => (captureBtn.style.background = '#7C3AED'));
     retakeBtn.addEventListener('mouseenter', () => (retakeBtn.style.background = '#4B5563'));
@@ -163,11 +149,9 @@ async function openCameraModal(options = {}) {
     confirmBtn.addEventListener('mouseenter', () => (confirmBtn.style.background = '#059669'));
     confirmBtn.addEventListener('mouseleave', () => (confirmBtn.style.background = '#10B981'));
 
-    // ── Capture action ───────────────────────────────────────
     let capturedBase64 = null;
 
     captureBtn.addEventListener('click', () => {
-      // Resize captured selfie to max 480px width for fast Drive upload (~25KB vs 300KB)
       const rawW = video.videoWidth || 640;
       const rawH = video.videoHeight || 480;
       const maxW = 480;
@@ -176,26 +160,21 @@ async function openCameraModal(options = {}) {
       canvas.height = Math.round(rawH * scale);
       const ctx = canvas.getContext('2d');
 
-      // Mirror the capture to match the mirrored preview
       ctx.translate(canvas.width, 0);
       ctx.scale(-1, 1);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      // Convert to compact base64 JPEG
       capturedBase64 = canvas.toDataURL('image/jpeg', 0.72);
 
-      // Show still image, hide video
       imgPreview.src = capturedBase64;
       imgPreview.style.display = 'block';
       video.style.display = 'none';
 
-      // Swap buttons
       captureBtn.style.display = 'none';
       retakeBtn.style.display = 'inline-block';
       confirmBtn.style.display = 'inline-block';
     });
 
-    // ── Retake action ────────────────────────────────────────
     retakeBtn.addEventListener('click', () => {
       capturedBase64 = null;
       imgPreview.style.display = 'none';
@@ -207,22 +186,29 @@ async function openCameraModal(options = {}) {
       confirmBtn.style.display = 'none';
     });
 
-    // ── Confirm action ───────────────────────────────────────
+    const isValidResolvedLoc = (loc) => {
+      return Boolean(
+        loc &&
+        loc.ok !== false &&
+        loc.lat !== null &&
+        loc.lng !== null &&
+        Number.isFinite(Number(loc.lat)) &&
+        Number.isFinite(Number(loc.lng)) &&
+        !(Math.abs(Number(loc.lat)) < 1e-6 && Math.abs(Number(loc.lng)) < 1e-6)
+      );
+    };
+
     confirmBtn.addEventListener('click', async () => {
       if (!capturedBase64) return;
       errorMsg.style.display = 'none';
 
-      // Wait at most 2 seconds for active location capture to finish if still in progress
-      if (activeLocPromise && typeof activeLocPromise.then === 'function' && !resolvedLoc) {
+      if (isFetchingLocation && activeLocPromise && typeof activeLocPromise.then === 'function') {
         confirmBtn.disabled = true;
         const origLabel = confirmBtn.textContent;
-        confirmBtn.textContent = '⏳ Locating...';
+        confirmBtn.textContent = '⏳ Fetching location...';
         try {
-          const waitedLoc = await Promise.race([
-            activeLocPromise,
-            new Promise((r) => setTimeout(() => r(null), 2000))
-          ]);
-          if (!resolvedLoc && waitedLoc) {
+          const waitedLoc = await activeLocPromise;
+          if (waitedLoc) {
             resolvedLoc = waitedLoc;
           }
         } catch (_) {}
@@ -232,112 +218,95 @@ async function openCameraModal(options = {}) {
 
       if (isCancelled) return;
 
-      if (options && typeof options.onLocationSelected === 'function' && resolvedLoc) {
+      if (!isValidResolvedLoc(resolvedLoc)) {
+        const failReason =
+          (resolvedLoc && resolvedLoc.errorMessage) ||
+          'Unable to fetch your current location. Please allow location access and click "Retry Location".';
+        errorMsg.textContent = failReason;
+        errorMsg.style.display = 'block';
+        return;
+      }
+
+      if (options && typeof options.onLocationSelected === 'function') {
         options.onLocationSelected(resolvedLoc);
       }
       destroyModal(false);
       resolve(capturedBase64);
     });
 
-    // ── Live Location Status Strip (Phase 3 & 5) ──
+    // ── Live Browser Geolocation Status Bar ──
     const locBar = document.createElement('div');
+    locBar.id = 'cameraLocationStatusBar';
     locBar.style.cssText = `
-      margin-top: 10px; padding: 10px 12px; border-radius: 8px;
-      font-size: 12.5px; line-height: 1.45; display: none;
-      background: #F3F4F6; border: 1px solid #E5E7EB; color: #374151;
+      margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+      font-size: 12.5px; line-height: 1.45; display: block;
+      background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3;
     `;
-
-    let renderLocState = null;
-
-    if (options && typeof options.bindProgress === 'function') {
-      options.bindProgress((prog) => {
-        if (!prog || resolvedLoc) return;
-        locBar.style.display = 'block';
-        locBar.style.background = '#EEF2FF';
-        locBar.style.borderColor = '#C7D2FE';
-        locBar.style.color = '#3730A3';
-        const acc = Number.isFinite(prog.accuracy) ? `±${Math.round(prog.accuracy)}m` : '--';
-        locBar.innerHTML = `⏳ <strong>Locating...</strong> current ${acc} (max 2s)`;
-      });
-    }
+    locBar.innerHTML = '⏳ <strong>Fetching location...</strong> Requesting current position from browser Geolocation API...';
 
     const bindLocPromise = (p) => {
       if (!p || typeof p.then !== 'function') return;
       activeLocPromise = p;
       resolvedLoc = null;
+      isFetchingLocation = true;
+      errorMsg.style.display = 'none';
+
       locBar.style.display = 'block';
       locBar.style.background = '#EEF2FF';
       locBar.style.borderColor = '#C7D2FE';
       locBar.style.color = '#3730A3';
-      locBar.innerHTML = '⏳ <strong>Locating...</strong> Racing cached warm-up, Wi-Fi/GPS &amp; Office IP (max 2s)...';
+      locBar.innerHTML = '⏳ <strong>Fetching location...</strong> Requesting current position from browser Geolocation API...';
 
-      renderLocState = (loc) => {
+      const renderLocState = (loc) => {
         if (isCancelled) return;
+        isFetchingLocation = false;
         resolvedLoc = loc;
-        if (options && typeof options.onLocationSelected === 'function' && loc) {
+
+        if (options && typeof options.onLocationSelected === 'function' && isValidResolvedLoc(loc)) {
           options.onLocationSelected(loc);
         }
 
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const safeAddr = esc((loc && loc.address) || '');
-        const hasCoords = loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng));
-        const osmUrl = (typeof getLocationLink === 'function' && hasCoords)
-          ? getLocationLink(loc.lat, loc.lng)
-          : (hasCoords ? `https://www.openstreetmap.org/?mlat=${encodeURIComponent(loc.lat)}&mlon=${encodeURIComponent(loc.lng)}#map=17/${encodeURIComponent(loc.lat)}/${encodeURIComponent(loc.lng)}` : null);
-        const mapLink = osmUrl
-          ? ` <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;font-weight:600;margin-left:4px;">OpenStreetMap ↗</a>`
-          : '';
-        const accText = (loc && Number.isFinite(Number(loc.accuracy))) ? ` (±${Math.round(Number(loc.accuracy))}m)` : '';
-        const statusLabel = (typeof derivePhase5StatusLabel === 'function')
-          ? derivePhase5StatusLabel(loc || {})
-          : ((loc && loc.statusLabel) || (hasCoords ? 'APPROXIMATE' : 'NO_LOCATION'));
-        const sourceTag = (loc && loc.source) ? ` • source: ${esc(loc.source)}` : '';
 
-        if (statusLabel === 'IN_OFFICE') {
+        if (isValidResolvedLoc(loc)) {
+          const latNum = Number(loc.lat);
+          const lngNum = Number(loc.lng);
+          const accNum = Number(loc.accuracy);
+          const accText = Number.isFinite(accNum) && accNum > 0 ? `±${Math.round(accNum)}m` : 'N/A';
+          const tsVal = loc.timestamp || loc.gpsTimestamp || Date.now();
+          const tsFormatted = new Date(tsVal).toLocaleTimeString();
+          const safeAddr = esc(loc.address || `${latNum.toFixed(6)}, ${lngNum.toFixed(6)}`);
+          const osmUrl = (typeof getLocationLink === 'function')
+            ? getLocationLink(latNum, lngNum)
+            : `https://www.openstreetmap.org/?mlat=${encodeURIComponent(latNum)}&mlon=${encodeURIComponent(lngNum)}#map=17/${encodeURIComponent(latNum)}/${encodeURIComponent(lngNum)}`;
+
           locBar.style.background = '#ECFDF5';
           locBar.style.borderColor = '#A7F3D0';
           locBar.style.color = '#065F46';
-          const branchInfo = (loc && loc.branchName) ? ` (${esc(loc.branchName)})` : ' (network verified)';
           locBar.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span><strong>✅ IN_OFFICE${branchInfo}${accText}</strong> <span style="font-size:11px;opacity:0.85;">[${esc(statusLabel)}${sourceTag}]</span>${mapLink}</span>
-              <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid #10B981;color:#065F46;padding:2px 8px;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer;">🔄 Refresh</button>
+              <span><strong>📍 Browser Location Fetched (${accText})</strong> <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;font-weight:600;margin-left:4px;">Map ↗</a></span>
+              <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid #10B981;color:#065F46;padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">🔄 Retry Location</button>
             </div>
-            <div style="margin-top:3px;">${safeAddr || (hasCoords ? (loc.lat + ', ' + loc.lng) : 'Office network verified')}</div>
+            <div style="margin-top:4px;font-size:12px;">
+              <div><strong>Coordinates:</strong> ${latNum.toFixed(6)}, ${lngNum.toFixed(6)} • <strong>Accuracy:</strong> ${accText} • <strong>Time:</strong> ${esc(tsFormatted)}</div>
+              <div style="margin-top:2px;opacity:0.9;">${safeAddr}</div>
+            </div>
           `;
         } else {
-          const isNoLoc = statusLabel === 'NO_LOCATION';
-          locBar.style.background = isNoLoc ? '#FEF2F2' : '#FFFBEB';
-          locBar.style.borderColor = isNoLoc ? '#FECACA' : '#FDE68A';
-          locBar.style.color = isNoLoc ? '#991B1B' : '#92400E';
-
-          const badgeLabel = statusLabel === 'APPROXIMATE'
-            ? `📍 APPROXIMATE${accText}`
-            : (statusLabel === 'OUTSIDE_OFFICE_REVIEW'
-                ? `⚠️ OUTSIDE_OFFICE_REVIEW${accText} (needs admin review)`
-                : `⚠️ NO_LOCATION (${esc((loc && loc.errorMessage) || 'Check-in still allowed — flagged for admin review')})`);
-          const detailText = (loc && loc.errorMessage)
-            ? esc(loc.errorMessage)
-            : 'Check-in is never blocked by location failure; server will verify Office IP on submit.';
-          const borderBtn = isNoLoc ? '#DC2626' : '#D97706';
-          const textBtn = isNoLoc ? '#991B1B' : '#92400E';
-
+          const errReason = esc(
+            (loc && loc.errorMessage) ||
+            'Location permission was denied, unavailable, or timed out. Please allow location access and retry.'
+          );
+          locBar.style.background = '#FEF2F2';
+          locBar.style.borderColor = '#FECACA';
+          locBar.style.color = '#991B1B';
           locBar.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span><strong>${badgeLabel}</strong> <span style="font-size:11px;opacity:0.85;">[${esc(statusLabel)}${sourceTag}]</span>${mapLink}</span>
-              <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid ${borderBtn};color:${textBtn};padding:2px 8px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">🔄 Retry (2s)</button>
-                <button type="button" id="camPickLocBtn" style="background:#fff;border:1px solid ${borderBtn};color:${textBtn};padding:2px 8px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">📍 Manual Place</button>
-              </div>
+              <span><strong>⚠️ Location Fetch Failed</strong></span>
+              <button type="button" id="camLocRetryBtn" style="background:#DC2626;border:1px solid #B91C1C;color:#FFFFFF;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;">🔄 Retry Location</button>
             </div>
-            <div style="margin-top:4px;">${safeAddr ? `<div>${safeAddr}</div>` : ''}<div style="font-size:11.5px;opacity:0.9;">${detailText}</div></div>
-            <div id="camSearchBox" style="display:${isNoLoc ? 'block' : 'none'};margin-top:6px;">
-              <div style="display:flex;gap:4px;">
-                <input type="text" id="camLocQuery" placeholder="Search your office, street, or city..." style="flex:1;padding:5px 8px;border:1px solid #D97706;border-radius:6px;font-size:12px;">
-                <button type="button" id="camLocGoBtn" style="background:#D97706;color:#fff;border:none;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">Find</button>
-              </div>
-              <div id="camLocResults" style="margin-top:4px;max-height:110px;overflow-y:auto;"></div>
-            </div>
+            <div style="margin-top:4px;font-size:12px;">${errReason}</div>
           `;
         }
 
@@ -347,81 +316,9 @@ async function openCameraModal(options = {}) {
             errorMsg.style.display = 'none';
             const nextPromise = (options && typeof options.onRetryLocation === 'function')
               ? options.onRetryLocation()
-              : (typeof getCurrentLocation === 'function' ? getCurrentLocation({ forceFresh: true }) : null);
+              : (typeof getCurrentLocation === 'function' ? getCurrentLocation() : null);
             if (nextPromise) bindLocPromise(nextPromise);
           };
-        }
-
-        const pickBtn = locBar.querySelector('#camPickLocBtn');
-        const searchBox = locBar.querySelector('#camSearchBox');
-        const qInput = locBar.querySelector('#camLocQuery');
-        const goBtn = locBar.querySelector('#camLocGoBtn');
-        const resDiv = locBar.querySelector('#camLocResults');
-        if (pickBtn && searchBox) {
-          pickBtn.onclick = () => {
-            searchBox.style.display = searchBox.style.display === 'none' ? 'block' : 'none';
-            if (qInput) qInput.focus();
-          };
-        }
-        if (goBtn && qInput && resDiv) {
-          const doSearch = async () => {
-            const q = qInput.value.trim();
-            if (!q) return;
-            resDiv.innerHTML = '<div style="font-size:11px;color:#6B7280;">Searching...</div>';
-            try {
-              let items = [];
-              try {
-                const r = await fetch(`/api/place-search?q=${encodeURIComponent(q)}`);
-                const j = await r.json();
-                items = (j && j.data) || [];
-              } catch (_) {}
-              if (!items.length) {
-                const pRes = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5`);
-                if (pRes && pRes.ok) {
-                  const pData = await pRes.json();
-                  items = ((pData && pData.features) || []).map(f => {
-                    const p = f.properties || {};
-                    const coords = (f.geometry && f.geometry.coordinates) || [];
-                    const label = [p.name, p.street, p.city || p.locality || p.district, p.state, p.country].filter(Boolean).join(', ');
-                    return { address: label, lat: Number(coords[1]), lng: Number(coords[0]) };
-                  }).filter(x => x.address && Number.isFinite(x.lat) && Number.isFinite(x.lng));
-                }
-              }
-              if (!items.length) {
-                resDiv.innerHTML = '<div style="font-size:11px;color:#991B1B;">No matching places found.</div>';
-                return;
-              }
-              resDiv.innerHTML = '';
-              items.forEach(item => {
-                const opt = document.createElement('button');
-                opt.type = 'button';
-                opt.textContent = '📌 ' + item.address;
-                opt.style.cssText = 'display:block;width:100%;text-align:left;background:#fff;border:1px solid #E5E7EB;padding:5px 8px;margin-top:3px;border-radius:5px;font-size:11.5px;cursor:pointer;color:#1F2937;';
-                opt.onclick = () => {
-                  const manualLoc = (typeof createManualSelectedLocation === 'function')
-                    ? createManualSelectedLocation(item)
-                    : {
-                        lat: item.lat,
-                        lng: item.lng,
-                        accuracy: null,
-                        address: item.address,
-                        classification: 'USER_SELECTED',
-                        statusLabel: 'OUTSIDE_OFFICE_REVIEW',
-                        verified: false,
-                        isEstimated: true,
-                        source: 'user_selected',
-                        gpsTimestamp: new Date().toISOString()
-                      };
-                  if (manualLoc) renderLocState(manualLoc);
-                };
-                resDiv.appendChild(opt);
-              });
-            } catch (_) {
-              resDiv.innerHTML = '<div style="font-size:11px;color:#991B1B;">Search failed.</div>';
-            }
-          };
-          goBtn.onclick = doSearch;
-          qInput.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doSearch(); } };
         }
       };
 
@@ -429,21 +326,25 @@ async function openCameraModal(options = {}) {
         if (activeLocPromise === p) {
           renderLocState(loc);
         }
-      }).catch(() => {
+      }).catch((err) => {
         if (activeLocPromise === p) {
           renderLocState({
-            lat: null, lng: null, accuracy: null, address: 'NO_LOCATION (Location acquisition failed)',
-            classification: 'LOCATION_UNAVAILABLE', statusLabel: 'NO_LOCATION', verified: false, isEstimated: true,
-            errorCode: 'LOCATION_ERROR', errorMessage: 'Location acquisition failed. Click Retry (2s) or confirm selfie directly.'
+            ok: false,
+            lat: null,
+            lng: null,
+            accuracy: null,
+            timestamp: null,
+            errorCode: 'LOCATION_ERROR',
+            errorMessage: (err && err.message) || 'Location request failed. Please click Retry Location.'
           });
         }
       });
     };
+
     if (options && options.locationPromise) {
       bindLocPromise(options.locationPromise);
     }
 
-    // ── Assemble the DOM tree ────────────────────────────────
     btnContainer.appendChild(captureBtn);
     btnContainer.appendChild(retakeBtn);
     btnContainer.appendChild(confirmBtn);
@@ -452,12 +353,11 @@ async function openCameraModal(options = {}) {
     modal.appendChild(video);
     modal.appendChild(imgPreview);
     modal.appendChild(canvas);
-    modal.appendChild(errorMsg);
     modal.appendChild(locBar);
+    modal.appendChild(errorMsg);
     modal.appendChild(btnContainer);
     overlay.appendChild(modal);
 
-    // Click on overlay backdrop to cancel
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) {
         isCancelled = true;
@@ -466,10 +366,8 @@ async function openCameraModal(options = {}) {
       }
     });
 
-    // Append to body
     document.body.appendChild(overlay);
 
-    // ── Inject fade-in keyframes (once) ──────────────────────
     if (!document.getElementById('camera-modal-styles')) {
       const style = document.createElement('style');
       style.id = 'camera-modal-styles';
@@ -482,7 +380,6 @@ async function openCameraModal(options = {}) {
       document.head.appendChild(style);
     }
 
-    // ── Start the camera ─────────────────────────────────────
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: 'user' }, audio: false })
       .then((stream) => {
@@ -491,8 +388,6 @@ async function openCameraModal(options = {}) {
       })
       .catch((err) => {
         console.error('[Camera] Access error:', err);
-
-        // Show a friendly error inside the modal
         let message = 'Unable to access the camera.';
         if (err.name === 'NotAllowedError') {
           message = 'Camera permission was denied. Please allow camera access and try again.';

@@ -459,45 +459,55 @@ function getAssetKind(categoryId) {
 function renderDynamicAssetFormFields(categoryId, d = {}) {
   const kind = getAssetKind(categoryId);
 
+  const chipIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><line x1="9" y1="2" x2="9" y2="6"/><line x1="15" y1="2" x2="15" y2="6"/><line x1="9" y1="18" x2="9" y2="22"/><line x1="15" y1="18" x2="15" y2="22"/><line x1="2" y1="9" x2="6" y2="9"/><line x1="2" y1="15" x2="6" y2="15"/><line x1="18" y1="9" x2="22" y2="9"/><line x1="18" y1="15" x2="22" y2="15"/></svg>`;
+  const tagIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/></svg>`;
+  const cubeIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="12" y1="10" x2="12" y2="20"/></svg>`;
+  const specIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/></svg>`;
+  const serialIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="5" x2="4" y2="19"/><line x1="8" y1="5" x2="8" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/><line x1="16" y1="5" x2="16" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/></svg>`;
+  const calIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+  const costIcon = `<span class="asset-rupee-icon">₹</span>`;
+  const shieldIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 5 19 12 12 21 5 12 5 5 12 2"/><polyline points="9 12 11 14 15 10"/></svg>`;
+
   if (kind === 'subscription') {
     return `
-      <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px; margin-bottom: 1rem;">
-        <div style="font-size: 0.78rem; font-weight: 700; color: #4F46E5; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
-          🔑 Software Subscription & License Details
+      <div class="asset-section-panel">
+        <div class="asset-section-pill">
+          ${chipIcon}
+          <span>Software Subscription &amp; License Details</span>
         </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Service Provider</label>
-            <input type="text" id="assetFormBrand" value="${d.brand || ''}" placeholder="e.g. OpenAI, Canva, Adobe, Google">
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Service Provider</label>
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. OpenAI, Canva, Adobe, Google">
           </div>
-          <div class="form-group">
-            <label>Plan / Tier</label>
-            <input type="text" id="assetFormModel" value="${d.model || ''}" placeholder="e.g. Plus, Pro Team, Business, 1-Year">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>License Key or Login Account Email</label>
-          <input type="text" id="assetFormSerial" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. team.ai@techythrone.com or KEY-XXXX-YYYY">
-          <small style="color: var(--text-gray); font-size: 0.75rem;">Login credentials or activation license provided to employee.</small>
-        </div>
-        <div class="form-group">
-          <label>Plan Specifications & Features</label>
-          <textarea id="assetFormSpecs" rows="2" placeholder="e.g. GPT-4o, Advanced Data Analysis, Team Workspace, 100 Seats">${d.specifications || d.description || ''}</textarea>
-          <small style="color: var(--text-gray); font-size: 0.75rem;">Key features, seat limits, or included capabilities.</small>
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Subscription Start Date</label>
-            <input type="date" id="assetFormPurchaseDate" value="${d.purchaseDate || ''}">
-          </div>
-          <div class="form-group">
-            <label>Renewal / Expiry Date</label>
-            <input type="date" id="assetFormWarranty" value="${d.warrantyExpiry || ''}">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Plan / Tier</label>
+            <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. Plus, Pro Team, Business">
           </div>
         </div>
-        <div class="form-group">
-          <label>Subscription Cost / Recurring Price (₹)</label>
-          <input type="number" id="assetFormCost" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="e.g. 1999" min="0">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Plan Specifications &amp; Features</label>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. GPT-4o, Advanced Data Analysis, Team Workspace, 100 Seats">${d.specifications || d.description || ''}</textarea>
+        </div>
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> License Key or Login Account Email</label>
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. team.ai@techythrone.com or KEY-XXXX-YYYY">
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Subscription Start Date</label>
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+          </div>
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Subscription Cost (₹)</label>
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+          </div>
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group" style="margin-bottom:0;">
+            <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Renewal / Expiry Date</label>
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+          </div>
         </div>
       </div>
     `;
@@ -505,42 +515,44 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
 
   if (kind === 'sim') {
     return `
-      <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px; margin-bottom: 1rem;">
-        <div style="font-size: 0.78rem; font-weight: 700; color: #059669; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
-          📶 SIM Card & Mobile Connection Details
+      <div class="asset-section-panel">
+        <div class="asset-section-pill">
+          ${chipIcon}
+          <span>SIM Card &amp; Mobile Connection Details</span>
         </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Telecom Operator</label>
-            <input type="text" id="assetFormBrand" value="${d.brand || ''}" placeholder="e.g. Jio, Airtel, Vi, BSNL">
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Telecom Operator</label>
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. Jio, Airtel, Vi, BSNL">
           </div>
-          <div class="form-group">
-            <label>Assigned Mobile Number</label>
-            <input type="tel" id="assetFormModel" value="${d.model || ''}" placeholder="e.g. +91 95394 76088">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Plan Specifications & Benefits</label>
-          <textarea id="assetFormSpecs" rows="2" placeholder="e.g. Unlimited 5G Data, 100 SMS/day, Free National Roaming, 2GB/day limit">${d.specifications || d.description || ''}</textarea>
-        </div>
-        <div class="form-group">
-          <label>SIM Card Number (ICCID)</label>
-          <input type="text" id="assetFormSerial" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. 899187263541829102">
-          <small style="color: var(--text-gray); font-size: 0.75rem;">Printed on the back of the physical SIM card.</small>
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Activation Date</label>
-            <input type="date" id="assetFormPurchaseDate" value="${d.purchaseDate || ''}">
-          </div>
-          <div class="form-group">
-            <label>Plan Validity / Recharge Expiry</label>
-            <input type="date" id="assetFormWarranty" value="${d.warrantyExpiry || ''}">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Assigned Mobile Number</label>
+            <input type="tel" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. +91 95394 76088">
           </div>
         </div>
-        <div class="form-group">
-          <label>Monthly Recharge Cost (₹)</label>
-          <input type="number" id="assetFormCost" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="e.g. 399" min="0">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Plan Specifications &amp; Benefits</label>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. Unlimited 5G Data, 100 SMS/day, Free National Roaming">${d.specifications || d.description || ''}</textarea>
+        </div>
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> SIM Card Number (ICCID)</label>
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. 899187263541829102">
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Activation Date</label>
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+          </div>
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Monthly Recharge Cost (₹)</label>
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+          </div>
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group" style="margin-bottom:0;">
+            <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Plan Validity / Expiry Date</label>
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+          </div>
         </div>
       </div>
     `;
@@ -548,84 +560,89 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
 
   if (kind === 'id_access') {
     return `
-      <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px; margin-bottom: 1rem;">
-        <div style="font-size: 0.78rem; font-weight: 700; color: #0891B2; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
-          🪪 ID Card & Access Badge Details
+      <div class="asset-section-panel">
+        <div class="asset-section-pill">
+          ${chipIcon}
+          <span>ID Card &amp; Access Badge Details</span>
         </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Card / Badge Type</label>
-            <input type="text" id="assetFormBrand" value="${d.brand || ''}" placeholder="e.g. RFID Smart Card, NFC Tag, Lanyard ID">
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Card / Badge Type</label>
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. RFID Smart Card, NFC Tag">
           </div>
-          <div class="form-group">
-            <label>Authorized Access Zones</label>
-            <input type="text" id="assetFormModel" value="${d.model || ''}" placeholder="e.g. All Labs, Campus Gate, Server Room">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Access Specifications & Privileges</label>
-          <textarea id="assetFormSpecs" rows="2" placeholder="e.g. 24/7 Access to Main Office, Server Room, Lab 1 & 2">${d.specifications || d.description || ''}</textarea>
-        </div>
-        <div class="form-group">
-          <label>Card / RFID / Badge Number</label>
-          <input type="text" id="assetFormSerial" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. RFID-88219 or ID-2026-004">
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-          <div class="form-group">
-            <label>Issue Date</label>
-            <input type="date" id="assetFormPurchaseDate" value="${d.purchaseDate || ''}">
-          </div>
-          <div class="form-group">
-            <label>Validity Expiry Date</label>
-            <input type="date" id="assetFormWarranty" value="${d.warrantyExpiry || ''}">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Authorized Access Zones</label>
+            <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. All Labs, Campus Gate">
           </div>
         </div>
-        <div class="form-group">
-          <label>Replacement / Card Fee (₹)</label>
-          <input type="number" id="assetFormCost" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="e.g. 200" min="0">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Access Specifications &amp; Privileges</label>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 24/7 Access to Main Office, Server Room, Lab 1 &amp; 2">${d.specifications || d.description || ''}</textarea>
+        </div>
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> Card / RFID / Badge Number</label>
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. RFID-88219 or ID-2026-004">
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Issue Date</label>
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+          </div>
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Replacement / Card Fee (₹)</label>
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+          </div>
+        </div>
+        <div class="asset-grid-2">
+          <div class="asset-field-group" style="margin-bottom:0;">
+            <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Validity Expiry Date</label>
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+          </div>
         </div>
       </div>
     `;
   }
 
-  // Default: Hardware / Devices
+  // Default: Hardware / Devices (matches reference image layout)
   return `
-    <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px; margin-bottom: 1rem;">
-      <div style="font-size: 0.78rem; font-weight: 700; color: #2563EB; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
-        💻 Hardware & Device Details
+    <div class="asset-section-panel">
+      <div class="asset-section-pill">
+        ${chipIcon}
+        <span>Hardware &amp; Device Details</span>
       </div>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-        <div class="form-group">
-          <label>Brand / Manufacturer</label>
-          <input type="text" id="assetFormBrand" value="${d.brand || ''}" placeholder="e.g. Apple, Dell, HP, Samsung">
+      <div class="asset-grid-2">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Brand / Manufacturer</label>
+          <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. Apple, Dell, HP, Samsung">
         </div>
-        <div class="form-group">
-          <label>Model</label>
-          <input type="text" id="assetFormModel" value="${d.model || ''}" placeholder="e.g. M3 Pro 14, ThinkPad E14, S24">
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Specifications / Description (RAM, SSD, ROM, Processor, etc.)</label>
-        <textarea id="assetFormSpecs" rows="2" placeholder="e.g. 16GB RAM · 512GB SSD ROM · Intel Core i7 / Apple M3 · 15.6&quot; FHD Display">${d.specifications || d.description || ''}</textarea>
-        <small style="color: var(--text-gray); font-size: 0.75rem;">Enter device specifications like RAM size, SSD/storage ROM, processor, graphics, screen, etc.</small>
-      </div>
-      <div class="form-group">
-        <label>Serial Number / IMEI</label>
-        <input type="text" id="assetFormSerial" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. C02XYZ123456">
-      </div>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-        <div class="form-group">
-          <label>Purchase Date</label>
-          <input type="date" id="assetFormPurchaseDate" value="${d.purchaseDate || ''}">
-        </div>
-        <div class="form-group">
-          <label>Purchase Cost (₹)</label>
-          <input type="number" id="assetFormCost" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Model</label>
+          <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. M3 Pro 14, ThinkPad E14">
         </div>
       </div>
-      <div class="form-group">
-        <label>Warranty Expiry Date</label>
-        <input type="date" id="assetFormWarranty" value="${d.warrantyExpiry || ''}">
+      <div class="asset-field-group">
+        <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Specifications / Description (RAM, SSD, ROM, Processor, etc.)</label>
+        <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 16GB RAM · 512GB SSD, Intel Core i7...">${d.specifications || d.description || ''}</textarea>
+      </div>
+      <div class="asset-field-group">
+        <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> Serial Number / IMEI</label>
+        <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. C02XYZ123456">
+      </div>
+      <div class="asset-grid-2">
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Purchase Date</label>
+          <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+        </div>
+        <div class="asset-field-group">
+          <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Purchase Cost (₹)</label>
+          <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+        </div>
+      </div>
+      <div class="asset-grid-2">
+        <div class="asset-field-group" style="margin-bottom:0;">
+          <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Warranty Expiry Date</label>
+          <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+        </div>
       </div>
     </div>
   `;
@@ -672,34 +689,56 @@ function openAddAssetModal() {
   const catOptions = allAssetCategories.map(c => `<option value="${c.categoryId}">${c.icon || '📦'} ${c.name}</option>`).join('');
   const initialCatId = allAssetCategories[0]?.categoryId || 'CAT001';
 
+  const laptopHeaderIcon = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`;
+  const noteIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>`;
+  const folderIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+
   container.innerHTML = `
-    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
-      <div class="modal-content" style="background:white;border-radius:16px;padding:2rem;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,0.3);position:relative;z-index:10001;opacity:1;transform:none;" onclick="event.stopPropagation()">
-        <h2>📦 Add New Asset</h2>
-        <form id="addAssetForm" onsubmit="event.preventDefault(); handleAddAsset();">
-          <div class="form-group">
-            <label>Asset Category *</label>
-            <select id="assetFormCategory" onchange="onAssetCategorySelectChanged()" required>
-              ${catOptions}
-            </select>
-            <small style="color: var(--text-gray); font-size: 0.75rem;">Fields below adapt dynamically to the chosen category.</small>
+    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(30,27,75,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
+      <div class="modal-content asset-neumorph-modal" onclick="event.stopPropagation()">
+        <div class="asset-modal-header">
+          <div class="asset-modal-icon-box" aria-hidden="true">
+            ${laptopHeaderIcon}
           </div>
-          <div class="form-group">
-            <label>Asset Name *</label>
-            <input type="text" id="assetFormName" placeholder="e.g. MacBook Pro 14-inch" required autofocus>
+          <div class="asset-modal-vdivider" aria-hidden="true"></div>
+          <div class="asset-modal-title-wrap">
+            <h2 class="asset-modal-title">Add New Asset</h2>
+            <p class="asset-modal-subtitle">Fill in the details to register a new asset</p>
+          </div>
+        </div>
+
+        <form id="addAssetForm" onsubmit="event.preventDefault(); handleAddAsset();">
+          <div class="asset-grid-2" style="margin-bottom: 0.35rem;">
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${folderIcon}</span> Asset Category *</label>
+              <select id="assetFormCategory" class="asset-pill-input asset-pill-select" onchange="onAssetCategorySelectChanged()" required>
+                ${catOptions}
+              </select>
+            </div>
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Asset Name *</label>
+              <input type="text" id="assetFormName" class="asset-pill-input" placeholder="e.g. MacBook Pro 14-inch" required autofocus>
+            </div>
           </div>
 
           <div id="dynamicAssetFieldsContainer">
             ${renderDynamicAssetFormFields(initialCatId, {})}
           </div>
 
-          <div class="form-group">
-            <label>Notes</label>
-            <textarea id="assetFormNotes" placeholder="Any additional notes or handover terms..."></textarea>
+          <div class="asset-field-group" style="margin-top: 0.75rem;">
+            <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Notes</label>
+            <textarea id="assetFormNotes" class="asset-pill-textarea" rows="2" placeholder="Any additional notes or handover terms..."></textarea>
           </div>
-          <div class="modal-actions">
-            <button type="button" class="btn" style="background: var(--border);" onclick="closeAssetModal()">Cancel</button>
-            <button type="submit" id="addAssetSubmitBtn" class="btn btn-primary">Add Asset</button>
+
+          <div class="asset-modal-footer">
+            <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" id="addAssetSubmitBtn" class="task-btn-submit">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Add Asset</span>
+            </button>
           </div>
         </form>
       </div>
@@ -718,29 +757,45 @@ function openEditAssetModal(assetId) {
     `<option value="${c.categoryId}" ${c.categoryId === asset.categoryId ? 'selected' : ''}>${c.icon || '📦'} ${c.name}</option>`
   ).join('');
 
+  const laptopHeaderIcon = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`;
+  const noteIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>`;
+  const folderIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+
   container.innerHTML = `
-    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
-      <div class="modal-content" style="background:white;border-radius:16px;padding:2rem;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,0.3);position:relative;z-index:10001;opacity:1;transform:none;" onclick="event.stopPropagation()">
-        <h2>✏️ Edit Asset — ${asset.name}</h2>
-        <form id="editAssetForm" onsubmit="event.preventDefault(); handleEditAsset('${assetId}');">
-          <div class="form-group">
-            <label>Asset Category *</label>
-            <select id="assetFormCategory" onchange="onAssetCategorySelectChanged()" required>
-              ${catOptions}
-            </select>
+    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(30,27,75,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
+      <div class="modal-content asset-neumorph-modal" onclick="event.stopPropagation()">
+        <div class="asset-modal-header">
+          <div class="asset-modal-icon-box" aria-hidden="true">
+            ${laptopHeaderIcon}
           </div>
-          <div class="form-group">
-            <label>Asset Name *</label>
-            <input type="text" id="assetFormName" value="${asset.name || ''}" required>
+          <div class="asset-modal-vdivider" aria-hidden="true"></div>
+          <div class="asset-modal-title-wrap">
+            <h2 class="asset-modal-title">Edit Asset — ${asset.name}</h2>
+            <p class="asset-modal-subtitle">Update registered asset specifications and status</p>
+          </div>
+        </div>
+
+        <form id="editAssetForm" onsubmit="event.preventDefault(); handleEditAsset('${assetId}');">
+          <div class="asset-grid-2" style="margin-bottom: 0.35rem;">
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${folderIcon}</span> Asset Category *</label>
+              <select id="assetFormCategory" class="asset-pill-input asset-pill-select" onchange="onAssetCategorySelectChanged()" required>
+                ${catOptions}
+              </select>
+            </div>
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Asset Name *</label>
+              <input type="text" id="assetFormName" class="asset-pill-input" value="${asset.name || ''}" required>
+            </div>
           </div>
 
           <div id="dynamicAssetFieldsContainer">
             ${renderDynamicAssetFormFields(asset.categoryId, asset)}
           </div>
 
-          <div class="form-group">
-            <label>Status</label>
-            <select id="assetFormStatus">
+          <div class="asset-field-group" style="margin-top: 0.65rem;">
+            <label class="asset-field-label"><span class="asset-label-icon">${folderIcon}</span> Status</label>
+            <select id="assetFormStatus" class="asset-pill-input asset-pill-select">
               <option value="available" ${asset.status === 'available' ? 'selected' : ''}>Available</option>
               <option value="assigned" ${asset.status === 'assigned' ? 'selected' : ''}>Assigned</option>
               <option value="damaged" ${asset.status === 'damaged' ? 'selected' : ''}>Damaged</option>
@@ -748,13 +803,19 @@ function openEditAssetModal(assetId) {
               <option value="returned" ${asset.status === 'returned' ? 'selected' : ''}>Returned</option>
             </select>
           </div>
-          <div class="form-group">
-            <label>Notes</label>
-            <textarea id="assetFormNotes">${asset.notes || ''}</textarea>
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Notes</label>
+            <textarea id="assetFormNotes" class="asset-pill-textarea" rows="2">${asset.notes || ''}</textarea>
           </div>
-          <div class="modal-actions">
-            <button type="button" class="btn" style="background: var(--border);" onclick="closeAssetModal()">Cancel</button>
-            <button type="submit" id="editAssetSubmitBtn" class="btn btn-primary">Save Changes</button>
+          <div class="asset-modal-footer">
+            <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" id="editAssetSubmitBtn" class="task-btn-submit">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Save Changes</span>
+            </button>
           </div>
         </form>
       </div>
@@ -799,36 +860,61 @@ function openAssignAssetModal(preselectedAssetId) {
     empOptions = `<option value="" disabled selected>No active employees found</option>`;
   }
 
+  const assignHeaderIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"/><rect x="3" y="14" width="12" height="6" rx="3"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></svg>`;
+  const folderIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+  const userIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><rect x="5" y="14" width="14" height="6" rx="3"/></svg>`;
+  const calIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+  const noteIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`;
+
   container.innerHTML = `
-    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
-      <div class="modal-content" style="background:white;border-radius:16px;padding:2rem;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,0.3);position:relative;z-index:10001;opacity:1;transform:none;" onclick="event.stopPropagation()">
-        <h2>🔗 Assign Asset to Employee</h2>
+    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(30,27,75,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
+      <div class="modal-content asset-neumorph-modal" onclick="event.stopPropagation()">
+        <div class="asset-modal-header">
+          <div class="asset-modal-icon-box" aria-hidden="true">
+            ${assignHeaderIcon}
+          </div>
+          <div class="asset-modal-vdivider" aria-hidden="true"></div>
+          <div class="asset-modal-title-wrap">
+            <h2 class="asset-modal-title">Assign Asset to Employee</h2>
+            <p class="asset-modal-subtitle">Select an available asset and assign it to a team member</p>
+          </div>
+        </div>
+
         <form id="assignAssetForm" onsubmit="event.preventDefault(); handleAssignAsset();">
-          <div class="form-group">
-            <label>Select Asset *</label>
-            <select id="assignFormAsset" required>
-              <option value="">Choose asset...</option>
-              ${assetOptions}
-            </select>
+          <div class="asset-section-panel">
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${folderIcon}</span> Select Asset *</label>
+              <select id="assignFormAsset" class="asset-pill-input asset-pill-select" required>
+                <option value="">Choose asset...</option>
+                ${assetOptions}
+              </select>
+            </div>
+            <div class="asset-field-group">
+              <label class="asset-field-label"><span class="asset-label-icon">${userIcon}</span> Assign To (Employee) *</label>
+              <select id="assignFormEmployee" class="asset-pill-input asset-pill-select" required>
+                <option value="">Choose employee...</option>
+                ${empOptions}
+              </select>
+            </div>
+            <div class="asset-field-group" style="margin-bottom:0;">
+              <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Assignment Date</label>
+              <input type="date" id="assignFormDate" class="asset-pill-input" value="${new Date().toISOString().split('T')[0]}">
+            </div>
           </div>
-          <div class="form-group">
-            <label>Assign To (Employee) *</label>
-            <select id="assignFormEmployee" required>
-              <option value="">Choose employee...</option>
-              ${empOptions}
-            </select>
+
+          <div class="asset-field-group">
+            <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Handover Notes</label>
+            <textarea id="assignFormNotes" class="asset-pill-textarea" rows="2" placeholder="Condition, reason, accessories provided, etc."></textarea>
           </div>
-          <div class="form-group">
-            <label>Assignment Date</label>
-            <input type="date" id="assignFormDate" value="${new Date().toISOString().split('T')[0]}">
-          </div>
-          <div class="form-group">
-            <label>Notes</label>
-            <textarea id="assignFormNotes" placeholder="Condition, reason, accessories provided, etc."></textarea>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn" style="background: var(--border);" onclick="closeAssetModal()">Cancel</button>
-            <button type="submit" id="assignAssetSubmitBtn" class="btn btn-primary">Assign Asset</button>
+          <div class="asset-modal-footer">
+            <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" id="assignAssetSubmitBtn" class="task-btn-submit">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Assign Asset</span>
+            </button>
           </div>
         </form>
       </div>
@@ -841,26 +927,49 @@ function openAddCategoryModal() {
   const container = document.getElementById('assetModalContainer');
   if (!container) return;
 
+  const catHeaderIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+  const noteIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`;
+
   container.innerHTML = `
-    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
-      <div class="modal-content" style="background:white;border-radius:16px;padding:2rem;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,0.3);position:relative;z-index:10001;opacity:1;transform:none;" onclick="event.stopPropagation()">
-        <h2>📂 Add Asset Category</h2>
+    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(30,27,75,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
+      <div class="modal-content asset-neumorph-modal" onclick="event.stopPropagation()">
+        <div class="asset-modal-header">
+          <div class="asset-modal-icon-box" aria-hidden="true">
+            ${catHeaderIcon}
+          </div>
+          <div class="asset-modal-vdivider" aria-hidden="true"></div>
+          <div class="asset-modal-title-wrap">
+            <h2 class="asset-modal-title">Add Asset Category</h2>
+            <p class="asset-modal-subtitle">Create a new classification for company assets</p>
+          </div>
+        </div>
+
         <form id="addCatForm" onsubmit="event.preventDefault(); handleAddCategory();">
-          <div class="form-group">
-            <label>Category Name *</label>
-            <input type="text" id="catFormName" placeholder="e.g. Projector" required autofocus>
+          <div class="asset-section-panel">
+            <div class="asset-grid-2">
+              <div class="asset-field-group">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Category Name *</label>
+                <input type="text" id="catFormName" class="asset-pill-input" placeholder="e.g. Projector" required autofocus>
+              </div>
+              <div class="asset-field-group">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon (Emoji)</label>
+                <input type="text" id="catFormIcon" class="asset-pill-input" placeholder="e.g. 📽️" maxlength="4">
+              </div>
+            </div>
+            <div class="asset-field-group" style="margin-bottom:0;">
+              <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Description</label>
+              <textarea id="catFormDesc" class="asset-pill-textarea" rows="2" placeholder="What kind of assets belong in this category?"></textarea>
+            </div>
           </div>
-          <div class="form-group">
-            <label>Icon (Emoji)</label>
-            <input type="text" id="catFormIcon" placeholder="e.g. 📽️" maxlength="4" style="width: 80px;">
-          </div>
-          <div class="form-group">
-            <label>Description</label>
-            <textarea id="catFormDesc" placeholder="What kind of assets belong in this category?"></textarea>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn" style="background: var(--border);" onclick="closeAssetModal()">Cancel</button>
-            <button type="submit" class="btn btn-primary">Add Category</button>
+          <div class="asset-modal-footer">
+            <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" class="task-btn-submit">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Add Category</span>
+            </button>
           </div>
         </form>
       </div>
@@ -875,26 +984,49 @@ function openEditCategoryModal(categoryId) {
   const container = document.getElementById('assetModalContainer');
   if (!container) return;
 
+  const catHeaderIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+  const noteIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`;
+
   container.innerHTML = `
-    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
-      <div class="modal-content" style="background:white;border-radius:16px;padding:2rem;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,0.3);position:relative;z-index:10001;opacity:1;transform:none;" onclick="event.stopPropagation()">
-        <h2>✏️ Edit Category — ${cat.name}</h2>
+    <div class="modal-overlay active" style="position:fixed;inset:0;background:rgba(30,27,75,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:10000;opacity:1;visibility:visible;padding:1rem;" onclick="closeAssetModal()">
+      <div class="modal-content asset-neumorph-modal" onclick="event.stopPropagation()">
+        <div class="asset-modal-header">
+          <div class="asset-modal-icon-box" aria-hidden="true">
+            ${catHeaderIcon}
+          </div>
+          <div class="asset-modal-vdivider" aria-hidden="true"></div>
+          <div class="asset-modal-title-wrap">
+            <h2 class="asset-modal-title">Edit Category — ${cat.name}</h2>
+            <p class="asset-modal-subtitle">Update category label, icon, and description</p>
+          </div>
+        </div>
+
         <form id="editCatForm" onsubmit="event.preventDefault(); handleEditCategory('${categoryId}');">
-          <div class="form-group">
-            <label>Category Name *</label>
-            <input type="text" id="catFormName" value="${cat.name}" required>
+          <div class="asset-section-panel">
+            <div class="asset-grid-2">
+              <div class="asset-field-group">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Category Name *</label>
+                <input type="text" id="catFormName" class="asset-pill-input" value="${cat.name}" required>
+              </div>
+              <div class="asset-field-group">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon (Emoji)</label>
+                <input type="text" id="catFormIcon" class="asset-pill-input" value="${cat.icon || ''}" maxlength="4">
+              </div>
+            </div>
+            <div class="asset-field-group" style="margin-bottom:0;">
+              <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Description</label>
+              <textarea id="catFormDesc" class="asset-pill-textarea" rows="2">${cat.description || ''}</textarea>
+            </div>
           </div>
-          <div class="form-group">
-            <label>Icon (Emoji)</label>
-            <input type="text" id="catFormIcon" value="${cat.icon || ''}" maxlength="4" style="width: 80px;">
-          </div>
-          <div class="form-group">
-            <label>Description</label>
-            <textarea id="catFormDesc">${cat.description || ''}</textarea>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn" style="background: var(--border);" onclick="closeAssetModal()">Cancel</button>
-            <button type="submit" class="btn btn-primary">Save Changes</button>
+          <div class="asset-modal-footer">
+            <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" class="task-btn-submit">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Save Changes</span>
+            </button>
           </div>
         </form>
       </div>

@@ -42,214 +42,105 @@ export default function AdminDashboardPage() {
   return (
     <>
           <div
-            className="card"
+            className="card dashboard-overview-hero"
             style={{
               background: 'linear-gradient(135deg, var(--primary-dark) 0%, var(--primary) 100%)',
               color: 'var(--white)',
               marginBottom: '1.5rem',
             }}
           >
-            <h2 style={{ fontSize: '1.45rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-              Techythrone Academy — Daily Attendance Overview
-            </h2>
-            <p style={{ opacity: 0.85, fontSize: '0.95rem' }} id="todayDateDisplay">
-              Loading today&apos;s date...
-            </p>
-          </div>
-
-          <div
-            className="card"
-            id="staffAttendanceCard"
-            style={{
-              marginBottom: '1.5rem',
-              background: '#FFFFFF',
-              border: '1.5px solid #E0E7FF',
-              borderRadius: '14px',
-              boxShadow: '0 4px 18px rgba(99, 102, 241, 0.08)',
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #4F46E5 0%, #6366F1 50%, #7C3AED 100%)',
-                color: '#FFFFFF',
-                padding: '1.25rem 1.5rem',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '1rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                <div
-                  style={{
-                    width: '46px',
-                    height: '46px',
-                    borderRadius: '12px',
-                    background: 'rgba(255,255,255,0.22)',
-                    backdropFilter: 'blur(4px)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '1.5rem',
-                  }}
-                >
-                  📸
-                </div>
-                <div>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      fontSize: '1.2rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <span>My Daily Attendance</span>
-                    <span
-                      id="staffRoleTierBadge"
-                      style={{
-                        fontSize: '0.72rem',
-                        padding: '3px 10px',
-                        borderRadius: '9999px',
-                        background: 'rgba(255,255,255,0.25)',
-                        fontWeight: 700,
-                        letterSpacing: '0.5px',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      STAFF
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.84rem', opacity: 0.9, marginTop: '3px' }}>
-                    Mark your daily check-in and check-out with live camera selfie verification and GPS geolocation.
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span
-                  className="badge"
-                  id="staffStatusBadge"
-                  style={{
-                    fontSize: '0.85rem',
-                    padding: '7px 16px',
-                    fontWeight: 700,
-                    borderRadius: '20px',
-                    background: '#FFFFFF',
-                    color: '#4F46E5',
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.1)',
-                  }}
-                >
-                  Checking status...
-                </span>
+            <div className="dashboard-overview-hero-main">
+              <h2 className="dashboard-overview-hero-title">
+                Techythrone Academy — Daily Attendance Overview
+              </h2>
+              <div className="dashboard-overview-hero-meta">
+                <span id="todayDateDisplay">Loading today&apos;s date...</span>
               </div>
             </div>
 
-            <div style={{ padding: '1.5rem' }}>
-              <div
+            <div className="dashboard-overview-status-panel">
+              <span className="dashboard-overview-status-label">My Attendance Status</span>
+              <span
+                className="badge dashboard-overview-status-badge"
+                id="staffStatusBadge"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: '1.25rem',
-                  marginBottom: '1.5rem',
+                  background: '#FFFFFF',
+                  color: '#4F46E5',
                 }}
               >
-                <div
-                  style={{
-                    padding: '1.1rem',
-                    borderRadius: '10px',
-                    background: '#F9FAFB',
-                    border: '1px solid #E5E7EB',
-                    borderLeft: '5px solid #4F46E5',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: '0.75rem',
-                        color: '#6B7280',
-                        textTransform: 'uppercase',
-                        fontWeight: 700,
-                        letterSpacing: '0.5px',
-                      }}
-                    >
-                      Today&apos;s Check-In
-                    </span>
-                    <span style={{ fontSize: '1.1rem' }}>📥</span>
+                Checking status...
+              </span>
+            </div>
+          </div>
+
+          <div
+            className="card dashboard-staff-attendance-card"
+            id="staffAttendanceCard"
+            style={{
+              marginBottom: '1.5rem',
+            }}
+          >
+            <div className="dashboard-staff-attendance-body">
+              <div className="dashboard-staff-metrics-grid">
+                <div className="dashboard-staff-metric-tile">
+                  <div className="dashboard-staff-metric-head">
+                    <span className="dashboard-staff-metric-label">Today&apos;s Check-In</span>
+                    <span className="dashboard-staff-metric-icon metric-checkin" aria-hidden="true">📥</span>
                   </div>
-                  <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827', marginTop: '6px' }} id="staffCheckInTimeDisplay">
+                  <div
+                    className="dashboard-staff-metric-value"
+                    id="staffCheckInTimeDisplay"
+                  >
                     --:--
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#6B7280', marginTop: '4px' }} id="staffCheckInLocationDisplay">
+                  <div
+                    className="dashboard-staff-metric-sub"
+                    id="staffCheckInLocationDisplay"
+                  >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>📍 Not checked in</span>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '1.1rem',
-                    borderRadius: '10px',
-                    background: '#F9FAFB',
-                    border: '1px solid #E5E7EB',
-                    borderLeft: '5px solid #10B981',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: '0.75rem',
-                        color: '#6B7280',
-                        textTransform: 'uppercase',
-                        fontWeight: 700,
-                        letterSpacing: '0.5px',
-                      }}
-                    >
-                      Today&apos;s Check-Out
-                    </span>
-                    <span style={{ fontSize: '1.1rem' }}>📤</span>
+                <div className="dashboard-staff-metric-tile">
+                  <div className="dashboard-staff-metric-head">
+                    <span className="dashboard-staff-metric-label">Today&apos;s Check-Out</span>
+                    <span className="dashboard-staff-metric-icon metric-checkout" aria-hidden="true">📤</span>
                   </div>
-                  <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827', marginTop: '6px' }} id="staffCheckOutTimeDisplay">
+                  <div
+                    className="dashboard-staff-metric-value"
+                    id="staffCheckOutTimeDisplay"
+                  >
                     --:--
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#6B7280', marginTop: '4px' }} id="staffCheckOutLocationDisplay">
+                  <div
+                    className="dashboard-staff-metric-sub"
+                    id="staffCheckOutLocationDisplay"
+                  >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>📍 Not checked out</span>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '1.1rem',
-                    borderRadius: '10px',
-                    background: '#F9FAFB',
-                    border: '1px solid #E5E7EB',
-                    borderLeft: '5px solid #F59E0B',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: '0.75rem',
-                        color: '#6B7280',
-                        textTransform: 'uppercase',
-                        fontWeight: 700,
-                        letterSpacing: '0.5px',
-                      }}
-                    >
-                      Working Hours
-                    </span>
-                    <span style={{ fontSize: '1.1rem' }}>⏱️</span>
+                <div className="dashboard-staff-metric-tile">
+                  <div className="dashboard-staff-metric-head">
+                    <span className="dashboard-staff-metric-label">Working Hours</span>
+                    <span className="dashboard-staff-metric-icon metric-hours" aria-hidden="true">⏱️</span>
                   </div>
-                  <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827', marginTop: '6px' }} id="staffWorkHoursDisplay">
+                  <div
+                    className="dashboard-staff-metric-value"
+                    id="staffWorkHoursDisplay"
+                  >
                     --
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#6B7280', marginTop: '4px' }} id="staffWorkStatusDisplay">
+                  <div
+                    className="dashboard-staff-metric-sub"
+                    id="staffWorkStatusDisplay"
+                  >
                     Regular shift: 09:00 AM - 06:00 PM
                   </div>
                 </div>
               </div>
+
+              <div id="staffAttendanceMsg" style={{ fontSize: '0.84rem', color: '#4B5563', marginBottom: '0.75rem' }}></div>
 
               <div
                 id="staffActionContainer"
@@ -258,8 +149,8 @@ export default function AdminDashboardPage() {
                   gap: '1rem',
                   alignItems: 'center',
                   flexWrap: 'wrap',
-                  paddingTop: '0.5rem',
-                  borderTop: '1px dashed #E5E7EB',
+                  paddingTop: '0.85rem',
+                  borderTop: '1px solid #F1F5F9',
                 }}
               >
                 <button
