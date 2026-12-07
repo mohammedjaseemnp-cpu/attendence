@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { CheckCircle2, MessageSquare, Rocket } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const STUDENT_TASKS_SCRIPTS = [
@@ -82,7 +83,9 @@ export default function StudentTasksPage() {
       if (list.length === 0) {
         container.innerHTML = `
           <div style="grid-column: 1 / -1; text-align: center; padding: 3rem; background: white; border-radius: 12px; box-shadow: var(--shadow);">
-            <div style="font-size: 2rem; margin-bottom: 0.5rem;">🎉</div>
+            <div style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 14px; background: #F5F3FF; color: #6D28D9; margin-bottom: 0.75rem;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </div>
             <div style="font-size: 1.05rem; font-weight: 700; color: #1F2937;">No tasks found</div>
             <div style="font-size: 0.85rem; color: #6B7280; margin-top: 4px;">You have no tasks matching this filter.</div>
           </div>
@@ -91,6 +94,13 @@ export default function StudentTasksPage() {
       }
 
       const esc = typeof w.escapeHtml === 'function' ? w.escapeHtml : (s: any) => String(s || '');
+      const iconFlame = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>';
+      const iconZap = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+      const iconWarn = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+      const iconFile = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+      const iconMsg = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+      const iconPlay = '<svg class="ui-icon-inline" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
+      const iconEdit = '<svg class="ui-icon-inline" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
 
       container.innerHTML = list
         .map((t) => {
@@ -107,9 +117,9 @@ export default function StudentTasksPage() {
 
           let pBadge = '<span class="badge" style="background:#E0E7FF;color:#3730A3;">Medium</span>';
           if (t.priority === 'urgent')
-            pBadge = '<span class="badge" style="background:#FEE2E2;color:#991B1B;">🔥 Urgent</span>';
+            pBadge = `<span class="badge" style="background:#FEE2E2;color:#991B1B;display:inline-flex;align-items:center;">${iconFlame}Urgent</span>`;
           else if (t.priority === 'high')
-            pBadge = '<span class="badge" style="background:#FFEDD5;color:#C2410C;">⚡ High</span>';
+            pBadge = `<span class="badge" style="background:#FFEDD5;color:#C2410C;display:inline-flex;align-items:center;">${iconZap}High</span>`;
           else if (t.priority === 'low')
             pBadge = '<span class="badge" style="background:#F3F4F6;color:#4B5563;">Low</span>';
 
@@ -140,7 +150,7 @@ export default function StudentTasksPage() {
                   </div>
                   <div class="task-card-meta-row">
                     <span style="color: #6B7280;">Due Date:</span>
-                    <strong style="color: ${isOverdue ? '#DC2626' : '#1F2937'};">${t.dueDate || '—'} ${isOverdue ? '⚠️ Overdue' : ''}</strong>
+                    <strong style="color: ${isOverdue ? '#DC2626' : '#1F2937'}; display:inline-flex; align-items:center; gap:4px;">${t.dueDate || '—'} ${isOverdue ? `${iconWarn}Overdue` : ''}</strong>
                   </div>
                   <div class="task-card-meta-row" style="margin-top: 6px;">
                     <span style="color: #6B7280;">Status:</span>
@@ -160,7 +170,7 @@ export default function StudentTasksPage() {
                   t.completionNotes
                     ? `
                   <div style="background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 6px; padding: 6px 10px; font-size: 0.78rem; color: #166534; margin-bottom: 8px; white-space: pre-line;">
-                    <strong>📝 Daily Progress Report:</strong>\n${esc(t.completionNotes)}
+                    <strong style="display:inline-flex;align-items:center;">${iconFile}Daily Progress Report:</strong>\n${esc(t.completionNotes)}
                   </div>
                 `
                     : ''
@@ -170,7 +180,7 @@ export default function StudentTasksPage() {
                   t.adminReply
                     ? `
                   <div style="background: #EEF2FF; border: 1px solid #C7D2FE; border-radius: 6px; padding: 6px 10px; font-size: 0.78rem; color: #3730A3; margin-bottom: 10px;">
-                    <strong>💬 Supervisor Reply:</strong> ${esc(t.adminReply)}
+                    <strong style="display:inline-flex;align-items:center;">${iconMsg}Supervisor Reply:</strong> ${esc(t.adminReply)}
                   </div>
                 `
                     : ''
@@ -180,14 +190,14 @@ export default function StudentTasksPage() {
                   ${
                     (t.status || 'pending').toLowerCase() === 'pending'
                       ? `
-                    <button class="btn btn-secondary" style="flex: 0 0 auto; padding: 8px 12px;" onclick="quickStartStudentTask('${t.taskId}')" title="Start working on this task">
-                      🚀 Start
+                    <button class="btn btn-secondary" style="flex: 0 0 auto; padding: 8px 12px; display:inline-flex; align-items:center;" onclick="quickStartStudentTask('${t.taskId}')" title="Start working on this task">
+                      ${iconPlay}Start
                     </button>
                   `
                       : ''
                   }
-                  <button class="btn btn-primary" style="flex: 1; justify-content: center;" onclick="openStudentTaskModal('${t.taskId}')">
-                    ✏️ Update Progress & Daily Report
+                  <button class="btn btn-primary" style="flex: 1; display:inline-flex; align-items:center; justify-content: center;" onclick="openStudentTaskModal('${t.taskId}')">
+                    ${iconEdit}Update Progress &amp; Daily Report
                   </button>
                 </div>
               </div>
@@ -339,7 +349,7 @@ export default function StudentTasksPage() {
 
           renderMyTaskStats();
           renderMyTasksGrid();
-          w.showToast?.('🎉 Progress & daily report submitted!', 'success');
+          w.showToast?.('Progress & daily report submitted!', 'success');
           w.closeStudentTaskModal();
         } else {
           w.showToast?.((res && res.message) || 'Failed to update progress.', 'error');
@@ -383,7 +393,7 @@ export default function StudentTasksPage() {
           } catch (_) {}
           renderMyTaskStats();
           renderMyTasksGrid();
-          w.showToast?.('🚀 Task marked In Progress!', 'success');
+          w.showToast?.('Task marked In Progress!', 'success');
         } else {
           w.showToast?.((res && res.message) || 'Could not start task.', 'error');
         }
@@ -479,7 +489,7 @@ export default function StudentTasksPage() {
             <input
               type="text"
               id="myTaskSearchInput"
-              placeholder="🔍 Search my tasks..."
+              placeholder="Search my tasks..."
               onInput={() => (window as any).renderMyTasksGrid?.()}
               style={{
                 padding: '8px 12px',
@@ -493,13 +503,16 @@ export default function StudentTasksPage() {
 
           <div id="myTasksGrid" className="tasks-grid">
             <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', color: '#6B7280' }}>
-              ⏳ Loading your tasks...
+              Loading your tasks...
             </div>
           </div>
 
       <div className="modal-overlay" id="studentTaskModal" style={{ display: 'none' }}>
         <div className="modal-content">
-          <h2>🚀 Update Task Progress &amp; Deliverables</h2>
+          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <Rocket size={20} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+            Update Task Progress &amp; Deliverables
+          </h2>
 
           <div
             style={{
@@ -536,8 +549,8 @@ export default function StudentTasksPage() {
               marginBottom: '1rem',
             }}
           >
-            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#3730A3', textTransform: 'uppercase', marginBottom: '2px' }}>
-              💬 Supervisor Reply
+            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#3730A3', textTransform: 'uppercase', marginBottom: '2px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <MessageSquare size={13} strokeWidth={2.2} aria-hidden="true" /> Supervisor Reply
             </div>
             <div id="modalAdminReplyText" style={{ fontSize: '0.88rem', color: '#1E1B4B', fontWeight: 600 }}></div>
           </div>
@@ -559,9 +572,12 @@ export default function StudentTasksPage() {
                     fontWeight: 600,
                     borderRadius: '6px',
                     cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
                   }}
                 >
-                  ✅ Mark Completed (100%)
+                  <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" /> Mark Completed (100%)
                 </button>
                 <strong id="modalProgressVal" style={{ color: 'var(--primary)', fontSize: '1.05rem' }}>
                   0%

@@ -40,8 +40,89 @@ async function initBackendConfigPage() {
     headerUserEl.textContent = session.userName || 'Super Admin';
   }
 
-  await refreshBackendStatus();
+  await Promise.all([refreshBackendStatus(), loadCodeGsSource()]);
 }
+
+let cachedCodeGsSource = '';
+
+async function loadCodeGsSource() {
+  const badge = document.getElementById('codeGsLineCountBadge');
+  const textarea = document.getElementById('codeGsTextarea');
+  try {
+    const res = await fetch('/api/backend-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'getCodeGs' })
+    });
+    const json = await res.json();
+    if (json && json.success && json.data && json.data.code) {
+      cachedCodeGsSource = json.data.code;
+      if (textarea) textarea.value = cachedCodeGsSource;
+      if (badge) badge.textContent = `${json.data.lineCount || cachedCodeGsSource.split('\n').length} Lines • Ready`;
+    } else {
+      if (badge) badge.textContent = 'Unavailable';
+    }
+  } catch (err) {
+    console.warn('Could not load Code.gs source:', err);
+    if (badge) badge.textContent = 'Error loading script';
+  }
+}
+
+function handleToggleCodeGsViewer() {
+  const container = document.getElementById('codeGsViewerContainer');
+  const btn = document.getElementById('toggleCodeGsBtn');
+  if (!container) return;
+  const isHidden = container.style.display === 'none';
+  container.style.display = isHidden ? 'block' : 'none';
+  if (btn) btn.textContent = isHidden ? 'Hide Code' : 'Show Code';
+}
+
+async function handleCopyCodeGs() {
+  if (!cachedCodeGsSource) {
+    await loadCodeGsSource();
+  }
+  if (!cachedCodeGsSource) {
+    showToast('Code.gs source not loaded yet.', 'error');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(cachedCodeGsSource);
+    showToast('Full Code.gs script copied to clipboard!', 'success');
+  } catch (_) {
+    const textarea = document.getElementById('codeGsTextarea');
+    const container = document.getElementById('codeGsViewerContainer');
+    if (container) container.style.display = 'block';
+    if (textarea) {
+      textarea.select();
+      document.execCommand('copy');
+      showToast('Full Code.gs script copied to clipboard!', 'success');
+    }
+  }
+}
+
+async function handleDownloadCodeGs() {
+  if (!cachedCodeGsSource) {
+    await loadCodeGsSource();
+  }
+  if (!cachedCodeGsSource) {
+    showToast('Code.gs source not loaded yet.', 'error');
+    return;
+  }
+  const blob = new Blob([cachedCodeGsSource], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Code.gs';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Downloaded Code.gs!', 'success');
+}
+
+window.handleToggleCodeGsViewer = handleToggleCodeGsViewer;
+window.handleCopyCodeGs = handleCopyCodeGs;
+window.handleDownloadCodeGs = handleDownloadCodeGs;
 
 async function refreshBackendStatus() {
   const healthPill = document.getElementById('liveHealthPill');
@@ -55,7 +136,7 @@ async function refreshBackendStatus() {
     const res = await getBackendConfigStatus();
     if (!res || !res.success || !res.data) {
       const errMsg = (res && res.message) || 'Could not load backend status.';
-      if (healthPill) healthPill.textContent = '🔴 Status Error';
+      if (healthPill) healthPill.innerHTML = '<span class="ui-icon-dot" style="background:#EF4444;"></span> Status Error';
       if (modeHint) modeHint.textContent = errMsg;
       if (modeBadge) modeBadge.textContent = 'Auth Required';
       if (idBox) idBox.textContent = '—';
@@ -98,10 +179,10 @@ async function refreshBackendStatus() {
 
     if (healthPill) {
       if (d.health && d.health.connected) {
-        healthPill.textContent = `🟢 Connected (${d.health.latencyMs} ms)`;
+        healthPill.innerHTML = `<span class="ui-icon-dot" style="background:#10B981;"></span> Connected (${d.health.latencyMs} ms)`;
         healthPill.style.background = 'rgba(16, 185, 129, 0.28)';
       } else {
-        healthPill.textContent = `🔴 Offline / Error`;
+        healthPill.innerHTML = '<span class="ui-icon-dot" style="background:#EF4444;"></span> Offline / Error';
         healthPill.style.background = 'rgba(239, 68, 68, 0.35)';
       }
     }
@@ -109,7 +190,7 @@ async function refreshBackendStatus() {
     renderBackendHistory(d.history || []);
   } catch (err) {
     console.error('Error loading backend config:', err);
-    if (healthPill) healthPill.textContent = '🔴 Connection Error';
+    if (healthPill) healthPill.innerHTML = '<span class="ui-icon-dot" style="background:#EF4444;"></span> Connection Error';
   }
 }
 
@@ -144,8 +225,8 @@ function renderBackendHistory(history) {
         </td>
         <td style="font-size: 0.84rem; color: #6B7280;">${switchedAt}</td>
         <td style="text-align: center;">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="restoreHistoryBackend('${safeUrl}', '${label.replace(/'/g, "\\'")}')" style="padding: 4px 12px; font-size: 0.8rem;">
-            ↩️ Restore
+          <button type="button" class="btn btn-secondary btn-sm" onclick="restoreHistoryBackend('${safeUrl}', '${label.replace(/'/g, "\\'")}')" style="padding: 4px 12px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px;">
+            ${typeof lucideIcon === 'function' ? lucideIcon('rotate-ccw', 13) : ''} Restore
           </button>
         </td>
       </tr>
@@ -165,7 +246,7 @@ async function handleTestConnectionClick() {
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Testing...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Testing...`;
   }
   if (resultBox) {
     resultBox.className = 'test-result-box';
@@ -179,7 +260,7 @@ async function handleTestConnectionClick() {
         resultBox.className = 'test-result-box ok';
         resultBox.style.display = 'block';
         resultBox.innerHTML = `
-          <strong>✅ Connection Verified (${res.data?.latencyMs || 0} ms)</strong><br>
+          <strong class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Connection Verified (${res.data?.latencyMs || 0} ms)</strong><br>
           <span>${escapeHtml(res.message || 'Endpoint responded cleanly.')}</span><br>
           <span style="font-size: 0.78rem; font-family: monospace;">ID: ${escapeHtml(res.data?.deploymentId || '')}</span>
         `;
@@ -187,7 +268,7 @@ async function handleTestConnectionClick() {
         resultBox.className = 'test-result-box err';
         resultBox.style.display = 'block';
         resultBox.innerHTML = `
-          <strong>❌ Connection Failed</strong><br>
+          <strong class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('x-circle', 15) : ''} Connection Failed</strong><br>
           <span>${escapeHtml((res && res.message) || 'Could not reach endpoint.')}</span>
         `;
       }
@@ -201,7 +282,7 @@ async function handleTestConnectionClick() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🔍 Test Connection';
+      btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('search', 14) : ''} Test Connection`;
     }
   }
 }
@@ -227,19 +308,19 @@ async function handleSaveBackendForm(e) {
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Verifying & Switching...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Verifying &amp; Switching...`;
   }
 
   try {
     const res = await saveBackendConfigRemote(norm.url, label || 'Custom Apps Script Deployment', false);
     if (res && res.success) {
-      showToast('🚀 ' + (res.message || 'Backend switched successfully!'), 'success');
+      showToast(res.message || 'Backend switched successfully!', 'success');
       document.getElementById('newBackendInput').value = '';
       document.getElementById('newBackendLabel').value = '';
       if (resultBox) {
         resultBox.className = 'test-result-box ok';
         resultBox.style.display = 'block';
-        resultBox.textContent = '✅ Active backend switched! All requests now route to ' + norm.deploymentId;
+        resultBox.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Active backend switched! All requests now route to ${escapeHtml(norm.deploymentId)}</span>`;
       }
       await refreshBackendStatus();
     } else {
@@ -247,7 +328,7 @@ async function handleSaveBackendForm(e) {
       if (resultBox) {
         resultBox.className = 'test-result-box err';
         resultBox.style.display = 'block';
-        resultBox.textContent = '❌ ' + ((res && res.message) || 'Could not switch backend.');
+        resultBox.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('x-circle', 15) : ''} ${escapeHtml((res && res.message) || 'Could not switch backend.')}</span>`;
       }
     }
   } catch (err) {
@@ -255,7 +336,7 @@ async function handleSaveBackendForm(e) {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🚀 Save & Switch Backend';
+      btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('rocket', 14) : ''} Save &amp; Switch Backend`;
     }
   }
 }
@@ -271,7 +352,7 @@ async function handleResetBackendClick() {
   try {
     const res = await resetBackendConfigRemote();
     if (res && res.success) {
-      showToast('🔄 ' + (res.message || 'Restored default backend!'), 'success');
+      showToast(res.message || 'Restored default backend!', 'success');
       const resultBox = document.getElementById('testResultBox');
       if (resultBox) resultBox.style.display = 'none';
       await refreshBackendStatus();
@@ -292,7 +373,7 @@ async function restoreHistoryBackend(url, label) {
   showToast('Restoring previous backend...', 'info');
   const res = await saveBackendConfigRemote(url, label, false);
   if (res && res.success) {
-    showToast('↩️ Previous backend restored successfully!', 'success');
+    showToast('Previous backend restored successfully!', 'success');
     await refreshBackendStatus();
   } else {
     showToast((res && res.message) || 'Could not restore previous backend.', 'error');

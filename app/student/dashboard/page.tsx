@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { MapPin } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const STUDENT_SCRIPTS = [
@@ -33,7 +34,7 @@ export default function StudentDashboardPage() {
             }}
           >
             <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-              Welcome back, <span id="userName">Student</span>! 👋
+              Welcome back, <span id="userName">Student</span>
             </h2>
             <p style={{ opacity: 0.85, fontSize: '0.95rem' }} id="todayDateDisplay">
               Loading today&apos;s date...
@@ -90,7 +91,7 @@ export default function StudentDashboardPage() {
                     id="studentCheckInLocationDisplay"
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      📍 Not checked in yet
+                      <MapPin size={13} strokeWidth={2.2} aria-hidden="true" /> Not checked in yet
                     </span>
                   </div>
                 </div>
@@ -128,7 +129,7 @@ export default function StudentDashboardPage() {
                     id="studentCheckOutLocationDisplay"
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      📍 Not checked out yet
+                      <MapPin size={13} strokeWidth={2.2} aria-hidden="true" /> Not checked out yet
                     </span>
                   </div>
                 </div>

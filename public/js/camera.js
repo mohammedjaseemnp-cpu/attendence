@@ -133,7 +133,8 @@ async function openCameraModal(options = {}) {
       return btn;
     };
 
-    const captureBtn = createButton('📸  Capture', '#7C3AED');
+    const captureBtn = createButton('Capture', '#7C3AED');
+    captureBtn.innerHTML = `<span class="ui-icon-inline" style="justify-content:center;">${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Capture</span>`;
     captureBtn.style.width = '100%';
 
     const retakeBtn = createButton('Retake', '#6B7280');
@@ -204,8 +205,8 @@ async function openCameraModal(options = {}) {
 
       if (isFetchingLocation && activeLocPromise && typeof activeLocPromise.then === 'function') {
         confirmBtn.disabled = true;
-        const origLabel = confirmBtn.textContent;
-        confirmBtn.textContent = '⏳ Fetching location...';
+        const origHtml = confirmBtn.innerHTML;
+        confirmBtn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Fetching location...</span>`;
         try {
           const waitedLoc = await activeLocPromise;
           if (waitedLoc) {
@@ -213,7 +214,7 @@ async function openCameraModal(options = {}) {
           }
         } catch (_) {}
         confirmBtn.disabled = false;
-        confirmBtn.textContent = origLabel;
+        confirmBtn.innerHTML = origHtml;
       }
 
       if (isCancelled) return;
@@ -242,7 +243,7 @@ async function openCameraModal(options = {}) {
       font-size: 12.5px; line-height: 1.45; display: block;
       background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3;
     `;
-    locBar.innerHTML = '⏳ <strong>Fetching location...</strong> Requesting current position from browser Geolocation API...';
+    locBar.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} <strong>Fetching location...</strong></span> Requesting current position from browser Geolocation API...`;
 
     const bindLocPromise = (p) => {
       if (!p || typeof p.then !== 'function') return;
@@ -255,7 +256,7 @@ async function openCameraModal(options = {}) {
       locBar.style.background = '#EEF2FF';
       locBar.style.borderColor = '#C7D2FE';
       locBar.style.color = '#3730A3';
-      locBar.innerHTML = '⏳ <strong>Fetching location...</strong> Requesting current position from browser Geolocation API...';
+      locBar.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} <strong>Fetching location...</strong></span> Requesting current position from browser Geolocation API...`;
 
       const renderLocState = (loc) => {
         if (isCancelled) return;
@@ -285,8 +286,8 @@ async function openCameraModal(options = {}) {
           locBar.style.color = '#065F46';
           locBar.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span><strong>📍 Browser Location Fetched (${accText})</strong> <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;font-weight:600;margin-left:4px;">Map ↗</a></span>
-              <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid #10B981;color:#065F46;padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">🔄 Retry Location</button>
+              <span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 14) : ''} <strong>Browser Location Fetched (${accText})</strong> <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;font-weight:600;margin-left:4px;">Map ↗</a></span>
+              <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid #10B981;color:#065F46;padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 12) : ''} Retry Location</button>
             </div>
             <div style="margin-top:4px;font-size:12px;">
               <div><strong>Coordinates:</strong> ${latNum.toFixed(6)}, ${lngNum.toFixed(6)} • <strong>Accuracy:</strong> ${accText} • <strong>Time:</strong> ${esc(tsFormatted)}</div>
@@ -303,8 +304,8 @@ async function openCameraModal(options = {}) {
           locBar.style.color = '#991B1B';
           locBar.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span><strong>⚠️ Location Fetch Failed</strong></span>
-              <button type="button" id="camLocRetryBtn" style="background:#DC2626;border:1px solid #B91C1C;color:#FFFFFF;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;">🔄 Retry Location</button>
+              <span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 14) : ''} <strong>Location Fetch Failed</strong></span>
+              <button type="button" id="camLocRetryBtn" style="background:#DC2626;border:1px solid #B91C1C;color:#FFFFFF;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 12) : ''} Retry Location</button>
             </div>
             <div style="margin-top:4px;font-size:12px;">${errReason}</div>
           `;

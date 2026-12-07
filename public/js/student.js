@@ -175,7 +175,10 @@ async function initStudentDashboard() {
       btn.href = '/admin/dashboard';
       btn.className = 'btn btn-primary btn-sm';
       btn.style.marginRight = '12px';
-      btn.innerHTML = '🛡️ Switch to Admin Dashboard';
+      btn.style.display = 'inline-flex';
+      btn.style.alignItems = 'center';
+      btn.style.gap = '6px';
+      btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('shield', 14) : ''} Switch to Admin Dashboard`;
       headerRight.insertBefore(btn, headerRight.firstChild);
     }
   }
@@ -226,11 +229,11 @@ async function refreshTodayStatus(userId) {
       }
       if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
       if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
-      if (checkInLocEl) checkInLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked in yet</span>';
-      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked out yet</span>';
+      if (checkInLocEl) checkInLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked in yet</span>`;
+      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked out yet</span>`;
       if (checkInBtn) {
         checkInBtn.style.display = 'inline-flex';
-        checkInBtn.innerHTML = '<span>📸</span> Check In';
+        checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In`;
       }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
       if (noticeEl) noticeEl.style.display = 'none';
@@ -256,9 +259,9 @@ async function refreshTodayStatus(userId) {
               errorMessage: att.checkInErrorMessage
             })
           : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${badgeHtml}</div>`;
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${badgeHtml}</div>`;
       }
-      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Pending check-out</span>';
+      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Pending check-out</span>`;
       if (checkInBtn) checkInBtn.style.display = 'none';
       if (checkOutBtn) checkOutBtn.style.display = 'inline-flex';
       if (noticeEl) noticeEl.style.display = 'none';
@@ -286,7 +289,7 @@ async function refreshTodayStatus(userId) {
               errorMessage: att.checkInErrorMessage
             })
           : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${inBadgeHtml}</div>`;
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(addr.length > 35 ? addr.slice(0, 35) + '...' : addr)}</span>${inBadgeHtml}</div>`;
       }
       if (checkOutLocEl) {
         const outAddr = att.checkOutAddress || (att.checkOutLat ? `${Number(att.checkOutLat).toFixed(5)}, ${Number(att.checkOutLng).toFixed(5)}` : 'Location recorded');
@@ -300,24 +303,24 @@ async function refreshTodayStatus(userId) {
               errorMessage: att.checkOutErrorMessage
             })
           : '';
-        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">📍 ${escapeHtml(outAddr.length > 35 ? outAddr.slice(0, 35) + '...' : outAddr)}</span>${outBadgeHtml}</div>`;
+        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(outAddr.length > 35 ? outAddr.slice(0, 35) + '...' : outAddr)}</span>${outBadgeHtml}</div>`;
       }
       if (multiAllowed) {
         if (checkInBtn) {
           checkInBtn.style.display = 'inline-flex';
-          checkInBtn.innerHTML = '<span>📸</span> Check In Again (New Session)';
+          checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Again (New Session)`;
         }
         if (checkOutBtn) checkOutBtn.style.display = 'none';
         if (noticeEl) {
           noticeEl.style.display = 'block';
-          noticeEl.innerHTML = `🔄 Session #${sessionNum} completed. Multiple daily logins enabled — you can check in again for a new session.`;
+          noticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 14) : ''} Session #${sessionNum} completed. Multiple daily logins enabled — you can check in again for a new session.</span>`;
         }
       } else {
         if (checkInBtn) checkInBtn.style.display = 'none';
         if (checkOutBtn) checkOutBtn.style.display = 'none';
         if (noticeEl) {
           noticeEl.style.display = 'block';
-          noticeEl.innerHTML = '✅ You have completed attendance for today.';
+          noticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} You have completed attendance for today.</span>`;
         }
       }
     }
@@ -435,9 +438,9 @@ function showStudentLocationErrorWithRetry(errorMessage, retryActionName) {
   const retryHandler = retryActionName === 'checkOut' ? 'handleCheckOut()' : 'handleCheckIn()';
   banner.innerHTML = `
     <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
-      <span style="font-size:0.84rem;font-weight:600;">⚠️ ${safeMsg}</span>
-      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;">
-        🔄 Retry Location
+      <span class="ui-icon-inline" style="font-size:0.84rem;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 15) : ''} ${safeMsg}</span>
+      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
+        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} Retry Location
       </button>
     </div>
   `;
@@ -454,10 +457,10 @@ async function handleCheckIn() {
   if (!session) return;
 
   const btn = document.getElementById('checkInBtn');
-  const originalBtnHtml = btn ? btn.innerHTML : '<span>📸</span> Check In Now';
+  const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Fetching location...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
   }
   clearStudentLocationErrorBanner();
 
@@ -529,7 +532,7 @@ async function handleCheckIn() {
 
     if (result.success) {
       clearStudentLocationErrorBanner();
-      showToast('🎉 Check-in recorded successfully!', 'success');
+      showToast('Check-in recorded successfully!', 'success');
       if (result.data) {
         const inTimeEl = document.getElementById('checkInTimeDisplay');
         if (inTimeEl && result.data.checkInTime) {
@@ -570,10 +573,10 @@ async function handleCheckOut() {
   if (!session) return;
 
   const btn = document.getElementById('checkOutBtn');
-  const originalBtnHtml = btn ? btn.innerHTML : '<span>👋</span> Check Out Now';
+  const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Fetching location...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
   }
   clearStudentLocationErrorBanner();
 
@@ -645,7 +648,7 @@ async function handleCheckOut() {
 
     if (result.success) {
       clearStudentLocationErrorBanner();
-      showToast('👋 Check-out recorded successfully! Have a great evening!', 'success');
+      showToast('Check-out recorded successfully! Have a great evening!', 'success');
       if (result.data) {
         const outTimeEl = document.getElementById('checkOutTimeDisplay');
         if (outTimeEl && result.data.checkOutTime) {
@@ -991,7 +994,7 @@ function renderAttendanceTable(records, approvedLeaves = [], recordMap = {}) {
     let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
     if (r.checkInPhotoUrl) {
       inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'Check-In Verification (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${escapeHtml(r.checkInAddress || '')}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.82rem;">
-        <span style="font-size:1rem;">📸</span> View Photo
+        ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
       </button>`;
     }
 
@@ -1050,8 +1053,8 @@ function renderAttendanceTable(records, approvedLeaves = [], recordMap = {}) {
     if (r.checkInLat && r.checkInLng) {
       inLoc = `<div>
         <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-        <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:3px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
-          📍 View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+        <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
         </a>
         ${formatStudentLocBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}
       </div>`;
@@ -1063,7 +1066,7 @@ function renderAttendanceTable(records, approvedLeaves = [], recordMap = {}) {
     let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
     if (r.checkOutPhotoUrl) {
       outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'Check-Out Verification (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${escapeHtml(safeOutAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.82rem;">
-        <span style="font-size:1rem;">📸</span> View Photo
+        ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
       </button>`;
     }
 
@@ -1072,8 +1075,8 @@ function renderAttendanceTable(records, approvedLeaves = [], recordMap = {}) {
     if (r.checkOutLat && r.checkOutLng) {
       outLoc = `<div>
         <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-        <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge" style="display:inline-flex; align-items:center; gap:3px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
-          📍 View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+        <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
         </a>
         ${formatStudentLocBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}
       </div>`;
@@ -1230,20 +1233,32 @@ async function initProfilePage() {
       avatar.textContent = initials;
     }
 
-    // Load student's assigned company assets
+    // Load student's assigned company assets (fetch live from backend + fallback to localStorage)
     const assetsContainer = document.getElementById('studentAssetsList');
     if (assetsContainer) {
       try {
-        const assignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
-        const assets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
-        const categories = JSON.parse(localStorage.getItem('techy_asset_categories') || '[]');
+        const [asgnRes, assetsRes, catsRes] = await Promise.all([
+          typeof getAssetAssignments === 'function' ? getAssetAssignments(session.userId).catch(() => null) : Promise.resolve(null),
+          typeof getAssets === 'function' ? getAssets().catch(() => null) : Promise.resolve(null),
+          typeof getAssetCategories === 'function' ? getAssetCategories().catch(() => null) : Promise.resolve(null)
+        ]);
 
-        const myAssignments = assignments.filter(a => a.empId === session.userId && a.status === 'active');
+        const assignments = (asgnRes && asgnRes.success && Array.isArray(asgnRes.data))
+          ? asgnRes.data
+          : JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+        const assets = (assetsRes && assetsRes.success && Array.isArray(assetsRes.data))
+          ? assetsRes.data
+          : JSON.parse(localStorage.getItem('techy_assets') || '[]');
+        const categories = (catsRes && catsRes.success && Array.isArray(catsRes.data))
+          ? catsRes.data
+          : JSON.parse(localStorage.getItem('techy_asset_categories') || '[]');
+
+        const myAssignments = assignments.filter(a => String(a.empId) === String(session.userId) && String(a.status || '').toLowerCase() === 'active');
         if (myAssignments.length > 0) {
           assetsContainer.innerHTML = myAssignments.map(asgn => {
             const asset = assets.find(a => a.assetId === asgn.assetId);
             const cat = asset ? categories.find(c => c.categoryId === asset.categoryId) : null;
-            const icon = cat ? (cat.icon || '📦') : '📦';
+            const iconKey = cat ? (cat.icon || 'package') : 'package';
             const catName = escapeHtml(cat ? cat.name : 'Asset');
             const assetName = escapeHtml(asset ? asset.name : asgn.assetId);
             const details = escapeHtml((asset && (asset.brand || asset.model)) ? `${asset.brand || ''} ${asset.model || ''}`.trim() : '');
@@ -1252,7 +1267,7 @@ async function initProfilePage() {
 
             return `
               <div style="background: var(--off-white); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: flex; gap: 12px; align-items: flex-start;">
-                <div style="font-size: 2rem; line-height: 1;">${icon}</div>
+                <div style="width: 40px; height: 40px; border-radius: 10px; background: #F3E8FF; color: var(--primary); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">${typeof lucideIcon === 'function' ? lucideIcon(iconKey, 20) : ''}</div>
                 <div style="flex: 1;">
                   <div style="font-weight: 700; color: var(--text-black); font-size: 0.95rem;">${assetName}</div>
                   <div style="font-size: 0.78rem; color: var(--primary); font-weight: 600;">${catName}</div>

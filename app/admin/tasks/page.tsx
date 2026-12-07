@@ -1,6 +1,18 @@
 'use client';
 
 import { useCallback } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Eye,
+  Flame,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  ThumbsUp,
+  User,
+  Users,
+} from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_TASKS_SCRIPTS = [
@@ -49,15 +61,17 @@ export default function AdminTasksPage() {
               className="task-tab active"
               id="tabAllTasksBtn"
               onClick={() => (window as any).switchTaskTab?.('all')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              👥 All Employee Tasks (Tracking Mode)
+              <Users size={15} strokeWidth={2.2} aria-hidden="true" /> All Employee Tasks (Tracking Mode)
             </button>
             <button
               className="task-tab"
               id="tabMyTasksBtn"
               onClick={() => (window as any).switchTaskTab?.('my')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              👤 My Assigned Tasks
+              <User size={15} strokeWidth={2.2} aria-hidden="true" /> My Assigned Tasks
             </button>
           </div>
 
@@ -66,7 +80,7 @@ export default function AdminTasksPage() {
               <input
                 type="text"
                 id="taskSearchInput"
-                placeholder="🔍 Search tasks, title, employee..."
+                placeholder="Search tasks, title, employee..."
                 onInput={() => (window as any).renderTasksTable?.()}
               />
               <select
@@ -99,8 +113,9 @@ export default function AdminTasksPage() {
             <button
               className="btn btn-primary"
               onClick={() => (window as any).openCreateTaskModal?.()}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              ➕ Assign New Task
+              <Plus size={16} strokeWidth={2.4} aria-hidden="true" /> Assign New Task
             </button>
           </div>
 
@@ -122,7 +137,7 @@ export default function AdminTasksPage() {
                 <tbody id="tasksTableBody">
                   <tr>
                     <td colSpan={8} className="text-center" style={{ padding: '2.5rem', color: '#6B7280' }}>
-                      ⏳ Loading tasks...
+                      Loading tasks...
                     </td>
                   </tr>
                 </tbody>
@@ -357,7 +372,10 @@ export default function AdminTasksPage() {
 
       <div className="modal-overlay" id="trackTaskModal" style={{ display: 'none' }}>
         <div className="modal-content">
-          <h2>👁️ Track Employee Task Progress</h2>
+          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <Eye size={20} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+            Track Employee Task Progress
+          </h2>
 
           <div className="detail-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -399,9 +417,12 @@ export default function AdminTasksPage() {
                     fontWeight: 600,
                     borderRadius: '6px',
                     cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
                   }}
                 >
-                  ✅ Mark Completed (100%)
+                  <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" /> Mark Completed (100%)
                 </button>
                 <strong id="trackTaskProgressVal" style={{ color: 'var(--primary)', fontSize: '1rem' }}>
                   0%
@@ -448,13 +469,13 @@ export default function AdminTasksPage() {
               marginTop: '0.75rem',
             }}
           >
-            <label htmlFor="trackAdminReplyInput" style={{ color: '#3730A3', marginBottom: '6px' }}>
-              💬 Admin / Supervisor Reply to Employee
+            <label htmlFor="trackAdminReplyInput" style={{ color: '#3730A3', marginBottom: '6px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <MessageSquare size={15} strokeWidth={2.2} aria-hidden="true" /> Admin / Supervisor Reply to Employee
             </label>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
               <button
                 type="button"
-                onClick={() => (window as any).setQuickAdminReply?.('Good 👍')}
+                onClick={() => (window as any).setQuickAdminReply?.('Good')}
                 style={{
                   background: 'white',
                   border: '1px solid #C7D2FE',
@@ -464,13 +485,16 @@ export default function AdminTasksPage() {
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
                 }}
               >
-                👍 Good
+                <ThumbsUp size={12} strokeWidth={2.2} aria-hidden="true" /> Good
               </button>
               <button
                 type="button"
-                onClick={() => (window as any).setQuickAdminReply?.('Ok 👌')}
+                onClick={() => (window as any).setQuickAdminReply?.('Ok')}
                 style={{
                   background: 'white',
                   border: '1px solid #C7D2FE',
@@ -480,13 +504,16 @@ export default function AdminTasksPage() {
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
                 }}
               >
-                👌 Ok
+                <Check size={12} strokeWidth={2.4} aria-hidden="true" /> Ok
               </button>
               <button
                 type="button"
-                onClick={() => (window as any).setQuickAdminReply?.('Great work, keep it up! 🔥')}
+                onClick={() => (window as any).setQuickAdminReply?.('Great work, keep it up!')}
                 style={{
                   background: 'white',
                   border: '1px solid #C7D2FE',
@@ -496,13 +523,16 @@ export default function AdminTasksPage() {
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
                 }}
               >
-                🔥 Great Work
+                <Flame size={12} strokeWidth={2.2} aria-hidden="true" /> Great Work
               </button>
               <button
                 type="button"
-                onClick={() => (window as any).setQuickAdminReply?.('Approved ✅')}
+                onClick={() => (window as any).setQuickAdminReply?.('Approved')}
                 style={{
                   background: 'white',
                   border: '1px solid #C7D2FE',
@@ -512,13 +542,16 @@ export default function AdminTasksPage() {
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
                 }}
               >
-                ✅ Approved
+                <CheckCircle2 size={12} strokeWidth={2.2} aria-hidden="true" /> Approved
               </button>
               <button
                 type="button"
-                onClick={() => (window as any).setQuickAdminReply?.('Please review and update 🔄')}
+                onClick={() => (window as any).setQuickAdminReply?.('Please review and update')}
                 style={{
                   background: 'white',
                   border: '1px solid #FCA5A5',
@@ -528,9 +561,12 @@ export default function AdminTasksPage() {
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
                 }}
               >
-                🔄 Needs Revision
+                <RefreshCw size={12} strokeWidth={2.2} aria-hidden="true" /> Needs Revision
               </button>
             </div>
             <textarea
@@ -551,8 +587,8 @@ export default function AdminTasksPage() {
               marginBottom: '1rem',
             }}
           >
-            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#3730A3', textTransform: 'uppercase', marginBottom: '3px' }}>
-              💬 Supervisor Reply
+            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#3730A3', textTransform: 'uppercase', marginBottom: '3px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <MessageSquare size={13} strokeWidth={2.2} aria-hidden="true" /> Supervisor Reply
             </div>
             <div id="trackAdminReplyReadOnlyText" style={{ fontSize: '0.88rem', color: '#1E1B4B', fontWeight: 600 }}>—</div>
           </div>
@@ -570,8 +606,9 @@ export default function AdminTasksPage() {
               className="btn btn-primary"
               id="saveTrackStatusBtn"
               onClick={() => (window as any).handleSaveTrackStatus?.()}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              💬 Send Reply
+              <MessageSquare size={15} strokeWidth={2.2} aria-hidden="true" /> Send Reply
             </button>
           </div>
         </div>

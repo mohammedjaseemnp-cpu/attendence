@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
+import { User, Users } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_ATTENDANCE_SCRIPTS = [
@@ -90,14 +91,14 @@ export default function AdminAttendancePage() {
               id="tabBtnMyAtt"
               onClick={() => (window as any).switchAttendanceTab?.('my')}
             >
-              <span>👤</span> My Attendance &amp; GPS Locations
+              <User size={16} strokeWidth={2.2} aria-hidden="true" /> My Attendance &amp; GPS Locations
             </button>
             <button
               className="att-tab-btn"
               id="tabBtnAllAtt"
               onClick={() => (window as any).switchAttendanceTab?.('all')}
             >
-              <span>👥</span> All Staff Attendance Logs
+              <Users size={16} strokeWidth={2.2} aria-hidden="true" /> All Staff Attendance Logs
             </button>
           </div>
 

@@ -335,15 +335,15 @@ function initDemoDB() {
   // Ensure asset categories & sample assets exist
   if (!localStorage.getItem('techy_asset_categories')) {
     const defaultCategories = [
-      { categoryId: 'CAT001', name: 'Laptop', icon: '💻', description: 'Company laptops and notebooks' },
-      { categoryId: 'CAT002', name: 'Mobile Phone', icon: '📱', description: 'Company-issued mobile phones' },
-      { categoryId: 'CAT003', name: 'SIM Card', icon: '📶', description: 'Company SIM cards and cellular plans' },
-      { categoryId: 'CAT004', name: 'Software Subscription', icon: '🔑', description: 'Premium AI & design software licenses' },
-      { categoryId: 'CAT005', name: 'Tablet', icon: '📟', description: 'Company tablets and iPads' },
-      { categoryId: 'CAT006', name: 'Monitor', icon: '🖥️', description: 'External monitors and displays' },
-      { categoryId: 'CAT007', name: 'Accessories', icon: '🎧', description: 'Keyboards, mice, headsets, adapters' },
-      { categoryId: 'CAT008', name: 'ID Card / Access', icon: '🪪', description: 'Security access cards and badges' },
-      { categoryId: 'CAT009', name: 'Other', icon: '📦', description: 'Miscellaneous organizational assets' }
+      { categoryId: 'CAT001', name: 'Laptop', icon: 'laptop', description: 'Company laptops and notebooks' },
+      { categoryId: 'CAT002', name: 'Mobile Phone', icon: 'smartphone', description: 'Company-issued mobile phones' },
+      { categoryId: 'CAT003', name: 'SIM Card', icon: 'wifi', description: 'Company SIM cards and cellular plans' },
+      { categoryId: 'CAT004', name: 'Software Subscription', icon: 'key', description: 'Premium AI & design software licenses' },
+      { categoryId: 'CAT005', name: 'Tablet', icon: 'tablet', description: 'Company tablets and iPads' },
+      { categoryId: 'CAT006', name: 'Monitor', icon: 'monitor', description: 'External monitors and displays' },
+      { categoryId: 'CAT007', name: 'Accessories', icon: 'headphones', description: 'Keyboards, mice, headsets, adapters' },
+      { categoryId: 'CAT008', name: 'ID Card / Access', icon: 'id-card', description: 'Security access cards and badges' },
+      { categoryId: 'CAT009', name: 'Other', icon: 'package', description: 'Miscellaneous organizational assets' }
     ];
     localStorage.setItem('techy_asset_categories', JSON.stringify(defaultCategories));
   }
@@ -593,10 +593,7 @@ async function apiCall(action, data = {}) {
     }
   }
 
-  // Enforce hardware restriction: Block API invocation from mobile / prohibited devices
-  if (typeof window !== 'undefined' && window.__DEVICE_BLOCKED__) {
-    return { success: false, message: 'Access Denied: Mobile devices and tablets are not permitted. Please access this system through a laptop or PC.' };
-  }
+  // Mobile, tablet, and desktop devices are all allowed to call APIs
 
   const activeToken = (session && session.userToken) ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
@@ -1356,19 +1353,19 @@ function handleLocalDemoCall(action, data) {
     case 'getRoles': {
       let roles = deduplicateRoles(JSON.parse(localStorage.getItem('techy_roles') || '[]'));
       const defaultMeta = {
-        superadmin: { icon: '👑', color: '#DC2626' },
-        admin: { icon: '🛡️', color: '#7C3AED' },
-        teamhead: { icon: '👥', color: '#2563EB' },
-        teammanager: { icon: '📊', color: '#0891B2' },
-        branchhead: { icon: '🏢', color: '#059669' },
-        teamlead: { icon: '🎯', color: '#D97706' },
-        instructor: { icon: '👨‍🏫', color: '#DB2777' },
-        trainee: { icon: '🎓', color: '#6B7280' }
+        superadmin: { icon: 'crown', color: '#6D28D9' },
+        admin: { icon: 'shield', color: '#6D28D9' },
+        teamhead: { icon: 'users', color: '#6D28D9' },
+        teammanager: { icon: 'bar-chart', color: '#6D28D9' },
+        branchhead: { icon: 'building', color: '#6D28D9' },
+        teamlead: { icon: 'target', color: '#6D28D9' },
+        instructor: { icon: 'book-open', color: '#6D28D9' },
+        trainee: { icon: 'graduation-cap', color: '#6D28D9' }
       };
       roles.forEach(r => {
         const cid = cleanRoleId(r.roleId);
-        if (!r.icon) r.icon = (defaultMeta[cid] && defaultMeta[cid].icon) || '💼';
-        if (!r.color) r.color = (defaultMeta[cid] && defaultMeta[cid].color) || '#2563EB';
+        if (!r.icon) r.icon = (defaultMeta[cid] && defaultMeta[cid].icon) || 'briefcase';
+        if (!r.color) r.color = (defaultMeta[cid] && defaultMeta[cid].color) || '#6D28D9';
       });
       roles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
       localStorage.setItem('techy_roles', JSON.stringify(roles));
@@ -1425,7 +1422,7 @@ function handleLocalDemoCall(action, data) {
         roleId: roleId,
         roleName: data.roleName.trim(),
         hierarchy: targetHierarchy,
-        icon: data.icon || '💼',
+        icon: data.icon || 'briefcase',
         color: data.color || '#2563EB',
         description: data.description ? data.description.trim() : '',
         permissions: Array.isArray(data.permissions) ? data.permissions : ['dashboard'],
@@ -1471,7 +1468,7 @@ function handleLocalDemoCall(action, data) {
           roleId: data.roleId,
           roleName: data.roleName || data.roleId,
           hierarchy: getRoleTier(data.roleId),
-          icon: data.icon || '👥',
+          icon: data.icon || 'users',
           color: data.color || '#2563EB',
           permissions: ['dashboard'],
           description: ''
@@ -1787,7 +1784,7 @@ function handleLocalDemoCall(action, data) {
       const newCat = {
         categoryId: data.categoryId || ('CAT' + String(cats.length + 1).padStart(3, '0')),
         name: data.name,
-        icon: data.icon || '📦',
+        icon: data.icon || 'package',
         description: data.description || ''
       };
       cats.push(newCat);

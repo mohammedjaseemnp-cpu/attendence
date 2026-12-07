@@ -1,8 +1,9 @@
+import fs from 'fs';
+import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   DEFAULT_APPS_SCRIPT_URL,
   extractDeploymentId,
-  isMobileUserAgent,
   loadBackendConfig,
   normalizeAppsScriptUrl,
   saveBackendConfig,
@@ -10,18 +11,26 @@ import {
   verifySuperAdminToken,
 } from '@/lib/backend';
 
-export async function POST(req: NextRequest) {
-  const userAgent = req.headers.get('user-agent') || '';
-  if (isMobileUserAgent(userAgent)) {
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          'Access Denied: Mobile devices and tablets are not permitted. Please access this system through a laptop or PC.',
-      },
-      { status: 403 }
-    );
+function readCodeGsFile(): { code: string; lineCount: number } {
+  try {
+    const filePath = path.join(process.cwd(), 'google-apps-script', 'Code.gs');
+    const code = fs.readFileSync(filePath, 'utf-8');
+    const lineCount = code.split('\n').length;
+    return { code, lineCount };
+  } catch (err: any) {
+    return { code: '// Error reading Code.gs: ' + (err?.message || 'File not found'), lineCount: 1 };
   }
+}
+
+export async function GET() {
+  const { code, lineCount } = readCodeGsFile();
+  return NextResponse.json({
+    success: true,
+    data: { code, lineCount },
+  });
+}
+
+export async function POST(req: NextRequest) {
 
   let body: any = {};
   try {
@@ -35,6 +44,14 @@ export async function POST(req: NextRequest) {
   }
 
   const action = body.action || 'get';
+  if (action === 'getCodeGs') {
+    const { code, lineCount } = readCodeGsFile();
+    return NextResponse.json({
+      success: true,
+      data: { code, lineCount },
+    });
+  }
+
   const token = body.token || '';
   const empIdHint = body.empId || '';
   const candidateRaw = body.url || body.deploymentId || '';

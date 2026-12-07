@@ -2,6 +2,15 @@
 
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  Clock,
+  LogIn,
+  LogOut,
+  MapPin,
+} from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_DASHBOARD_SCRIPTS = [
@@ -85,7 +94,9 @@ export default function AdminDashboardPage() {
                 <div className="dashboard-staff-metric-tile">
                   <div className="dashboard-staff-metric-head">
                     <span className="dashboard-staff-metric-label">Today&apos;s Check-In</span>
-                    <span className="dashboard-staff-metric-icon metric-checkin" aria-hidden="true">📥</span>
+                    <span className="dashboard-staff-metric-icon metric-checkin" aria-hidden="true">
+                      <LogIn size={16} strokeWidth={2.2} />
+                    </span>
                   </div>
                   <div
                     className="dashboard-staff-metric-value"
@@ -97,14 +108,18 @@ export default function AdminDashboardPage() {
                     className="dashboard-staff-metric-sub"
                     id="staffCheckInLocationDisplay"
                   >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>📍 Not checked in</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <MapPin size={13} strokeWidth={2.2} aria-hidden="true" /> Not checked in
+                    </span>
                   </div>
                 </div>
 
                 <div className="dashboard-staff-metric-tile">
                   <div className="dashboard-staff-metric-head">
                     <span className="dashboard-staff-metric-label">Today&apos;s Check-Out</span>
-                    <span className="dashboard-staff-metric-icon metric-checkout" aria-hidden="true">📤</span>
+                    <span className="dashboard-staff-metric-icon metric-checkout" aria-hidden="true">
+                      <LogOut size={16} strokeWidth={2.2} />
+                    </span>
                   </div>
                   <div
                     className="dashboard-staff-metric-value"
@@ -116,14 +131,18 @@ export default function AdminDashboardPage() {
                     className="dashboard-staff-metric-sub"
                     id="staffCheckOutLocationDisplay"
                   >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>📍 Not checked out</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <MapPin size={13} strokeWidth={2.2} aria-hidden="true" /> Not checked out
+                    </span>
                   </div>
                 </div>
 
                 <div className="dashboard-staff-metric-tile">
                   <div className="dashboard-staff-metric-head">
                     <span className="dashboard-staff-metric-label">Working Hours</span>
-                    <span className="dashboard-staff-metric-icon metric-hours" aria-hidden="true">⏱️</span>
+                    <span className="dashboard-staff-metric-icon metric-hours" aria-hidden="true">
+                      <Clock size={16} strokeWidth={2.2} />
+                    </span>
                   </div>
                   <div
                     className="dashboard-staff-metric-value"
@@ -214,7 +233,7 @@ export default function AdminDashboardPage() {
                     gap: '6px',
                   }}
                 >
-                  <span>📅</span> My Attendance History
+                  <Calendar size={15} strokeWidth={2.2} aria-hidden="true" /> My Attendance History
                 </button>
               </div>
 
@@ -346,7 +365,10 @@ export default function AdminDashboardPage() {
 
           <div className="card" style={{ marginBottom: '1.5rem' }}>
             <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3>🏢 Department Headcount &amp; Distribution</h3>
+              <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <Building2 size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                Department Headcount &amp; Distribution
+              </h3>
               <Link to="/admin/users" className="btn btn-secondary btn-sm">
                 Manage Users
               </Link>
@@ -370,7 +392,8 @@ export default function AdminDashboardPage() {
           <div className="card" style={{ marginBottom: '1.5rem', borderLeft: '4px solid #D97706' }}>
             <div className="card-header">
               <h3 style={{ color: '#92400E', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                ⚠️ Late Arrival Alerts Today
+                <AlertTriangle size={18} strokeWidth={2.2} style={{ color: '#D97706' }} aria-hidden="true" />
+                Late Arrival Alerts Today
               </h3>
             </div>
             <div className="card-body">

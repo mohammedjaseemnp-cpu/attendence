@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { Eye, Info, Lock, User } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_PROFILE_SCRIPTS = [
@@ -34,7 +35,7 @@ export default function AdminProfilePage() {
             <div className="card">
               <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>👤</span> My Profile Information
+                  <User size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" /> My Profile Information
                 </h3>
                 <span className="badge badge-present" id="myProfileAccountStatus">
                   ACTIVE
@@ -117,7 +118,8 @@ export default function AdminProfilePage() {
                 </div>
 
                 <div style={{ fontSize: '0.82rem', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span>ℹ️</span> User names and core permissions are maintained by the Super Administrator.
+                  <Info size={15} strokeWidth={2.2} style={{ color: 'var(--primary)', flexShrink: 0 }} aria-hidden="true" />
+                  User names and core permissions are maintained by the Super Administrator.
                 </div>
               </div>
             </div>
@@ -125,7 +127,7 @@ export default function AdminProfilePage() {
             <div className="card">
               <div className="card-header">
                 <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>🔐</span> Change Account Password
+                  <Lock size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" /> Change Account Password
                 </h3>
               </div>
               <div className="card-body">
@@ -154,8 +156,9 @@ export default function AdminProfilePage() {
                         className="password-toggle-btn"
                         onClick={() => (window as any).togglePasswordVisibility?.('currentPassword')}
                         title="Show/Hide Password"
+                        aria-label="Show or hide current password"
                       >
-                        👁️
+                        <Eye size={16} strokeWidth={2.1} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -181,8 +184,9 @@ export default function AdminProfilePage() {
                         className="password-toggle-btn"
                         onClick={() => (window as any).togglePasswordVisibility?.('newPassword')}
                         title="Show/Hide Password"
+                        aria-label="Show or hide new password"
                       >
-                        👁️
+                        <Eye size={16} strokeWidth={2.1} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -208,8 +212,9 @@ export default function AdminProfilePage() {
                         className="password-toggle-btn"
                         onClick={() => (window as any).togglePasswordVisibility?.('confirmPassword')}
                         title="Show/Hide Password"
+                        aria-label="Show or hide confirm password"
                       >
-                        👁️
+                        <Eye size={16} strokeWidth={2.1} aria-hidden="true" />
                       </button>
                     </div>
                   </div>

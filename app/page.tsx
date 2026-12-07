@@ -94,7 +94,7 @@ export default function LoginPage() {
           <div className="login-card">
             <div className="login-logo-circle">
               <img
-                src="/assets/logo.png"
+                src="/assets/logo-mark.png?v=1.0"
                 alt="Techythrone Academy"
                 className="login-logo"
               />

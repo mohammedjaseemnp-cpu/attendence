@@ -136,7 +136,9 @@ export function loadSingleScript(src: string): Promise<void> {
 }
 
 export async function ensureScriptsLoaded(scripts: string[]): Promise<void> {
+  await loadSingleScript('/js/lucide-icons.js');
   for (const src of scripts) {
+    if (src === '/js/lucide-icons.js') continue;
     await loadSingleScript(src);
   }
 }

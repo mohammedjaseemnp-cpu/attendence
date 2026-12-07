@@ -292,7 +292,7 @@ function renderTasksTable() {
     tbody.innerHTML = `
       <tr>
         <td colspan="8" class="text-center text-muted" style="padding: 3rem 1.5rem;">
-          <div style="font-size: 2.2rem; margin-bottom: 0.5rem;">📋</div>
+          <div style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:12px;background:#F3F4F6;color:#6B7280;margin-bottom:0.65rem;">${typeof lucideIcon === 'function' ? lucideIcon('clipboard-list', 24) : ''}</div>
           <div style="font-size: 1rem; font-weight: 600; color: #374151;">No tasks found</div>
           <div style="font-size: 0.85rem; color: #9CA3AF; margin-top: 4px;">Try adjusting filters or create a new task.</div>
         </td>
@@ -324,13 +324,13 @@ function renderTasksTable() {
             ${escapeHtml(t.description || '—')}
           </div>
           ${t.completionNotes ? `
-            <div style="font-size: 0.76rem; color: #059669; background: #ECFDF5; padding: 2px 7px; border-radius: 4px; margin-top: 4px; display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Latest Report: ${escapeHtml(t.completionNotes)}">
-              📝 Report: ${escapeHtml(t.completionNotes)}
+            <div style="font-size: 0.76rem; color: #059669; background: #ECFDF5; padding: 2px 7px; border-radius: 4px; margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Latest Report: ${escapeHtml(t.completionNotes)}">
+              ${typeof lucideIcon === 'function' ? lucideIcon('file-text', 12) : ''} Report: ${escapeHtml(t.completionNotes)}
             </div>
           ` : ''}
           ${t.adminReply ? `
-            <div style="font-size: 0.76rem; color: #3730A3; background: #EEF2FF; padding: 2px 7px; border-radius: 4px; margin-top: 3px; display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Admin Reply: ${escapeHtml(t.adminReply)}">
-              💬 Reply: ${escapeHtml(t.adminReply)}
+            <div style="font-size: 0.76rem; color: #3730A3; background: #EEF2FF; padding: 2px 7px; border-radius: 4px; margin-top: 3px; display: inline-flex; align-items: center; gap: 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Admin Reply: ${escapeHtml(t.adminReply)}">
+              ${typeof lucideIcon === 'function' ? lucideIcon('message-square', 12) : ''} Reply: ${escapeHtml(t.adminReply)}
             </div>
           ` : ''}
         </td>
@@ -343,7 +343,7 @@ function renderTasksTable() {
           <div style="font-size: 0.88rem; font-weight: 600; color: ${isOverdue ? '#DC2626' : '#374151'};">
             ${t.dueDate ? t.dueDate : '—'}
           </div>
-          ${isOverdue ? '<span style="display:inline-block; font-size: 0.72rem; font-weight: 700; color: #DC2626; background: #FEE2E2; padding: 1px 6px; border-radius: 4px; margin-top: 2px;">⚠️ OVERDUE</span>' : ''}
+          ${isOverdue ? `<span style="display:inline-flex; align-items:center; gap:3px; font-size: 0.72rem; font-weight: 700; color: #DC2626; background: #FEE2E2; padding: 1px 6px; border-radius: 4px; margin-top: 2px;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 11) : ''} OVERDUE</span>` : ''}
         </td>
         <td>
           <div style="display: flex; align-items: center; gap: 8px;">
@@ -356,15 +356,27 @@ function renderTasksTable() {
         <td>${statusBadge}</td>
         <td>
           <div style="display: flex; gap: 6px; align-items: center;">
-            <button class="btn btn-secondary btn-sm" onclick="openTrackTaskModal('${t.taskId}')" title="Track & Update Status" style="padding: 4px 10px; font-size: 0.8rem;">
-              👁️ Track
+            <button class="btn btn-secondary btn-sm" onclick="openTrackTaskModal('${t.taskId}')" title="Track & Update Status" style="padding: 4px 10px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px;">
+              ${typeof lucideIcon === 'function' ? lucideIcon('eye', 13) : ''} Track
             </button>
             ${canManage ? `
-              <button class="btn btn-primary btn-sm" onclick="openEditTaskModal('${t.taskId}')" title="Edit Task Details" style="padding: 4px 8px; font-size: 0.8rem;">
-                ✏️
+              <button type="button" class="icon-edit-btn" onclick="openEditTaskModal('${t.taskId}')" title="Edit Task Details" aria-label="Edit Task Details">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+                  <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+                  <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+                </svg>
               </button>
-              <button class="btn btn-danger btn-sm" onclick="handleDeleteTaskPrompt('${t.taskId}')" title="Delete Task" style="padding: 4px 8px; font-size: 0.8rem;">
-                🗑️
+              <button type="button" class="icon-delete-btn" onclick="handleDeleteTaskPrompt('${t.taskId}')" title="Delete Task" aria-label="Delete Task">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                  <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                  <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                  <line x1="9" y1="11.5" x2="9" y2="18"/>
+                  <line x1="12" y1="11.5" x2="12" y2="18"/>
+                  <line x1="15" y1="11.5" x2="15" y2="18"/>
+                </svg>
               </button>
             ` : ''}
           </div>
@@ -377,15 +389,16 @@ function renderTasksTable() {
 // ── Badges & Progress Helpers ────────────────────────────────
 function getPriorityBadgeHtml(priority) {
   const p = (priority || 'medium').toLowerCase();
+  const icon = (name) => (typeof lucideIcon === 'function' ? lucideIcon(name, 12) : '');
   switch (p) {
     case 'urgent':
-      return '<span class="badge" style="background: #FEE2E2; color: #991B1B; font-weight: 700; border: 1px solid #FCA5A5;">🔥 Urgent</span>';
+      return `<span class="badge ui-icon-inline" style="background: #FEE2E2; color: #991B1B; font-weight: 700; border: 1px solid #FCA5A5;">${icon('flame')} Urgent</span>`;
     case 'high':
-      return '<span class="badge" style="background: #FFEDD5; color: #C2410C; font-weight: 600;">⚡ High</span>';
+      return `<span class="badge ui-icon-inline" style="background: #FFEDD5; color: #C2410C; font-weight: 600;">${icon('zap')} High</span>`;
     case 'medium':
-      return '<span class="badge" style="background: #E0E7FF; color: #3730A3; font-weight: 600;">🔵 Medium</span>';
+      return '<span class="badge ui-icon-inline" style="background: #E0E7FF; color: #3730A3; font-weight: 600;"><span class="ui-icon-dot" style="background:#3B82F6;"></span> Medium</span>';
     case 'low':
-      return '<span class="badge" style="background: #F3F4F6; color: #4B5563; font-weight: 500;">⚪ Low</span>';
+      return '<span class="badge ui-icon-inline" style="background: #F3F4F6; color: #4B5563; font-weight: 500;"><span class="ui-icon-dot" style="background:#9CA3AF;"></span> Low</span>';
     default:
       return `<span class="badge" style="background: #F3F4F6; color: #4B5563;">${escapeHtml(priority)}</span>`;
   }
@@ -393,16 +406,17 @@ function getPriorityBadgeHtml(priority) {
 
 function getTaskStatusBadgeHtml(status, isOverdue) {
   const s = (status || 'pending').toLowerCase();
+  const icon = (name) => (typeof lucideIcon === 'function' ? lucideIcon(name, 12) : '');
   switch (s) {
     case 'completed':
-      return '<span class="badge badge-present">✅ Completed</span>';
+      return `<span class="badge badge-present ui-icon-inline">${icon('check-circle')} Completed</span>`;
     case 'in_progress':
-      return '<span class="badge" style="background: #DBEAFE; color: #1D4ED8; font-weight: 600;">⏳ In Progress</span>';
+      return `<span class="badge ui-icon-inline" style="background: #DBEAFE; color: #1D4ED8; font-weight: 600;">${icon('clock')} In Progress</span>`;
     case 'review':
-      return '<span class="badge" style="background: #F3E8FF; color: #7E22CE; font-weight: 600;">🔍 In Review</span>';
+      return `<span class="badge ui-icon-inline" style="background: #F3E8FF; color: #7E22CE; font-weight: 600;">${icon('search')} In Review</span>`;
     case 'pending':
     default:
-      return '<span class="badge badge-late">⏸️ Pending</span>';
+      return `<span class="badge badge-late ui-icon-inline">${icon('pause-circle')} Pending</span>`;
   }
 }
 
@@ -618,8 +632,8 @@ async function handleSaveTaskForm(e) {
       if (res && res.success) {
         showToast(
           assignedToList.length > 1
-            ? `🎉 Task assigned to ${assignedToList.length} employees successfully!`
-            : '🎉 Task assigned to employee successfully!',
+            ? `Task assigned to ${assignedToList.length} employees successfully!`
+            : 'Task assigned to employee successfully!',
           'success'
         );
         closeTaskFormModal();
@@ -699,7 +713,7 @@ function openTrackTaskModal(taskId) {
     if (quickCompleteBtn) quickCompleteBtn.style.display = 'none';
     if (adminReplySection) adminReplySection.style.display = 'block';
     if (adminReplyReadOnly) adminReplyReadOnly.style.display = 'none';
-    if (saveBtn) saveBtn.textContent = '💬 Send Reply';
+    if (saveBtn) saveBtn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('message-square', 14) : ''} Send Reply</span>`;
   }
 
   modal.dataset.currentTaskId = taskId;
@@ -786,7 +800,7 @@ async function handleSaveTrackStatus() {
         renderTaskStats();
         renderTasksTable();
       }
-      showToast(isUpdatingOwn ? '🎉 Task progress & status updated!' : '💬 Reply sent to employee!', 'success');
+      showToast(isUpdatingOwn ? 'Task progress & status updated!' : 'Reply sent to employee!', 'success');
       closeTrackTaskModal();
     } else {
       showToast((res && res.message) || 'Failed to update task.', 'error');

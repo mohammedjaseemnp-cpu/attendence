@@ -2,22 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   decodeTokenClaims,
   googleReverseGeocode,
-  isMobileUserAgent,
   loadBackendConfig,
   saveBackendConfig,
 } from '@/lib/backend';
 
 export async function POST(req: NextRequest) {
-  const userAgent = req.headers.get('user-agent') || '';
-  if (isMobileUserAgent(userAgent)) {
-    return NextResponse.json(
-      {
-        success: false,
-        message: 'Access Denied: Mobile devices and tablets are not permitted.',
-      },
-      { status: 403 }
-    );
-  }
 
   let body: any = {};
   try {

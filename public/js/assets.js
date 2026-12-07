@@ -28,15 +28,15 @@ if (typeof window !== 'undefined' && !window.escapeHtml) {
 
 // ── Default Asset Categories ──
 const DEFAULT_ASSET_CATEGORIES = [
-  { categoryId: 'CAT001', name: 'Laptop', icon: '💻', description: 'Company laptops and notebooks' },
-  { categoryId: 'CAT002', name: 'Mobile Phone', icon: '📱', description: 'Company-issued mobile phones' },
-  { categoryId: 'CAT003', name: 'SIM Card', icon: '📶', description: 'Company SIM cards and cellular plans' },
-  { categoryId: 'CAT004', name: 'Software Subscription', icon: '🔑', description: 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)' },
-  { categoryId: 'CAT005', name: 'Tablet', icon: '📟', description: 'Company tablets and iPads' },
-  { categoryId: 'CAT006', name: 'Monitor', icon: '🖥️', description: 'External monitors and displays' },
-  { categoryId: 'CAT007', name: 'Accessories', icon: '🎧', description: 'Keyboards, mice, headsets, adapters' },
-  { categoryId: 'CAT008', name: 'ID Card / Access', icon: '🪪', description: 'Security access cards and badges' },
-  { categoryId: 'CAT009', name: 'Other', icon: '📦', description: 'Miscellaneous organizational assets' }
+  { categoryId: 'CAT001', name: 'Laptop', icon: 'laptop', description: 'Company laptops and notebooks' },
+  { categoryId: 'CAT002', name: 'Mobile Phone', icon: 'smartphone', description: 'Company-issued mobile phones' },
+  { categoryId: 'CAT003', name: 'SIM Card', icon: 'wifi', description: 'Company SIM cards and cellular plans' },
+  { categoryId: 'CAT004', name: 'Software Subscription', icon: 'key', description: 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)' },
+  { categoryId: 'CAT005', name: 'Tablet', icon: 'tablet', description: 'Company tablets and iPads' },
+  { categoryId: 'CAT006', name: 'Monitor', icon: 'monitor', description: 'External monitors and displays' },
+  { categoryId: 'CAT007', name: 'Accessories', icon: 'headphones', description: 'Keyboards, mice, headsets, adapters' },
+  { categoryId: 'CAT008', name: 'ID Card / Access', icon: 'id-card', description: 'Security access cards and badges' },
+  { categoryId: 'CAT009', name: 'Other', icon: 'package', description: 'Miscellaneous organizational assets' }
 ];
 
 // ── Initialize ──
@@ -149,7 +149,7 @@ function populateCategoryFilter() {
   if (!sel) return;
   sel.innerHTML = '<option value="">All Categories</option>';
   allAssetCategories.forEach(c => {
-    sel.innerHTML += `<option value="${c.categoryId}">${c.icon || '📦'} ${c.name}</option>`;
+    sel.innerHTML += `<option value="${escapeHtml(c.categoryId)}">${escapeHtml(c.name)}</option>`;
   });
 }
 
@@ -165,7 +165,10 @@ function renderAssetsTable() {
 
   tbody.innerHTML = allAssets.map(asset => {
     const cat = allAssetCategories.find(c => c.categoryId === asset.categoryId);
-    const catName = cat ? `${cat.icon || '📦'} ${cat.name}` : (asset.categoryId || 'General');
+    const catIconSvg = typeof lucideIcon === 'function' ? lucideIcon(cat ? cat.icon : 'package', 14) : '';
+    const catNameHtml = cat
+      ? `<span class="ui-icon-inline">${catIconSvg} ${escapeHtml(cat.name)}</span>`
+      : escapeHtml(asset.categoryId || 'General');
 
     // Find current assignee
     const activeAssignment = allAssetAssignments.find(a => a.assetId === asset.assetId && a.status === 'active');
@@ -183,7 +186,6 @@ function renderAssetsTable() {
     const safeSpecs = escapeHtml(asset.specifications || asset.description || '');
     const safeSerial = escapeHtml(asset.serialNumber || asset.licenseKey || '—');
     const safeAssignee = escapeHtml(assigneeName);
-    const safeCat = escapeHtml(catName);
 
     return `
       <tr>
@@ -191,18 +193,34 @@ function renderAssetsTable() {
         <td>
           <div style="font-weight: 600;">${safeName}</div>
           ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
-          ${safeSpecs ? `<div style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">⚙️ ${safeSpecs}</div>` : ''}
+          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
         </td>
-        <td>${safeCat}</td>
+        <td>${catNameHtml}</td>
         <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
         <td>${safeAssignee}</td>
         <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
         <td>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button class="btn btn-sm" style="background: var(--primary-light); color: var(--primary); font-size: 0.78rem;" onclick="openEditAssetModal('${safeAssetId}')">Edit</button>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+            <button type="button" class="icon-edit-btn" onclick="openEditAssetModal('${safeAssetId}')" title="Edit Asset" aria-label="Edit Asset">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+                <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+                <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+              </svg>
+            </button>
             ${asset.status === 'available' ? `<button class="btn btn-sm" style="background: #DCFCE7; color: #166534; font-size: 0.78rem;" onclick="openAssignAssetModal('${safeAssetId}')">Assign</button>` : ''}
             ${asset.status === 'assigned' ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAsset('${safeAssetId}')">Return</button>` : ''}
-            <button class="btn btn-sm" style="background: #FEE2E2; color: #991B1B; font-size: 0.78rem;" onclick="deleteAsset('${safeAssetId}')">Delete</button>
+            <button type="button" class="icon-delete-btn" onclick="deleteAsset('${safeAssetId}')" title="Delete Asset" aria-label="Delete Asset">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                <line x1="9" y1="11.5" x2="9" y2="18"/>
+                <line x1="12" y1="11.5" x2="12" y2="18"/>
+                <line x1="15" y1="11.5" x2="15" y2="18"/>
+              </svg>
+            </button>
           </div>
         </td>
       </tr>
@@ -242,7 +260,10 @@ function filterAssets() {
 
   tbody.innerHTML = filtered.map(asset => {
     const cat = allAssetCategories.find(c => c.categoryId === asset.categoryId);
-    const catName = cat ? `${cat.icon || '📦'} ${cat.name}` : (asset.categoryId || 'General');
+    const catIconSvg = typeof lucideIcon === 'function' ? lucideIcon(cat ? cat.icon : 'package', 14) : '';
+    const catNameHtml = cat
+      ? `<span class="ui-icon-inline">${catIconSvg} ${escapeHtml(cat.name)}</span>`
+      : escapeHtml(asset.categoryId || 'General');
     const activeAssignment = allAssetAssignments.find(a => a.assetId === asset.assetId && a.status === 'active');
     let assigneeName = '—';
     if (activeAssignment) {
@@ -257,7 +278,6 @@ function filterAssets() {
     const safeSpecs = escapeHtml(asset.specifications || asset.description || '');
     const safeSerial = escapeHtml(asset.serialNumber || asset.licenseKey || '—');
     const safeAssignee = escapeHtml(assigneeName);
-    const safeCat = escapeHtml(catName);
 
     return `
       <tr>
@@ -265,18 +285,34 @@ function filterAssets() {
         <td>
           <div style="font-weight: 600;">${safeName}</div>
           ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
-          ${safeSpecs ? `<div style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">⚙️ ${safeSpecs}</div>` : ''}
+          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
         </td>
-        <td>${safeCat}</td>
+        <td>${catNameHtml}</td>
         <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
         <td>${safeAssignee}</td>
         <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
         <td>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button class="btn btn-sm" style="background: var(--primary-light); color: var(--primary); font-size: 0.78rem;" onclick="openEditAssetModal('${safeAssetId}')">Edit</button>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+            <button type="button" class="icon-edit-btn" onclick="openEditAssetModal('${safeAssetId}')" title="Edit Asset" aria-label="Edit Asset">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+                <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+                <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+              </svg>
+            </button>
             ${asset.status === 'available' ? `<button class="btn btn-sm" style="background: #DCFCE7; color: #166534; font-size: 0.78rem;" onclick="openAssignAssetModal('${safeAssetId}')">Assign</button>` : ''}
             ${asset.status === 'assigned' ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAsset('${safeAssetId}')">Return</button>` : ''}
-            <button class="btn btn-sm" style="background: #FEE2E2; color: #991B1B; font-size: 0.78rem;" onclick="deleteAsset('${safeAssetId}')">Delete</button>
+            <button type="button" class="icon-delete-btn" onclick="deleteAsset('${safeAssetId}')" title="Delete Asset" aria-label="Delete Asset">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                <line x1="9" y1="11.5" x2="9" y2="18"/>
+                <line x1="12" y1="11.5" x2="12" y2="18"/>
+                <line x1="15" y1="11.5" x2="15" y2="18"/>
+              </svg>
+            </button>
           </div>
         </td>
       </tr>
@@ -306,12 +342,13 @@ function renderAssignmentsTable() {
     const asset = allAssets.find(a => a.assetId === asgn.assetId);
     const assetName = asset ? asset.name : asgn.assetId;
     const cat = asset ? allAssetCategories.find(c => c.categoryId === asset.categoryId) : null;
-    const catName = cat ? `${cat.icon || '📦'} ${cat.name}` : '—';
+    const catNameHtml = cat
+      ? `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon(cat.icon, 14) : ''} ${escapeHtml(cat.name)}</span>`
+      : '—';
     const isActive = asgn.status === 'active';
 
     const safeEmp = escapeHtml(empName);
     const safeAsset = escapeHtml(assetName);
-    const safeCat = escapeHtml(catName);
     const safeAssigned = escapeHtml(asgn.assignedDate || '—');
     const safeReturn = escapeHtml(asgn.returnDate || '—');
     const safeNotes = escapeHtml(asgn.notes || '—');
@@ -321,7 +358,7 @@ function renderAssignmentsTable() {
       <tr style="${!isActive ? 'opacity: 0.6;' : ''}">
         <td style="font-weight: 600;">${safeEmp}</td>
         <td>${safeAsset}</td>
-        <td>${safeCat}</td>
+        <td>${catNameHtml}</td>
         <td>${safeAssigned}</td>
         <td>${safeReturn}</td>
         <td><span class="asset-badge ${isActive ? 'assigned' : 'returned'}">${isActive ? 'Active' : 'Returned'}</span></td>
@@ -365,12 +402,13 @@ function filterAssignments() {
     const asset = allAssets.find(a => a.assetId === asgn.assetId);
     const assetName = asset ? asset.name : asgn.assetId;
     const cat = asset ? allAssetCategories.find(c => c.categoryId === asset.categoryId) : null;
-    const catName = cat ? `${cat.icon || '📦'} ${cat.name}` : '—';
+    const catNameHtml = cat
+      ? `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon(cat.icon, 14) : ''} ${escapeHtml(cat.name)}</span>`
+      : '—';
     const isActive = asgn.status === 'active';
 
     const safeEmp = escapeHtml(empName);
     const safeAsset = escapeHtml(assetName);
-    const safeCat = escapeHtml(catName);
     const safeAssigned = escapeHtml(asgn.assignedDate || '—');
     const safeReturn = escapeHtml(asgn.returnDate || '—');
     const safeNotes = escapeHtml(asgn.notes || '—');
@@ -380,7 +418,7 @@ function filterAssignments() {
       <tr style="${!isActive ? 'opacity: 0.6;' : ''}">
         <td style="font-weight: 600;">${safeEmp}</td>
         <td>${safeAsset}</td>
-        <td>${safeCat}</td>
+        <td>${catNameHtml}</td>
         <td>${safeAssigned}</td>
         <td>${safeReturn}</td>
         <td><span class="asset-badge ${isActive ? 'assigned' : 'returned'}">${isActive ? 'Active' : 'Returned'}</span></td>
@@ -412,10 +450,26 @@ function renderCategoriesGrid() {
     return `
       <div class="asset-category-card" onclick="filterByCategory('${safeCatId}')">
         <div class="cat-actions">
-          <button title="Edit" onclick="event.stopPropagation(); openEditCategoryModal('${safeCatId}')">✏️</button>
-          <button title="Delete" onclick="event.stopPropagation(); deleteCategory('${safeCatId}')">🗑️</button>
+          <button type="button" class="icon-edit-btn icon-edit-btn-sm" title="Edit Category" aria-label="Edit Category" onclick="event.stopPropagation(); openEditCategoryModal('${safeCatId}')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+              <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+              <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-delete-btn icon-delete-btn-sm" title="Delete Category" aria-label="Delete Category" onclick="event.stopPropagation(); deleteCategory('${safeCatId}')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+              <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+              <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+              <line x1="9" y1="11.5" x2="9" y2="18"/>
+              <line x1="12" y1="11.5" x2="12" y2="18"/>
+              <line x1="15" y1="11.5" x2="15" y2="18"/>
+            </svg>
+          </button>
         </div>
-        <div class="cat-icon">${cat.icon || '📦'}</div>
+        <div class="cat-icon" style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;background:#F3E8FF;color:var(--primary);margin-bottom:0.5rem;">${typeof lucideIcon === 'function' ? lucideIcon(cat.icon || 'package', 22) : ''}</div>
         <div class="cat-name">${safeName}</div>
         <div class="cat-count">${count} asset${count !== 1 ? 's' : ''}</div>
         <div style="font-size: 0.78rem; color: var(--text-gray); margin-top: 4px;">${safeDesc}</div>
@@ -686,7 +740,7 @@ function openAddAssetModal() {
     localStorage.setItem('techy_asset_categories', JSON.stringify(allAssetCategories));
   }
 
-  const catOptions = allAssetCategories.map(c => `<option value="${c.categoryId}">${c.icon || '📦'} ${c.name}</option>`).join('');
+  const catOptions = allAssetCategories.map(c => `<option value="${escapeHtml(c.categoryId)}">${escapeHtml(c.name)}</option>`).join('');
   const initialCatId = allAssetCategories[0]?.categoryId || 'CAT001';
 
   const laptopHeaderIcon = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`;
@@ -754,7 +808,7 @@ function openEditAssetModal(assetId) {
   if (!container) return;
 
   const catOptions = allAssetCategories.map(c =>
-    `<option value="${c.categoryId}" ${c.categoryId === asset.categoryId ? 'selected' : ''}>${c.icon || '📦'} ${c.name}</option>`
+    `<option value="${escapeHtml(c.categoryId)}" ${c.categoryId === asset.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
   ).join('');
 
   const laptopHeaderIcon = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`;
@@ -952,8 +1006,20 @@ function openAddCategoryModal() {
                 <input type="text" id="catFormName" class="asset-pill-input" placeholder="e.g. Projector" required autofocus>
               </div>
               <div class="asset-field-group">
-                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon (Emoji)</label>
-                <input type="text" id="catFormIcon" class="asset-pill-input" placeholder="e.g. 📽️" maxlength="4">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon</label>
+                <select id="catFormIcon" class="asset-pill-input asset-pill-select">
+                  <option value="laptop">Laptop</option>
+                  <option value="smartphone">Mobile Phone</option>
+                  <option value="wifi">SIM / Network</option>
+                  <option value="key">Software / Key</option>
+                  <option value="tablet">Tablet</option>
+                  <option value="monitor">Monitor / Display</option>
+                  <option value="headphones">Accessories</option>
+                  <option value="id-card">ID Card / Badge</option>
+                  <option value="package" selected>Package / General</option>
+                  <option value="briefcase">Equipment</option>
+                  <option value="settings">Hardware / Tools</option>
+                </select>
               </div>
             </div>
             <div class="asset-field-group" style="margin-bottom:0;">
@@ -1009,8 +1075,25 @@ function openEditCategoryModal(categoryId) {
                 <input type="text" id="catFormName" class="asset-pill-input" value="${cat.name}" required>
               </div>
               <div class="asset-field-group">
-                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon (Emoji)</label>
-                <input type="text" id="catFormIcon" class="asset-pill-input" value="${cat.icon || ''}" maxlength="4">
+                <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon</label>
+                <select id="catFormIcon" class="asset-pill-input asset-pill-select">
+                  ${[
+                    ['laptop', 'Laptop'],
+                    ['smartphone', 'Mobile Phone'],
+                    ['wifi', 'SIM / Network'],
+                    ['key', 'Software / Key'],
+                    ['tablet', 'Tablet'],
+                    ['monitor', 'Monitor / Display'],
+                    ['headphones', 'Accessories'],
+                    ['id-card', 'ID Card / Badge'],
+                    ['package', 'Package / General'],
+                    ['briefcase', 'Equipment'],
+                    ['settings', 'Hardware / Tools']
+                  ].map(([k, lbl]) => {
+                    const currentKey = typeof normalizeLucideKey === 'function' ? normalizeLucideKey(cat.icon, 'package') : (cat.icon || 'package');
+                    return `<option value="${k}" ${currentKey === k ? 'selected' : ''}>${lbl}</option>`;
+                  }).join('')}
+                </select>
               </div>
             </div>
             <div class="asset-field-group" style="margin-bottom:0;">
@@ -1356,7 +1439,7 @@ async function handleAddCategory() {
   const newCat = {
     categoryId,
     name,
-    icon: icon || '📦',
+    icon: icon || 'package',
     description: desc || ''
   };
 
@@ -1390,12 +1473,12 @@ async function handleEditCategory(categoryId) {
   }
 
   try {
-    const res = await apiCall('updateAssetCategory', { categoryId, name, icon: icon || '📦', description: desc || '' });
+    const res = await apiCall('updateAssetCategory', { categoryId, name, icon: icon || 'package', description: desc || '' });
     if (res && res.success) {
       const cat = allAssetCategories.find(c => c.categoryId === categoryId);
       if (cat) {
         cat.name = name;
-        cat.icon = icon || '📦';
+        cat.icon = icon || 'package';
         cat.description = desc || '';
       }
       localStorage.setItem('techy_asset_categories', JSON.stringify(allAssetCategories));

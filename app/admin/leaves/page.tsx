@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
+import { ClipboardCheck, User } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_LEAVES_SCRIPTS = [
@@ -40,14 +41,14 @@ export default function AdminLeavesPage() {
               id="tabBtnMyLeaves"
               onClick={() => (window as any).switchLeavesTab?.('my')}
             >
-              <span>👤</span> My Leave Requests
+              <User size={16} strokeWidth={2.2} aria-hidden="true" /> My Leave Requests
             </button>
             <button
               className="leaves-top-tab-btn"
               id="tabBtnReviewLeaves"
               onClick={() => (window as any).switchLeavesTab?.('review')}
             >
-              <span>📋</span> Review Staff Leave Applications
+              <ClipboardCheck size={16} strokeWidth={2.2} aria-hidden="true" /> Review Staff Leave Applications
             </button>
           </div>
 

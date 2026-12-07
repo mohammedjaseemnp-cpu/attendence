@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { GitBranch } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_BRANCHES_SCRIPTS = [
@@ -21,7 +22,10 @@ export default function AdminBranchesPage() {
   return (
     <>
           <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-            <h2 style={{ fontSize: '1.5rem' }}>🔗 Branch Management</h2>
+            <h2 style={{ fontSize: '1.5rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <GitBranch size={22} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+              Branch Management
+            </h2>
           </div>
 
           <div className="branch-layout">

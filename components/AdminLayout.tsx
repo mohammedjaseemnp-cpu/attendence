@@ -1,11 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ensureScriptsLoaded } from '@/components/ScriptRunner';
 import {
   getAdminPageKeyFromPath,
-  getAdminPageTitle,
   isManagementRoute,
 } from '@/lib/routeUtils';
 
@@ -36,22 +35,24 @@ interface SidebarPermissions {
   userName: string;
 }
 
+const DEFAULT_ADMIN_PERMISSIONS: SidebarPermissions = {
+  canDashboard: true,
+  canUsers: true,
+  canRoles: true,
+  canBranches: true,
+  canAssets: true,
+  canTasks: true,
+  canBackend: false,
+  canAttendance: true,
+  canRatios: true,
+  canLeaves: true,
+  canSettings: true,
+  userName: 'Admin',
+};
+
 function readAdminPermissions(): SidebarPermissions {
   if (typeof window === 'undefined') {
-    return {
-      canDashboard: true,
-      canUsers: true,
-      canRoles: true,
-      canBranches: true,
-      canAssets: true,
-      canTasks: true,
-      canBackend: false,
-      canAttendance: true,
-      canRatios: true,
-      canLeaves: true,
-      canSettings: true,
-      userName: 'Admin',
-    };
+    return DEFAULT_ADMIN_PERMISSIONS;
   }
 
   const w = window as any;
@@ -125,6 +126,18 @@ function closeMobileSidebarIfOpen() {
   }
 }
 
+function toggleMobileSidebar() {
+  if (typeof document === 'undefined') return;
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sidebarOverlay');
+  const hamburger = document.getElementById('hamburgerBtn');
+  if (!sidebar) return;
+  const willOpen = !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', willOpen);
+  if (overlay) overlay.classList.toggle('active', willOpen);
+  if (hamburger) hamburger.classList.toggle('active', willOpen);
+}
+
 export function AdminSidebar({
   perms,
   pageKey,
@@ -177,12 +190,20 @@ export function AdminSidebar({
     <aside
       className={`sidebar ios-fluid-sidebar${isExpanded ? ' is-expanded' : ''}${isPinned ? ' is-pinned' : ''}`}
       id="sidebar"
-      onMouseEnter={() => onHoverChange(true)}
-      onMouseLeave={() => onHoverChange(false)}
+      onMouseEnter={() => {
+        if (typeof window !== 'undefined' && window.innerWidth > 768) {
+          onHoverChange(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (typeof window !== 'undefined' && window.innerWidth > 768) {
+          onHoverChange(false);
+        }
+      }}
     >
       <div className="sidebar-brand">
         <div className="sidebar-brand-orb" title="Techythrone Academy">
-          <img src="/assets/logo.png?v=7.0" alt="Techythrone Academy" />
+          <img src="/assets/logo-mark.png?v=1.0" alt="Techythrone Academy" />
         </div>
         <div className="sidebar-brand-title">
           <span className="brand-main">Techythrone</span>
@@ -641,38 +662,50 @@ export function AdminSidebar({
 }
 
 export function AdminHeader({
-  pageTitle,
   userName,
-  onLogout,
 }: {
-  pageTitle: string;
   userName: string;
-  onLogout: () => void;
 }) {
   return (
     <header className="header">
       <div className="header-left">
         <button
+          type="button"
           className="hamburger"
           id="hamburgerBtn"
-          onClick={() => (window as any).toggleSidebar?.()}
+          onClick={toggleMobileSidebar}
           aria-label="Toggle Navigation"
         >
           <span></span>
           <span></span>
           <span></span>
         </button>
-        <h1 className="page-title" id="leavesPageTitle">
-          {pageTitle}
-        </h1>
+        <Link to="/admin/dashboard" className="mobile-header-brand" onClick={closeMobileSidebarIfOpen}>
+          <span className="mobile-header-brand-orb">
+            <img src="/assets/logo-mark.png?v=1.0" alt="Techythrone Academy" />
+          </span>
+          <span className="mobile-header-brand-text">Techythrone</span>
+        </Link>
       </div>
       <div className="header-right">
-        <div className="user-greeting">
-          Logged in as: <strong id="headerUserName">{userName}</strong>
-        </div>
-        <button className="btn-logout" onClick={onLogout}>
-          Logout
-        </button>
+        <Link to="/admin/profile" className="user-greeting header-user-profile-link" title="My Profile">
+          <svg
+            className="header-user-avatar-icon"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.75" />
+            <circle cx="12" cy="9.3" r="3.3" fill="currentColor" />
+            <path
+              d="M5.65 19.72C6.7 16.4 9.1 14.6 12 14.6C14.9 14.6 17.3 16.4 18.35 19.72A10 10 0 0 1 5.65 19.72Z"
+              fill="currentColor"
+            />
+          </svg>
+          <strong id="headerUserName">{userName}</strong>
+        </Link>
       </div>
     </header>
   );
@@ -682,10 +715,9 @@ export default function AdminLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const pageKey = getAdminPageKeyFromPath(location.pathname);
-  const pageTitle = getAdminPageTitle(location.pathname, location.search);
 
-  const [perms, setPerms] = useState<SidebarPermissions>(() =>
-    readAdminPermissions()
+  const [perms, setPerms] = useState<SidebarPermissions>(
+    DEFAULT_ADMIN_PERMISSIONS
   );
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
@@ -748,7 +780,7 @@ export default function AdminLayout() {
       <div
         className="sidebar-overlay"
         id="sidebarOverlay"
-        onClick={() => (window as any).toggleSidebar?.()}
+        onClick={closeMobileSidebarIfOpen}
       ></div>
       <AdminSidebar
         perms={perms}
@@ -760,11 +792,7 @@ export default function AdminLayout() {
         onHoverChange={setIsHovered}
         onTogglePin={() => setIsPinned((prev) => !prev)}
       />
-      <AdminHeader
-        pageTitle={pageTitle}
-        userName={perms.userName}
-        onLogout={handleLogout}
-      />
+      <AdminHeader userName={perms.userName} />
       <main className="main-content">
         <Outlet />
       </main>

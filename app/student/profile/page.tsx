@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { Package } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const STUDENT_SCRIPTS = [
@@ -197,7 +198,10 @@ export default function StudentProfilePage() {
 
             <div className="card" style={{ gridColumn: '1 / -1' }}>
               <div className="card-header">
-                <h3>📦 Assigned Company Assets &amp; Licenses</h3>
+                <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <Package size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Assigned Company Assets &amp; Licenses
+                </h3>
               </div>
               <div className="card-body">
                 <div

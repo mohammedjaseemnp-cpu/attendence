@@ -1,6 +1,15 @@
 'use client';
 
 import { useCallback } from 'react';
+import {
+  CheckSquare,
+  Plus,
+  Save,
+  Shield,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_ROLES_SCRIPTS = [
@@ -32,14 +41,17 @@ export default function AdminRolesPage() {
           >
             <div>
               <div style={{ fontSize: '.85rem', color: 'var(--text-gray)' }}>Management / Role Management</div>
-              <h2 style={{ fontSize: '1.5rem', marginTop: '4px' }}>🛡️ Role Management</h2>
+              <h2 style={{ fontSize: '1.5rem', marginTop: '4px', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <Shield size={22} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                Role Management
+              </h2>
               <p style={{ fontSize: '.9rem', color: 'var(--text-gray)', marginTop: '4px' }}>
                 Configure granular module permissions and manage member assignments across all system roles.
               </p>
             </div>
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span id="userHierarchyBadge" className="badge-exclusive">
-                🛡️ Hierarchy Protected
+              <span id="userHierarchyBadge" className="badge-exclusive" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Shield size={14} strokeWidth={2.2} aria-hidden="true" /> Hierarchy Protected
               </span>
               <button
                 className="btn btn-primary"
@@ -47,12 +59,12 @@ export default function AdminRolesPage() {
                 id="btnOpenCreateRole"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                ✨ + Create Role
+                <Plus size={16} strokeWidth={2.4} aria-hidden="true" /> Create Role
               </button>
             </div>
           </div>
 
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
+          <div className="card role-cards-panel" style={{ marginBottom: '1.5rem' }}>
             <div className="card-body">
               <div className="role-cards-grid" id="roleCardsGrid"></div>
             </div>
@@ -61,73 +73,39 @@ export default function AdminRolesPage() {
           <div className="card" id="permissionsCard" style={{ marginBottom: '1.5rem', display: 'none' }}>
             <div className="card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <h3>🛡️ Role Access Permissions</h3>
-                <span id="selectedRoleBadge" className="badge" style={{ fontSize: '.82rem' }}></span>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  id="btnEditRoleName"
-                  onClick={() => (window as any).openEditRoleModal?.()}
-                  title="Edit Role Name & Details"
-                  style={{
-                    display: 'none',
-                    alignItems: 'center',
-                    gap: '5px',
-                    padding: '5px 12px',
-                    fontSize: '0.8rem',
-                    borderRadius: '999px',
-                    fontWeight: 700,
-                  }}
-                >
-                  ✏️ Edit Role
-                </button>
-                <button
-                  className="btn btn-sm"
-                  id="btnDeleteCustomRole"
-                  onClick={() => (window as any).confirmDeleteRole?.()}
-                  title="Delete this role"
-                  style={{
-                    display: 'none',
-                    alignItems: 'center',
-                    gap: '5px',
-                    background: 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '5px 13px',
-                    fontSize: '0.8rem',
-                    borderRadius: '999px',
-                    fontWeight: 700,
-                    boxShadow: '0 4px 12px rgba(220, 38, 38, 0.25)',
-                  }}
-                >
-                  🗑️ Delete Role
-                </button>
+                <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <Shield size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Role Access Permissions
+                </h3>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={() => (window as any).selectAllPermissions?.()}
                   id="selectAllPermBtn"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
-                  ✅ Select All
+                  <CheckSquare size={14} strokeWidth={2.2} aria-hidden="true" /> Select All
                 </button>
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={() => (window as any).clearAllPermissions?.()}
                   id="clearAllPermBtn"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
-                  ✕ Clear All
+                  <X size={14} strokeWidth={2.4} aria-hidden="true" /> Clear All
                 </button>
                 <button
                   className="btn btn-primary btn-sm"
                   onClick={() => (window as any).savePermissions?.()}
                   id="savePermBtn"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
-                  💾 Save Permissions
+                  <Save size={14} strokeWidth={2.2} aria-hidden="true" /> Save Permissions
                 </button>
               </div>
             </div>
             <div className="card-body">
-              <div id="roleHierarchyNotice"></div>
               <p id="rolePermDesc" style={{ fontSize: '.85rem', color: 'var(--text-gray)', marginBottom: '1rem' }}>
                 Checked modules will be visible in this role&apos;s sidebar. Unchecked modules will be hidden and inaccessible.
               </p>
@@ -138,7 +116,10 @@ export default function AdminRolesPage() {
           <div className="card" id="membersCard" style={{ display: 'none' }}>
             <div className="card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <h3>👥 Members with this Role</h3>
+                <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <Users size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Members with this Role
+                </h3>
                 <span
                   id="memberCountBadge"
                   className="badge"
@@ -149,8 +130,10 @@ export default function AdminRolesPage() {
                 className="btn btn-primary btn-sm"
                 onClick={() => (window as any).openAssignMemberModal?.()}
                 id="assignMemberBtn"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                👤+ Assign Member to <span id="assignRoleName"></span>
+                <UserPlus size={15} strokeWidth={2.2} aria-hidden="true" />
+                Assign Member to <span id="assignRoleName"></span>
               </button>
             </div>
             <div className="card-body">
@@ -296,17 +279,17 @@ export default function AdminRolesPage() {
                       borderRadius: '6px',
                     }}
                   >
-                    <option value="💼">💼 Briefcase (Sales / Head)</option>
-                    <option value="👥">👥 Team (Head / Group)</option>
-                    <option value="📊">📊 Chart (Manager)</option>
-                    <option value="🏢">🏢 Building (Branch)</option>
-                    <option value="🎯">🎯 Target (Lead)</option>
-                    <option value="👨‍🏫">👨‍🏫 Instructor</option>
-                    <option value="🎓">🎓 Student / Trainee</option>
-                    <option value="🛡️">🛡️ Shield (Admin)</option>
-                    <option value="⚙️">⚙️ Gear (Technical / Ops)</option>
-                    <option value="🚀">🚀 Rocket (Growth / Innovation)</option>
-                    <option value="💻">💻 Laptop (Developer)</option>
+                    <option value="briefcase">Briefcase (Sales / Head)</option>
+                    <option value="users">Team (Head / Group)</option>
+                    <option value="bar-chart">Chart (Manager)</option>
+                    <option value="building">Building (Branch)</option>
+                    <option value="target">Target (Lead)</option>
+                    <option value="book-open">Instructor</option>
+                    <option value="graduation-cap">Student / Trainee</option>
+                    <option value="shield">Shield (Admin)</option>
+                    <option value="settings">Gear (Technical / Ops)</option>
+                    <option value="rocket">Rocket (Growth / Innovation)</option>
+                    <option value="laptop">Laptop (Developer)</option>
                   </select>
                 </div>
                 <div>
@@ -322,14 +305,14 @@ export default function AdminRolesPage() {
                       borderRadius: '6px',
                     }}
                   >
-                    <option value="#2563EB">🔵 Blue (#2563EB)</option>
-                    <option value="#7C3AED">🟣 Purple (#7C3AED)</option>
-                    <option value="#0891B2">🔷 Cyan (#0891B2)</option>
-                    <option value="#059669">🟢 Emerald Green (#059669)</option>
-                    <option value="#D97706">🟠 Amber Orange (#D97706)</option>
-                    <option value="#DB2777">🌸 Pink (#DB2777)</option>
-                    <option value="#4F46E5">🟦 Indigo (#4F46E5)</option>
-                    <option value="#6B7280">⚪ Slate Gray (#6B7280)</option>
+                    <option value="#2563EB">Blue (#2563EB)</option>
+                    <option value="#7C3AED">Purple (#7C3AED)</option>
+                    <option value="#0891B2">Cyan (#0891B2)</option>
+                    <option value="#059669">Emerald Green (#059669)</option>
+                    <option value="#D97706">Amber Orange (#D97706)</option>
+                    <option value="#DB2777">Pink (#DB2777)</option>
+                    <option value="#4F46E5">Indigo (#4F46E5)</option>
+                    <option value="#6B7280">Slate Gray (#6B7280)</option>
                   </select>
                 </div>
               </div>
@@ -490,7 +473,24 @@ export default function AdminRolesPage() {
                   boxShadow: '0 4px 12px rgba(220, 38, 38, 0.16)',
                 }}
               >
-                🗑️
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1" />
+                  <rect x="3" y="5" width="18" height="3.2" rx="1.6" />
+                  <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2" />
+                  <line x1="9" y1="11.5" x2="9" y2="18" />
+                  <line x1="12" y1="11.5" x2="12" y2="18" />
+                  <line x1="15" y1="11.5" x2="15" y2="18" />
+                </svg>
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.18rem', fontWeight: 800, color: '#1E1B4B' }}>
@@ -573,6 +573,8 @@ export default function AdminRolesPage() {
                 type="button"
                 id="confirmDeleteRoleSubmitBtn"
                 onClick={() => (window as any).executeDeleteRole?.()}
+                title="Delete Role"
+                aria-label="Delete Role"
                 style={{
                   borderRadius: '999px',
                   padding: '0.62rem 1.45rem',
@@ -582,9 +584,31 @@ export default function AdminRolesPage() {
                   border: 'none',
                   cursor: 'pointer',
                   boxShadow: '0 6px 16px rgba(220, 38, 38, 0.3)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '7px',
                 }}
               >
-                🗑️ Delete Role
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1" />
+                  <rect x="3" y="5" width="18" height="3.2" rx="1.6" />
+                  <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2" />
+                  <line x1="9" y1="11.5" x2="9" y2="18" />
+                  <line x1="12" y1="11.5" x2="12" y2="18" />
+                  <line x1="15" y1="11.5" x2="15" y2="18" />
+                </svg>
+                <span>Delete Role</span>
               </button>
             </div>
           </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { ClipboardList, FolderOpen, Link2 } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_ASSETS_SCRIPTS = [
@@ -44,20 +45,23 @@ export default function AdminAssetsPage() {
             <button
               className="asset-tab active"
               onClick={() => (window as any).switchAssetTab?.('inventory')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              📋 Inventory
+              <ClipboardList size={15} strokeWidth={2.2} aria-hidden="true" /> Inventory
             </button>
             <button
               className="asset-tab"
               onClick={() => (window as any).switchAssetTab?.('assignments')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              🔗 Assignments
+              <Link2 size={15} strokeWidth={2.2} aria-hidden="true" /> Assignments
             </button>
             <button
               className="asset-tab"
               onClick={() => (window as any).switchAssetTab?.('categories')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              📂 Categories
+              <FolderOpen size={15} strokeWidth={2.2} aria-hidden="true" /> Categories
             </button>
           </div>
 
@@ -140,8 +144,9 @@ export default function AdminAssetsPage() {
               <button
                 className="btn btn-primary"
                 onClick={() => (window as any).openAssignAssetModal?.()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                🔗 Assign Asset
+                <Link2 size={15} strokeWidth={2.2} aria-hidden="true" /> Assign Asset
               </button>
             </div>
 

@@ -263,23 +263,32 @@ async function reloadDashboardLiveStats() {
       ? (Array.isArray(leavesRes.data) ? leavesRes.data : (leavesRes.data.leaves || []))
       : [];
 
-    let allEmps = (empListRes && empListRes.success && Array.isArray(empListRes.data))
-      ? empListRes.data.filter(e => e.status !== 'inactive')
+    let allEmpsRaw = (empListRes && empListRes.success && Array.isArray(empListRes.data))
+      ? empListRes.data
       : Object.values(empMap);
 
     // Fallback: If live API returns empty for non-superadmin staff, check cached employees
-    if (allEmps.length === 0) {
+    if (allEmpsRaw.length === 0) {
       try {
         const cached = JSON.parse(localStorage.getItem('techy_employees') || '[]');
         if (Array.isArray(cached) && cached.length > 0) {
-          allEmps = cached.filter(e => e.status !== 'inactive');
+          allEmpsRaw = cached;
         }
       } catch (_) {}
     }
 
+    const isInactiveEmp = (e) => {
+      const st = String(e && e.status || '').toLowerCase().trim();
+      return st === 'inactive' || st === 'suspended' || st === 'deactivated';
+    };
+
+    const allEmps = allEmpsRaw.filter(e => !isInactiveEmp(e));
+    const inactiveEmpsCount = allEmpsRaw.length - allEmps.length;
+
     const todayStr = new Date().toISOString().split('T')[0];
 
     const todayApprovedLeaves = allLeaves.filter(l => l.date === todayStr && (l.status || '').toLowerCase() === 'approved');
+    const pendingLeavesCount = allLeaves.filter(l => (l.status || '').toLowerCase() === 'pending').length;
     const leaveMap = {};
     todayApprovedLeaves.forEach(l => { leaveMap[l.empId] = l; });
 
@@ -288,31 +297,99 @@ async function reloadDashboardLiveStats() {
     todayRecords.forEach(r => { checkInMap[r.empId] = r; });
 
     let present = 0, late = 0;
-    todayRecords.forEach(r => {
+    Object.values(checkInMap).forEach(r => {
       const st = (r.status || '').toLowerCase();
       if (st === 'late') late++;
       else present++;
     });
 
     const onLeave = todayApprovedLeaves.length;
-    const totalEmployees = allEmps.length > 0 ? allEmps.length : (data.totalEmployees || 0);
+    const totalEmployees = allEmpsRaw.length > 0 ? allEmpsRaw.length : (data.totalEmployees || 0);
+    const activeEmployeesCount = allEmps.length > 0 ? allEmps.length : totalEmployees;
     const presentCount = (present > 0 || allEmps.length > 0) ? present : (data.present || 0);
     const lateCount = (late > 0 || allEmps.length > 0) ? late : (data.late || 0);
     const onLeaveCount = (onLeave > 0 || allEmps.length > 0) ? onLeave : (data.onLeave || 0);
-    const absent = (allEmps.length > 0) ? Math.max(0, totalEmployees - (presentCount + lateCount + onLeaveCount)) : (data.absent || 0);
+    const absent = (allEmps.length > 0) ? Math.max(0, activeEmployeesCount - (presentCount + lateCount + onLeaveCount)) : (data.absent || 0);
 
     // Update stat numbers
     const totEl = document.getElementById('statTotalEmployees');
+    const activeEl = document.getElementById('statActiveEmployees');
+    const inactiveEl = document.getElementById('statInactiveEmployees');
     const presEl = document.getElementById('statPresentToday');
     const lateEl = document.getElementById('statLateToday');
     const absEl = document.getElementById('statAbsentToday');
     const leaveEl = document.getElementById('statOnLeaveToday');
+    const pendingLeavesEl = document.getElementById('statPendingLeaves');
 
     if (totEl) totEl.textContent = totalEmployees;
+    if (activeEl) activeEl.textContent = activeEmployeesCount;
+    if (inactiveEl) inactiveEl.textContent = inactiveEmpsCount;
     if (presEl) presEl.textContent = presentCount;
     if (lateEl) lateEl.textContent = lateCount;
     if (absEl) absEl.textContent = absent;
     if (leaveEl) leaveEl.textContent = onLeaveCount;
+    if (pendingLeavesEl) pendingLeavesEl.textContent = pendingLeavesCount;
+
+    // Render Live Department Headcount & Distribution Grid
+    const deptGrid = document.getElementById('departmentCountsGrid');
+    if (deptGrid) {
+      if (allEmps.length === 0) {
+        deptGrid.innerHTML = '<div class="text-muted" style="padding:0.75rem 0;font-size:0.9rem;">No active employees assigned to departments yet.</div>';
+      } else {
+        const deptStatsMap = {};
+        allEmps.forEach(emp => {
+          const rawDept = String(emp.department || '').trim();
+          const deptName = rawDept || 'General';
+          if (!deptStatsMap[deptName]) {
+            deptStatsMap[deptName] = { name: deptName, total: 0, present: 0, onLeave: 0, absent: 0 };
+          }
+          const entry = deptStatsMap[deptName];
+          entry.total += 1;
+          if (checkInMap[emp.id]) {
+            entry.present += 1;
+          } else if (leaveMap[emp.id]) {
+            entry.onLeave += 1;
+          } else {
+            entry.absent += 1;
+          }
+        });
+
+        const sortedDepts = Object.values(deptStatsMap).sort((a, b) => {
+          if (b.total !== a.total) return b.total - a.total;
+          return a.name.localeCompare(b.name);
+        });
+
+        deptGrid.innerHTML = sortedDepts.map(d => {
+          const sharePct = activeEmployeesCount > 0 ? Math.round((d.total / activeEmployeesCount) * 100) : 0;
+          const memberLabel = d.total === 1 ? 'member' : 'members';
+          const breakdownParts = [
+            `<span class="dept-stat-present">${d.present} present</span>`,
+            `<span class="dept-stat-absent">${d.absent} absent</span>`
+          ];
+          if (d.onLeave > 0) {
+            breakdownParts.push(`<span class="dept-stat-leave">${d.onLeave} on leave</span>`);
+          }
+          return `
+            <div class="dept-distribution-tile">
+              <div class="dept-distribution-top">
+                <div class="dept-distribution-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</div>
+                <div class="dept-distribution-count-wrap">
+                  <span class="dept-distribution-count">${d.total}</span>
+                  <span class="dept-distribution-unit">${memberLabel}</span>
+                </div>
+              </div>
+              <div class="dept-distribution-bar-track" aria-label="${sharePct}% of active workforce">
+                <div class="dept-distribution-bar-fill" style="width:${Math.max(4, sharePct)}%;"></div>
+              </div>
+              <div class="dept-distribution-meta">
+                <div class="dept-distribution-breakdown">${breakdownParts.join('<span class="dept-meta-sep" aria-hidden="true">·</span>')}</div>
+                <span class="dept-distribution-share">${sharePct}%</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
 
     // Render Today's Attendance Table for ALL Active Employees
     const todayTableBody = document.getElementById('todayAttendanceBody');
@@ -377,7 +454,7 @@ async function reloadDashboardLiveStats() {
     if (lateContainer) {
       const lateList = todayRecords.filter(r => (r.status || '').toLowerCase() === 'late');
       if (lateList.length === 0) {
-        lateContainer.innerHTML = '<div class="text-muted" style="font-size:0.9rem;">🎉 No late arrivals today! Everyone is on time.</div>';
+        lateContainer.innerHTML = `<div class="text-muted ui-icon-inline" style="font-size:0.9rem;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 16) : ''} No late arrivals today! Everyone is on time.</div>`;
       } else {
         lateContainer.innerHTML = lateList.map(r => {
           const emp = empMap[r.empId];
@@ -401,6 +478,10 @@ async function reloadDashboardLiveStats() {
     }
   } catch (err) {
     console.error('Error reloading dashboard live stats:', err);
+    const deptGrid = document.getElementById('departmentCountsGrid');
+    if (deptGrid) {
+      deptGrid.innerHTML = '<div class="text-muted" style="padding:0.75rem 0;font-size:0.9rem;">Unable to load department distribution right now.</div>';
+    }
   }
 }
 
@@ -484,13 +565,13 @@ async function refreshStaffAttendanceStatus(userId) {
       }
       if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
       if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
-      if (checkInLocEl) checkInLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked in yet</span>';
-      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Not checked out yet</span>';
+      if (checkInLocEl) checkInLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked in yet</span>`;
+      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked out yet</span>`;
       if (workHoursEl) workHoursEl.textContent = '--';
       if (checkInBtn) {
         checkInBtn.style.display = 'inline-flex';
         checkInBtn.disabled = false;
-        checkInBtn.innerHTML = '<span>📸</span> Check In Now';
+        checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
       }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
       if (msgEl) msgEl.textContent = 'Please check in when your work begins.';
@@ -520,9 +601,9 @@ async function refreshStaffAttendanceStatus(userId) {
         const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(metaObj)
           : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(truncateText(addr, 35))}</span>${badgeHtml}</div>`;
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${badgeHtml}</div>`;
       }
-      if (checkOutLocEl) checkOutLocEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">📍 Pending check-out</span>';
+      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Pending check-out</span>`;
       
       // Calculate and display accurate live working hours
       if (workHoursEl) {
@@ -572,7 +653,7 @@ async function refreshStaffAttendanceStatus(userId) {
         const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(inMetaObj)
           : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">📍 ${escapeHtml(truncateText(addr, 35))}</span>${inBadgeHtml}</div>`;
+        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${inBadgeHtml}</div>`;
       }
       if (checkOutLocEl) {
         const outMetaObj = {
@@ -589,7 +670,7 @@ async function refreshStaffAttendanceStatus(userId) {
         const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
           ? formatPhase5StatusBadgeHtml(outMetaObj)
           : '';
-        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">📍 ${escapeHtml(truncateText(outAddr, 35))}</span>${outBadgeHtml}</div>`;
+        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(outAddr, 35))}</span>${outBadgeHtml}</div>`;
       }
       // Accurate completed working hours
       if (workHoursEl) {
@@ -599,16 +680,16 @@ async function refreshStaffAttendanceStatus(userId) {
         if (checkInBtn) {
           checkInBtn.style.display = 'inline-flex';
           checkInBtn.disabled = false;
-          checkInBtn.innerHTML = '<span>📸</span> Check In Again (New Session)';
+          checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Again (New Session)`;
         }
         if (checkOutBtn) checkOutBtn.style.display = 'none';
         if (msgEl) {
-          msgEl.innerHTML = '<span style="color:#059669;font-weight:600;">✅ Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>';
+          msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>`;
         }
       } else {
         if (checkInBtn) checkInBtn.style.display = 'none';
         if (checkOutBtn) checkOutBtn.style.display = 'none';
-        if (msgEl) msgEl.innerHTML = '<span style="color:#059669;font-weight:600;">✅ You have completed your attendance for today. Great job!</span>';
+        if (msgEl) msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} You have completed your attendance for today. Great job!</span>`;
       }
     }
   } catch (err) {
@@ -626,9 +707,9 @@ function showStaffLocationErrorWithRetry(errorMessage, retryActionName) {
   const retryHandler = retryActionName === 'checkOut' ? 'handleStaffCheckOut()' : 'handleStaffCheckIn()';
   msgEl.innerHTML = `
     <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
-      <span style="font-size:0.84rem;font-weight:600;">⚠️ ${safeMsg}</span>
-      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;">
-        🔄 Retry Location
+      <span class="ui-icon-inline" style="font-size:0.84rem;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 15) : ''} ${safeMsg}</span>
+      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
+        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} Retry Location
       </button>
     </div>
   `;
@@ -646,13 +727,13 @@ async function handleStaffCheckIn() {
 
   const btn = document.getElementById('staffCheckInBtn');
   const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
-  const originalBtnHtml = btn ? btn.innerHTML : '<span>📸</span> Check In Now';
+  const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Fetching location...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
   }
   if (msgEl) {
-    msgEl.innerHTML = '<span style="color:#1E40AF;font-weight:600;">⏳ Fetching location...</span>';
+    msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#1E40AF;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Fetching location...</span>`;
   }
 
   try {
@@ -727,7 +808,7 @@ async function handleStaffCheckIn() {
 
     if (result && result.success) {
       const statusText = (result.data && result.data.status) ? result.data.status : 'Present';
-      showToast('🎉 Check-in recorded successfully! Status: ' + statusText, 'success');
+      showToast('Check-in recorded successfully! Status: ' + statusText, 'success');
       refreshStaffAttendanceStatus(session.userId).catch(() => {});
       reloadDashboardLiveStats().catch(() => {});
       const historySec = document.getElementById('staffHistorySection');
@@ -763,13 +844,13 @@ async function handleStaffCheckOut() {
 
   const btn = document.getElementById('staffCheckOutBtn');
   const msgEl = document.getElementById('staffAttendanceMessage');
-  const originalBtnHtml = btn ? btn.innerHTML : '<span>👋</span> Check Out Now';
+  const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Fetching location...';
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
   }
   if (msgEl) {
-    msgEl.innerHTML = '<span style="color:#1E40AF;font-weight:600;">⏳ Fetching location...</span>';
+    msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#1E40AF;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Fetching location...</span>`;
   }
 
   try {
@@ -844,7 +925,7 @@ async function handleStaffCheckOut() {
 
     if (result && result.success) {
       const hoursText = (result.data && result.data.totalHours) ? ` (${result.data.totalHours} hrs)` : '';
-      showToast('🎉 Check-out recorded successfully!' + hoursText, 'success');
+      showToast('Check-out recorded successfully!' + hoursText, 'success');
       refreshStaffAttendanceStatus(session.userId).catch(() => {});
       reloadDashboardLiveStats().catch(() => {});
       const historySec = document.getElementById('staffHistorySection');
@@ -885,7 +966,7 @@ async function toggleStaffAttendanceHistory() {
     await loadStaffAttendanceHistory(session.userId);
   } else {
     sec.style.display = 'none';
-    if (btn) btn.innerHTML = '<span>📅</span> My Attendance History';
+    if (btn) btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('calendar', 15) : ''} My Attendance History`;
   }
 }
 
@@ -917,7 +998,7 @@ async function loadStaffAttendanceHistory(userId) {
       let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
       if (r.checkInPhotoUrl) {
         inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'Check-In Verification (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${r.checkInAddress || ''}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-          <span>📸</span> View Photo
+          ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
         </button>`;
       }
 
@@ -925,8 +1006,8 @@ async function loadStaffAttendanceHistory(userId) {
       if (r.checkInLat && r.checkInLng) {
         inLoc = `<div>
           <div style="font-size:0.8rem; color:#374151;">${r.checkInAddress || 'Coordinates logged'}</div>
-          <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
-            📍 Map (${r.checkInLat.toFixed(4)}, ${r.checkInLng.toFixed(4)})
+          <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
+            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${r.checkInLat.toFixed(4)}, ${r.checkInLng.toFixed(4)})
           </a>
         </div>`;
       } else if (r.checkInAddress) {
@@ -936,7 +1017,7 @@ async function loadStaffAttendanceHistory(userId) {
       let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
       if (r.checkOutPhotoUrl) {
         outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'Check-Out Verification (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${r.checkOutAddress || ''}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-          <span>📸</span> View Photo
+          ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
         </button>`;
       }
 
@@ -944,8 +1025,8 @@ async function loadStaffAttendanceHistory(userId) {
       if (r.checkOutLat && r.checkOutLng) {
         outLoc = `<div>
           <div style="font-size:0.8rem; color:#374151;">${r.checkOutAddress || 'Coordinates logged'}</div>
-          <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
-            📍 Map (${r.checkOutLat.toFixed(4)}, ${r.checkOutLng.toFixed(4)})
+          <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
+            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${r.checkOutLat.toFixed(4)}, ${r.checkOutLng.toFixed(4)})
           </a>
         </div>`;
       } else if (r.checkOutAddress) {
@@ -1053,15 +1134,36 @@ function renderEmployeesTable(employees) {
         <td><span class="badge ${emp.role === 'admin' ? 'badge-present' : 'badge-leave'}">${safeRole}</span></td>
         <td style="white-space: nowrap; width: 280px; min-width: 280px;">
           <div style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; gap: 8px !important;">
-            <button class="btn btn-secondary btn-sm" onclick="openEditEmployeeModal('${safeId}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
-              Edit
+            <button type="button" class="icon-edit-btn" onclick="openEditEmployeeModal('${safeId}')" title="Edit Employee" aria-label="Edit Employee">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+                <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+                <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+              </svg>
             </button>
-            <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleEmployeeStatus('${safeId}', '${emp.status}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
-              ${isActive ? 'Deactivate' : 'Activate'}
-            </button>
+            ${isActive ? `
+              <button type="button" class="icon-deactivate-btn" onclick="toggleEmployeeStatus('${safeId}', '${emp.status}')" title="Deactivate Employee" aria-label="Deactivate Employee">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="10.65" y="7.3" width="2.7" height="9.4" rx="0.35" fill="currentColor"/>
+                </svg>
+              </button>
+            ` : `
+              <button type="button" class="btn btn-success btn-sm" onclick="toggleEmployeeStatus('${safeId}', '${emp.status}')" style="padding: 5px 12px; font-size: 0.82rem; white-space: nowrap; flex-shrink: 0;">
+                Activate
+              </button>
+            `}
             ${emp.id !== 'EMP001' ? `
-              <button class="btn btn-sm" onclick="confirmDeleteEmployee('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 5px 12px; font-size: 0.82rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
-                Delete
+              <button type="button" class="icon-delete-btn" onclick="confirmDeleteEmployee('${safeId}', '${escapeHtml(deleteNameParam)}')" title="Delete Employee" aria-label="Delete Employee">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                  <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                  <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                  <line x1="9" y1="11.5" x2="9" y2="18"/>
+                  <line x1="12" y1="11.5" x2="12" y2="18"/>
+                  <line x1="15" y1="11.5" x2="15" y2="18"/>
+                </svg>
               </button>
             ` : ''}
           </div>
@@ -1503,7 +1605,7 @@ async function loadMyStaffAttendance() {
           let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
           if (r.checkInPhotoUrl) {
             inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'My Check-In Photo (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${escapeHtml(safeInAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-              <span>📸</span> View Photo
+              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
             </button>`;
           }
 
@@ -1511,8 +1613,8 @@ async function loadMyStaffAttendance() {
           if (r.checkInLat && r.checkInLng) {
             inLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge">
-                📍 View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
               </a>
               ${inBadgeHtml}
             </div>`;
@@ -1523,7 +1625,7 @@ async function loadMyStaffAttendance() {
           let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
           if (r.checkOutPhotoUrl) {
             outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'My Check-Out Photo (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${escapeHtml(safeOutAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-              <span>📸</span> View Photo
+              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
             </button>`;
           }
 
@@ -1531,8 +1633,8 @@ async function loadMyStaffAttendance() {
           if (r.checkOutLat && r.checkOutLng) {
             outLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge">
-                📍 View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
               </a>
               ${outBadgeHtml}
             </div>`;
@@ -1917,8 +2019,8 @@ async function loadAdminAttendance() {
       const checkInLoc = (r.checkInLat && r.checkInLng)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge">
-              📍 Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
             </a>
             ${formatLocMetaBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}
           </div>`
@@ -1929,8 +2031,8 @@ async function loadAdminAttendance() {
       const checkOutLoc = (r.checkOutLat && r.checkOutLng)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge">
-              📍 Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
             </a>
             ${formatLocMetaBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}
           </div>`
@@ -1999,7 +2101,7 @@ async function loadAllRatios() {
   const tbody = document.getElementById('ratiosTableBody');
 
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);">⏳ Calculating attendance ratios...</td></tr>';
+  tbody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);"><span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 15) : ''} Calculating attendance ratios...</span></td></tr>`;
 
   try {
     const res = await getAttendanceRatios(month, year);
@@ -2366,15 +2468,9 @@ async function initProfilePage() {
     const roleBadgeEl = document.getElementById('myProfileRoleBadge');
     if (roleBadgeEl) {
       roleBadgeEl.textContent = `${tierName} (Tier ${myTier})`;
-      if (myTier === 1) {
-        roleBadgeEl.style.background = '#FEE2E2';
-        roleBadgeEl.style.color = '#DC2626';
-        roleBadgeEl.style.borderColor = '#FCA5A5';
-      } else {
-        roleBadgeEl.style.background = '#EDE9FE';
-        roleBadgeEl.style.color = '#7C3AED';
-        roleBadgeEl.style.borderColor = '#C4B5FD';
-      }
+      roleBadgeEl.style.background = '#F5F3FF';
+      roleBadgeEl.style.color = '#5B21B6';
+      roleBadgeEl.style.borderColor = '#DDD6FE';
     }
 
     const emailEl = document.getElementById('myProfileDisplayEmail');
@@ -2499,13 +2595,9 @@ async function initSettingsPage() {
     const roleBadgeEl = document.getElementById('profileRoleBadge');
     if (roleBadgeEl) {
       roleBadgeEl.textContent = `${tierName} (Tier ${myTier})`;
-      if (myTier === 1) {
-        roleBadgeEl.style.background = '#FEE2E2';
-        roleBadgeEl.style.color = '#DC2626';
-      } else {
-        roleBadgeEl.style.background = '#EDE9FE';
-        roleBadgeEl.style.color = '#7C3AED';
-      }
+      roleBadgeEl.style.background = '#F5F3FF';
+      roleBadgeEl.style.color = '#5B21B6';
+      roleBadgeEl.style.borderColor = '#DDD6FE';
     }
 
     const emailEl = document.getElementById('profileEmail');
@@ -2529,7 +2621,7 @@ async function initSettingsPage() {
     const isSuperAdmin = (session.userId === 'EMP001') || (session.userRole || '').toLowerCase() === 'superadmin';
     const renameNoticeEl = document.getElementById('superAdminRenameNotice');
     if (renameNoticeEl && isSuperAdmin) {
-      renameNoticeEl.innerHTML = '<span>👑</span> <span>You are the Super Administrator with master privileges to edit any member names in <strong><a href="users.html" style="color:#7C3AED; text-decoration:underline;">User Management</a></strong>.</span>';
+      renameNoticeEl.innerHTML = `<span style="display:inline-flex;align-items:center;color:#7C3AED;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 16) : ''}</span> <span>You are the Super Administrator with master privileges to edit any member names in <strong><a href="users.html" style="color:#7C3AED; text-decoration:underline;">User Management</a></strong>.</span>`;
     }
   }
 
@@ -2750,7 +2842,7 @@ async function loadGoogleMapsKeyStatus() {
       const json = await res.json();
       if (json && json.success && json.data) {
         if (json.data.configured) {
-          badge.textContent = '🟢 Active';
+          badge.innerHTML = '<span class="ui-icon-inline"><span class="ui-icon-dot" style="background:#10B981;"></span> Active</span>';
           badge.style.background = '#DCFCE7';
           badge.style.color = '#166534';
           if (maskEl) {
@@ -2758,7 +2850,7 @@ async function loadGoogleMapsKeyStatus() {
             maskEl.textContent = `Saved Key: ${json.data.maskedKey}`;
           }
         } else {
-          badge.textContent = '⚪ Free OSM Mode';
+          badge.innerHTML = '<span class="ui-icon-inline"><span class="ui-icon-dot" style="background:#9CA3AF;"></span> Free OSM Mode</span>';
           badge.style.background = '#F3F4F6';
           badge.style.color = '#4B5563';
           if (maskEl) maskEl.style.display = 'none';
@@ -2766,7 +2858,7 @@ async function loadGoogleMapsKeyStatus() {
       }
     }
   } catch (_) {
-    badge.textContent = '⚪ Local Mode';
+    badge.innerHTML = '<span class="ui-icon-inline"><span class="ui-icon-dot" style="background:#9CA3AF;"></span> Local Mode</span>';
   }
 }
 
@@ -2805,7 +2897,7 @@ async function handleTestGoogleMapsKey() {
   const session = getSession();
   const apiKey = (input?.value || '').trim();
 
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Testing...'; }
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Testing...</span>`; }
   try {
     const res = await fetch('/api/maps-config', {
       method: 'POST',
@@ -2822,18 +2914,18 @@ async function handleTestGoogleMapsKey() {
         const coordsText = (Number.isFinite(Number(json.data.lat)) && Number.isFinite(Number(json.data.lng)))
           ? `Coords: ${Number(json.data.lat).toFixed(5)}, ${Number(json.data.lng).toFixed(5)}`
           : 'Geocoding Verified';
-        out.innerHTML = `✅ <strong>${json.data.address || json.message || 'Verified'}</strong><br><span style="font-size:0.78rem;">${coordsText}</span>`;
+        out.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} <strong>${escapeHtml(json.data.address || json.message || 'Verified')}</strong></span><br><span style="font-size:0.78rem;">${coordsText}</span>`;
       } else {
         out.style.background = '#FEF2F2';
         out.style.border = '1px solid #FECACA';
         out.style.color = '#991B1B';
-        out.textContent = '❌ ' + ((json && json.message) || 'Google Maps API test failed.');
+        out.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('x-circle', 15) : ''} ${escapeHtml((json && json.message) || 'Google Maps API test failed.')}</span>`;
       }
     }
   } catch (err) {
     showToast('Test error: ' + err.message, 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔍 Test Location API'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('search', 14) : ''} Test Location API</span>`; }
   }
 }
 
@@ -2845,14 +2937,14 @@ let allBranchesList = [];
 let allRolesList = [];
 
 const DEFAULT_ROLE_DEFINITIONS = [
-  { id: 'superadmin', name: 'Super Admin', icon: '👑', color: '#DC2626', tier: 1 },
-  { id: 'admin', name: 'Admin', icon: '🛡️', color: '#7C3AED', tier: 2 },
-  { id: 'teamhead', name: 'Team Head', icon: '👥', color: '#2563EB', tier: 3 },
-  { id: 'teammanager', name: 'Team Manager', icon: '📊', color: '#0891B2', tier: 4 },
-  { id: 'branchhead', name: 'Branch Head', icon: '🏢', color: '#059669', tier: 5 },
-  { id: 'teamlead', name: 'Team Lead', icon: '🎯', color: '#D97706', tier: 6 },
-  { id: 'instructor', name: 'Instructor', icon: '👨‍🏫', color: '#DB2777', tier: 7 },
-  { id: 'trainee', name: 'Trainee', icon: '🎓', color: '#6B7280', tier: 8 }
+  { id: 'superadmin', name: 'Super Admin', icon: 'crown', color: '#6D28D9', tier: 1 },
+  { id: 'admin', name: 'Admin', icon: 'shield', color: '#6D28D9', tier: 2 },
+  { id: 'teamhead', name: 'Team Head', icon: 'users', color: '#6D28D9', tier: 3 },
+  { id: 'teammanager', name: 'Team Manager', icon: 'bar-chart', color: '#6D28D9', tier: 4 },
+  { id: 'branchhead', name: 'Branch Head', icon: 'building', color: '#6D28D9', tier: 5 },
+  { id: 'teamlead', name: 'Team Lead', icon: 'target', color: '#6D28D9', tier: 6 },
+  { id: 'instructor', name: 'Instructor', icon: 'book-open', color: '#6D28D9', tier: 7 },
+  { id: 'trainee', name: 'Trainee', icon: 'graduation-cap', color: '#6D28D9', tier: 8 }
 ];
 
 function getActiveRoleDefinitions() {
@@ -2867,8 +2959,8 @@ function getActiveRoleDefinitions() {
   return deduplicated.map(r => ({
     id: r.roleId,
     name: r.roleName,
-    icon: r.icon || '💼',
-    color: r.color || '#2563EB',
+    icon: r.icon || 'briefcase',
+    color: '#6D28D9',
     tier: Number(r.hierarchy) || 8,
     description: r.description || '',
     permissions: r.permissions || [],
@@ -2882,7 +2974,7 @@ function getRoleBadge(role) {
   const defs = getActiveRoleDefinitions();
   const found = defs.find(x => x.id === clean || x.id === r);
   if (found) {
-    return `<span class="badge" style="background: ${found.color}; color: #fff;">${found.icon} ${found.name}</span>`;
+    return `<span class="badge ui-icon-inline" style="background: #F5F3FF; color: #5B21B6; border: 1px solid #DDD6FE;">${typeof lucideIcon === 'function' ? lucideIcon(found.icon, 12) : ''} ${escapeHtml(found.name)}</span>`;
   }
   const labels = {
     superadmin: 'Super Admin',
@@ -2989,7 +3081,7 @@ function updateUsersHeaderBadges() {
     const enabledCount = allUsersList.filter(u =>
       (typeof isUserMultiLoginAllowed === 'function' ? isUserMultiLoginAllowed(u) : Boolean(u.allowMultipleLogin))
     ).length;
-    multiBadge.textContent = `🔄 ${enabledCount} Multi-Login Enabled`;
+    multiBadge.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('repeat', 13) : ''} ${enabledCount} Multi-Login Enabled</span>`;
   }
 }
 
@@ -3081,40 +3173,87 @@ function renderUsersTable(users) {
     if (isCallerSuperAdmin) {
       if (isTargetSuperAdmin) {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
-            Edit Profile
+          <button type="button" class="icon-edit-btn" onclick="openEditUserModal('${safeId}')" title="Edit Profile" aria-label="Edit Profile">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+              <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+              <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+            </svg>
           </button>
-          <span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.72rem; font-weight:700;">👑 Master</span>
+          <span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.72rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master</span>
         `;
       } else {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
-            Edit
+          <button type="button" class="icon-edit-btn" onclick="openEditUserModal('${safeId}')" title="Edit User" aria-label="Edit User">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+              <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+              <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+            </svg>
           </button>
-          <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
-            ${isActive ? 'Deactivate' : 'Activate'}
-          </button>
-          <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 4px 9px; font-size: 0.75rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
-            Delete
+          ${isActive ? `
+            <button type="button" class="icon-deactivate-btn" onclick="toggleUserStatus('${safeId}', '${u.status}')" title="Deactivate User" aria-label="Deactivate User">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="2.6"/>
+                <rect x="10.65" y="7.3" width="2.7" height="9.4" rx="0.35" fill="currentColor"/>
+              </svg>
+            </button>
+          ` : `
+            <button type="button" class="btn btn-success btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
+              Activate
+            </button>
+          `}
+          <button type="button" class="icon-delete-btn" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" title="Delete User" aria-label="Delete User">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+              <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+              <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+              <line x1="9" y1="11.5" x2="9" y2="18"/>
+              <line x1="12" y1="11.5" x2="12" y2="18"/>
+              <line x1="15" y1="11.5" x2="15" y2="18"/>
+            </svg>
           </button>
         `;
       }
     } else {
       if (isTargetSuperAdmin) {
-        actionButtonsHtml = `<span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.72rem; font-weight:700;">👑 Master</span>`;
+        actionButtonsHtml = `<span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.72rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master</span>`;
       } else if (!canManageUser && !isSelf) {
-        actionButtonsHtml = `<span class="badge" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.72rem; font-weight:600;">🔒 Tier ${userTier} Protected</span>`;
+        actionButtonsHtml = `<span class="badge ui-icon-inline" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.72rem; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Tier ${userTier} Protected</span>`;
       } else {
         actionButtonsHtml = `
-          <button class="btn btn-secondary btn-sm" onclick="openEditUserModal('${safeId}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
-            Edit
+          <button type="button" class="icon-edit-btn" onclick="openEditUserModal('${safeId}')" title="Edit User" aria-label="Edit User">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+              <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+              <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+            </svg>
           </button>
           ${!isSelf ? `
-            <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
-              ${isActive ? 'Deactivate' : 'Activate'}
-            </button>
-            <button class="btn btn-sm" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" style="background: #DC2626 !important; color: #ffffff !important; border: 1px solid #DC2626; padding: 4px 9px; font-size: 0.75rem; font-weight: 600; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;" title="Permanently Delete">
-              Delete
+            ${isActive ? `
+              <button type="button" class="icon-deactivate-btn" onclick="toggleUserStatus('${safeId}', '${u.status}')" title="Deactivate User" aria-label="Deactivate User">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="10.65" y="7.3" width="2.7" height="9.4" rx="0.35" fill="currentColor"/>
+                </svg>
+              </button>
+            ` : `
+              <button type="button" class="btn btn-success btn-sm" onclick="toggleUserStatus('${safeId}', '${u.status}')" style="padding: 4px 9px; font-size: 0.75rem; white-space: nowrap; flex-shrink: 0;">
+                Activate
+              </button>
+            `}
+            <button type="button" class="icon-delete-btn" onclick="confirmDeleteUser('${safeId}', '${escapeHtml(deleteNameParam)}')" title="Delete User" aria-label="Delete User">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                <line x1="9" y1="11.5" x2="9" y2="18"/>
+                <line x1="12" y1="11.5" x2="12" y2="18"/>
+                <line x1="15" y1="11.5" x2="15" y2="18"/>
+              </svg>
             </button>
           ` : ''}
         `;
@@ -3129,11 +3268,15 @@ function renderUsersTable(users) {
             <div class="member-avatar" style="width: 32px; height: 32px; font-size: 0.8rem;">${initial}</div>
             <div>
               <div style="font-weight: 700; color: #1F2937; font-size: 0.85rem; line-height: 1.2;">${safeName}</div>
-              <div style="font-size: .72rem; color: #4B5563; font-weight: 500; white-space: nowrap; margin-top: 2px;">
-                📁 ${safeDept} • ${
-                  (u.workMode || 'onsite') === 'remote' ? '🏠 Remote' :
-                  (u.workMode || 'onsite') === 'hybrid' ? '🔄 Hybrid' :
-                  (u.workMode || 'onsite') === 'intern' ? '🎓 Intern' : '🏢 On-Site'
+              <div style="font-size: .72rem; color: #4B5563; font-weight: 500; white-space: nowrap; margin-top: 2px; display: inline-flex; align-items: center; gap: 4px;">
+                ${typeof lucideIcon === 'function' ? lucideIcon('folder', 11) : ''} ${safeDept} • ${
+                  (u.workMode || 'onsite') === 'remote'
+                    ? `${typeof lucideIcon === 'function' ? lucideIcon('home', 11) : ''} Remote`
+                    : (u.workMode || 'onsite') === 'hybrid'
+                    ? `${typeof lucideIcon === 'function' ? lucideIcon('repeat', 11) : ''} Hybrid`
+                    : (u.workMode || 'onsite') === 'intern'
+                    ? `${typeof lucideIcon === 'function' ? lucideIcon('graduation-cap', 11) : ''} Intern`
+                    : `${typeof lucideIcon === 'function' ? lucideIcon('building', 11) : ''} On-Site`
                 }
               </div>
             </div>
@@ -3141,7 +3284,7 @@ function renderUsersTable(users) {
         </td>
         <td style="white-space: nowrap; font-size: 0.79rem; max-width: 175px; overflow: hidden; text-overflow: ellipsis;" title="${safeEmail}">${safeEmail}</td>
         <td style="white-space: nowrap;">
-          ${safeBranch ? `<span class="badge" style="background:#EDE9FE; color:#5B21B6; font-weight:600; font-size:.72rem;">🏢 ${safeBranch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
+          ${safeBranch ? `<span class="badge ui-icon-inline" style="background:#EDE9FE; color:#5B21B6; font-weight:600; font-size:.72rem;">${typeof lucideIcon === 'function' ? lucideIcon('building', 11) : ''} ${safeBranch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
         </td>
         <td style="white-space: nowrap;">${getRoleBadge(u.role)}</td>
         <td style="white-space: nowrap;">
@@ -3306,7 +3449,7 @@ function openEditUserModal(userId) {
     nameInput.style.backgroundColor = '#F3F4F6';
     nameInput.style.cursor = 'not-allowed';
     if (nameNotice) {
-      nameNotice.textContent = '🔒 Only Super Admin has privilege to modify employee names.';
+      nameNotice.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Only Super Admin has privilege to modify employee names.</span>`;
       nameNotice.style.display = 'block';
     }
   }
@@ -3352,11 +3495,11 @@ function openEditUserModal(userId) {
         assetsList.innerHTML = userAssignments.map(asgn => {
           const asset = assets.find(a => a.assetId === asgn.assetId);
           const cat = asset ? categories.find(c => c.categoryId === asset.categoryId) : null;
-          const icon = cat ? (cat.icon || '📦') : '📦';
-          const assetName = asset ? asset.name : asgn.assetId;
-          const identifier = (asset && (asset.serialNumber || asset.licenseKey)) ? ` (${asset.serialNumber || asset.licenseKey})` : '';
+          const iconKey = cat ? (cat.icon || 'package') : 'package';
+          const assetName = escapeHtml(asset ? asset.name : asgn.assetId);
+          const identifier = (asset && (asset.serialNumber || asset.licenseKey)) ? ` (${escapeHtml(asset.serialNumber || asset.licenseKey)})` : '';
           return `<div style="display: flex; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #E5E7EB;">
-            <span>${icon} <strong>${assetName}</strong>${identifier}</span>
+            <span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon(iconKey, 14) : ''} <strong>${assetName}</strong>${identifier}</span>
             <span style="font-size: 0.75rem; color: #166534; background: #DCFCE7; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Active</span>
           </div>`;
         }).join('');
@@ -3594,7 +3737,7 @@ async function initRolesManagementPage() {
     if (mainContent) {
       mainContent.innerHTML = `
         <div style="padding: 3rem 2rem; text-align: center; background: white; border-radius: 12px; margin: 2rem auto; max-width: 580px; box-shadow: var(--shadow); border: 1px solid var(--border);">
-          <div style="font-size: 3.5rem; margin-bottom: 1rem;">🔒</div>
+          <div style="display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 16px; background: #FEF2F2; color: #DC2626; margin-bottom: 1rem;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 32) : ''}</div>
           <h2 style="color: #DC2626; margin-bottom: 0.5rem; font-size: 1.6rem;">Access Denied</h2>
           <p style="color: #4B5563; font-size: 0.95rem; margin-bottom: 0.75rem;">
             Your role (<strong>${session.userRole || 'User'}</strong>) does not have the <strong>System Configuration</strong> permission required to manage system roles and permissions.
@@ -3636,7 +3779,7 @@ async function initRolesManagementPage() {
   
   const userHierarchyBadge = document.getElementById('userHierarchyBadge');
   if (userHierarchyBadge) {
-    userHierarchyBadge.textContent = `🛡️ Logged in: ${myRoleDef.name} (Tier ${myTier})`;
+    userHierarchyBadge.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('shield', 14) : ''} Logged in: ${escapeHtml(myRoleDef.name)} (Tier ${myTier})</span>`;
     userHierarchyBadge.style.background = 'linear-gradient(135deg, #7C3AED 0%, #6D28D9 100%)';
     userHierarchyBadge.style.color = '#FFFFFF';
     userHierarchyBadge.style.boxShadow = '0 2px 8px rgba(124, 58, 237, 0.25)';
@@ -3713,54 +3856,54 @@ function renderRoleCards() {
 
     let tierBadgeHtml = '';
     if (def.id === 'superadmin') {
-      tierBadgeHtml = '<span style="display:inline-block; font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:700; background:rgba(220,38,38,0.12); color:#DC2626; margin-top:4px;">👑 Tier 1 (Fixed)</span>';
+      tierBadgeHtml = `<span class="ui-icon-inline" style="font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:700; background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; margin-top:4px;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 11) : ''} Tier 1 (Fixed)</span>`;
     } else if (isManageable) {
-      tierBadgeHtml = `<span style="display:inline-block; font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:rgba(16,185,129,0.12); color:#059669; margin-top:4px;">⚡ Tier ${cardTier} (Editable)</span>`;
+      tierBadgeHtml = `<span class="ui-icon-inline" style="font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; margin-top:4px;">${typeof lucideIcon === 'function' ? lucideIcon('zap', 11) : ''} Tier ${cardTier} (Editable)</span>`;
     } else {
-      tierBadgeHtml = `<span style="display:inline-block; font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:rgba(107,114,128,0.12); color:#6B7280; margin-top:4px;">🔒 Tier ${cardTier} (Locked)</span>`;
+      tierBadgeHtml = `<span class="ui-icon-inline" style="font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; margin-top:4px;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 11) : ''} Tier ${cardTier} (Locked)</span>`;
     }
 
     const cardActionsHtml = isManageable ? `
-      <button
-        type="button"
-        class="role-card-quick-delete"
-        onclick="event.stopPropagation(); confirmDeleteRole('${def.id}')"
-        title="Delete ${def.name} role"
-        aria-label="Delete ${def.name} role"
-      >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-          <line x1="10" y1="11" x2="10" y2="17"></line>
-          <line x1="14" y1="11" x2="14" y2="17"></line>
-        </svg>
-      </button>
       <div class="role-card-actions" onclick="event.stopPropagation()">
         <button
           type="button"
-          class="role-card-action-btn edit-btn"
+          class="icon-edit-btn icon-edit-btn-sm"
           onclick="selectRole('${def.id}'); openEditRoleModal();"
           title="Edit ${def.name}"
+          aria-label="Edit ${def.name}"
         >
-          ✏️ Edit
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
+            <path d="M15.3 5L9.1 11.2L12.8 14.9L19 8.7L15.3 5Z" fill="currentColor"/>
+            <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
+          </svg>
         </button>
         <button
           type="button"
-          class="role-card-action-btn delete-btn"
+          class="icon-delete-btn icon-delete-btn-sm"
           onclick="confirmDeleteRole('${def.id}')"
           title="Delete ${def.name}"
+          aria-label="Delete ${def.name}"
         >
-          🗑️ Delete
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+            <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+            <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+            <line x1="9" y1="11.5" x2="9" y2="18"/>
+            <line x1="12" y1="11.5" x2="12" y2="18"/>
+            <line x1="15" y1="11.5" x2="15" y2="18"/>
+          </svg>
         </button>
       </div>
     ` : '';
 
     return `
       <div class="role-card${isSelected ? ' selected' : ''}" data-role-id="${def.id}" onclick="selectRole('${def.id}')">
-        <div class="role-card-icon" style="background: ${def.color};">
-          ${def.icon}
+        <div class="role-card-icon" style="background: #F5F3FF; color: #5B21B6; border: 1px solid #DDD6FE;">
+          ${typeof lucideIcon === 'function' ? lucideIcon(def.icon, 22) : ''}
         </div>
-        <div class="role-card-name">${def.name}</div>
+        <div class="role-card-name">${escapeHtml(def.name)}</div>
         <div class="role-card-count">${count} ${count === 1 ? 'member' : 'members'}</div>
         ${tierBadgeHtml}
         ${cardActionsHtml}
@@ -3774,7 +3917,7 @@ function selectRole(roleId) {
   renderRoleCards();
 
   const defs = getActiveRoleDefinitions();
-  const roleDef = defs.find(r => r.id === roleId) || { id: roleId, name: roleId, tier: getRoleTier(roleId), color: '#7C3AED', icon: '🛡️' };
+  const roleDef = defs.find(r => r.id === roleId) || { id: roleId, name: roleId, tier: getRoleTier(roleId), color: '#7C3AED', icon: 'shield' };
   const roleData = allRolesList.find(r => r.roleId === roleId) || { permissions: [] };
 
   const myTier = getRoleTier(currentRolesSession?.userRole);
@@ -3816,9 +3959,10 @@ function selectRole(roleId) {
   const badge = document.getElementById('selectedRoleBadge');
   if (badge) {
     badge.className = `badge badge-${roleId}`;
-    badge.style.background = roleDef.color || 'var(--primary)';
-    badge.style.color = '#fff';
-    badge.textContent = `${roleDef.icon || '🛡️'} ${targetRoleName} • Tier ${targetTier} ${isLocked ? '(🔒 Locked)' : '(⚡ Manageable)'}`;
+    badge.style.background = '#F5F3FF';
+    badge.style.color = '#5B21B6';
+    badge.style.border = '1px solid #DDD6FE';
+    badge.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon(roleDef.icon || 'shield', 13) : ''} ${escapeHtml(targetRoleName)} • Tier ${targetTier} (${isLocked ? 'Locked' : 'Manageable'})</span>`;
   }
 
   const assignBtnText = document.getElementById('assignRoleName');
@@ -3830,7 +3974,7 @@ function selectRole(roleId) {
     if (roleId === 'superadmin') {
       noticeEl.innerHTML = `
         <div style="background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.3); color: #B91C1C; padding: 12px 16px; border-radius: 8px; margin-bottom: 1rem; display: flex; align-items: center; gap: 12px; font-size: 0.88rem;">
-          <span style="font-size: 1.4rem;">👑</span>
+          <span style="display:inline-flex;align-items:center;color:#DC2626;flex-shrink:0;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 20) : ''}</span>
           <div>
             <strong style="color: #991B1B;">Super Admin Master Lock (Tier 1):</strong> Super Admin permissions and configuration are immutable, permanent, and cannot be modified by any user in the system.
           </div>
@@ -3839,27 +3983,27 @@ function selectRole(roleId) {
     } else if (!hasSystemConfig) {
       noticeEl.innerHTML = `
         <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); color: #B91C1C; padding: 12px 16px; border-radius: 8px; margin-bottom: 1rem; display: flex; align-items: center; gap: 12px; font-size: 0.88rem;">
-          <span style="font-size: 1.4rem;">🔒</span>
+          <span style="display:inline-flex;align-items:center;color:#DC2626;flex-shrink:0;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 20) : ''}</span>
           <div>
-            <strong style="color: #991B1B;">Permission Denied:</strong> Your role does not have the <strong>System Configuration</strong> permission required to modify module permissions or role settings for <strong>${targetRoleName} (Tier ${targetTier})</strong>.
+            <strong style="color: #991B1B;">Permission Denied:</strong> Your role does not have the <strong>System Configuration</strong> permission required to modify module permissions or role settings for <strong>${escapeHtml(targetRoleName)} (Tier ${targetTier})</strong>.
           </div>
         </div>
       `;
     } else if (targetTier <= myTier) {
       noticeEl.innerHTML = `
         <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); color: #B91C1C; padding: 12px 16px; border-radius: 8px; margin-bottom: 1rem; display: flex; align-items: center; gap: 12px; font-size: 0.88rem;">
-          <span style="font-size: 1.4rem;">🔒</span>
+          <span style="display:inline-flex;align-items:center;color:#DC2626;flex-shrink:0;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 20) : ''}</span>
           <div>
-            <strong style="color: #991B1B;">Hierarchy Locked:</strong> You are logged in as <strong>${myRoleDef.name} (Tier ${myTier})</strong>. You cannot modify permissions, edit details, or reassign members for <strong>${targetRoleName} (Tier ${targetTier})</strong>. In the hierarchy chain, only higher tiers can configure lower tiers.
+            <strong style="color: #991B1B;">Hierarchy Locked:</strong> You are logged in as <strong>${escapeHtml(myRoleDef.name)} (Tier ${myTier})</strong>. You cannot modify permissions, edit details, or reassign members for <strong>${escapeHtml(targetRoleName)} (Tier ${targetTier})</strong>. In the hierarchy chain, only higher tiers can configure lower tiers.
           </div>
         </div>
       `;
     } else {
       noticeEl.innerHTML = `
         <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); color: #065F46; padding: 12px 16px; border-radius: 8px; margin-bottom: 1rem; display: flex; align-items: center; gap: 12px; font-size: 0.88rem;">
-          <span style="font-size: 1.4rem;">✅</span>
+          <span style="display:inline-flex;align-items:center;color:#059669;flex-shrink:0;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 20) : ''}</span>
           <div>
-            <strong style="color: #047857;">Hierarchy Authorized:</strong> As <strong>${myRoleDef.name} (Tier ${myTier})</strong> with System Configuration authority, you have supervisory authority to manage permissions, edit configuration, and manage assignments for <strong>${targetRoleName} (Tier ${targetTier})</strong>.
+            <strong style="color: #047857;">Hierarchy Authorized:</strong> As <strong>${escapeHtml(myRoleDef.name)} (Tier ${myTier})</strong> with System Configuration authority, you have supervisory authority to manage permissions, edit configuration, and manage assignments for <strong>${escapeHtml(targetRoleName)} (Tier ${targetTier})</strong>.
           </div>
         </div>
       `;
@@ -3909,9 +4053,9 @@ function renderPermissionsGrid(activePermissions, isLocked, isTargetSuperAdmin) 
 
     let lockNote = '';
     if (isLocked) {
-      lockNote = '<span style="font-size:0.75rem; color:#9CA3AF; margin-left:4px;">🔒</span>';
+      lockNote = `<span style="display:inline-flex;vertical-align:middle;color:#9CA3AF;margin-left:4px;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''}</span>`;
     } else if (!callerHasModule) {
-      lockNote = '<span style="font-size:0.72rem; color:#EF4444; margin-left:6px; font-weight:600; background:rgba(239,68,68,0.1); padding:2px 6px; border-radius:4px;">🔒 Locked (Not in your role)</span>';
+      lockNote = `<span class="ui-icon-inline" style="font-size:0.72rem; color:#EF4444; margin-left:6px; font-weight:600; background:rgba(239,68,68,0.1); padding:2px 6px; border-radius:4px;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 11) : ''} Locked (Not in your role)</span>`;
     }
 
     return `
@@ -4125,14 +4269,14 @@ function renderRoleMembers(roleId, myTier, targetTier, canEdit) {
           <div style="font-size: .82rem; color: #6B7280;">${m.email || '-'}</div>
         </td>
         <td>
-          ${m.branch ? `<span class="badge" style="background:#EDE9FE; color:#5B21B6; font-weight:600;">🏢 ${m.branch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
+          ${m.branch ? `<span class="badge ui-icon-inline" style="background:#EDE9FE; color:#5B21B6; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('building', 12) : ''} ${escapeHtml(m.branch)}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
         </td>
         <td>${formatDate(m.joiningDate)}</td>
         <td>
           ${isSuperAdminUser ? `
-            <span class="badge" style="background:#FEE2E2; color:#DC2626; font-size:.78rem; font-weight:700;">👑 Master Super Admin</span>
+            <span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.78rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master Super Admin</span>
           ` : (!canChangeMember ? `
-            <span class="badge" style="background: rgba(107, 114, 128, 0.12); color: #6B7280; font-size:.78rem; font-weight:600;">🔒 Tier ${memberTier} Protected</span>
+            <span class="badge ui-icon-inline" style="background: rgba(107, 114, 128, 0.12); color: #6B7280; font-size:.78rem; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Tier ${memberTier} Protected</span>
           ` : `
             <select onchange="handleInlineRoleChange('${m.id}', this.value)" style="padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: .8rem; cursor: pointer;">
               ${assignableRoles.map(d => `<option value="${d.id}" ${d.id === roleId ? 'selected' : ''}>Change to ${d.name}</option>`).join('')}
@@ -4301,7 +4445,7 @@ function openCreateRoleModal() {
 
   if (!modal) return;
 
-  if (title) title.textContent = '➕ Create New Role';
+  if (title) title.textContent = 'Create New Role';
   if (submitBtn) submitBtn.textContent = 'Create Role';
   if (modeInput) modeInput.value = 'create';
   if (origIdInput) origIdInput.value = '';
@@ -4313,7 +4457,7 @@ function openCreateRoleModal() {
   }
   if (idGroup) idGroup.style.display = 'block';
   if (descInput) descInput.value = '';
-  if (iconSelect) iconSelect.value = '💼';
+  if (iconSelect) iconSelect.value = 'briefcase';
   if (colorSelect) colorSelect.value = '#2563EB';
 
   populateHierarchyOptions(tierSelect, Math.min(8, myTier + 1), myTier);
@@ -4361,7 +4505,7 @@ function openEditRoleModal() {
 
   if (!modal) return;
 
-  if (title) title.textContent = `✏️ Edit Role: ${roleDef.name}`;
+  if (title) title.textContent = `Edit Role: ${roleDef.name}`;
   if (submitBtn) submitBtn.textContent = 'Save Changes';
   if (modeInput) modeInput.value = 'edit';
   if (origIdInput) origIdInput.value = selectedRoleId;
@@ -4374,7 +4518,11 @@ function openEditRoleModal() {
   if (idGroup) idGroup.style.display = 'block';
 
   if (descInput) descInput.value = (roleData && roleData.description) || roleDef.description || '';
-  if (iconSelect) iconSelect.value = roleDef.icon || '💼';
+  if (iconSelect) {
+    iconSelect.value = typeof normalizeLucideKey === 'function'
+      ? normalizeLucideKey(roleDef.icon, 'briefcase')
+      : (roleDef.icon || 'briefcase');
+  }
   if (colorSelect) colorSelect.value = roleDef.color || '#2563EB';
 
   populateHierarchyOptions(tierSelect, targetTier, myTier);
@@ -4411,7 +4559,7 @@ async function handleSaveRole(e) {
   const name = document.getElementById('roleFormName')?.value.trim();
   const roleId = document.getElementById('roleFormId')?.value.trim().toLowerCase();
   const hierarchy = parseInt(document.getElementById('roleFormHierarchy')?.value, 10);
-  const icon = document.getElementById('roleFormIcon')?.value || '💼';
+  const icon = document.getElementById('roleFormIcon')?.value || 'briefcase';
   const color = document.getElementById('roleFormColor')?.value || '#2563EB';
   const description = document.getElementById('roleFormDesc')?.value.trim();
   const submitBtn = document.getElementById('saveRoleSubmitBtn');
@@ -4499,7 +4647,7 @@ async function confirmDeleteRole(targetRoleId) {
     id: roleIdToDelete,
     name: roleIdToDelete,
     tier: getRoleTier(roleIdToDelete),
-    icon: '🛡️',
+    icon: 'shield',
     color: '#7C3AED'
   };
   const myTier = getRoleTier(currentRolesSession?.userRole);
@@ -4527,14 +4675,15 @@ async function confirmDeleteRole(targetRoleId) {
 
     if (nameEl) nameEl.textContent = roleDef.name;
     if (badgeEl) {
-      badgeEl.textContent = `${roleDef.icon || '🛡️'} ${roleDef.name} • Tier ${targetTier}`;
-      badgeEl.style.background = roleDef.color || '#7C3AED';
-      badgeEl.style.color = '#FFFFFF';
+      badgeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon(roleDef.icon || 'shield', 13) : ''} ${escapeHtml(roleDef.name)} • Tier ${targetTier}</span>`;
+      badgeEl.style.background = '#F5F3FF';
+      badgeEl.style.color = '#5B21B6';
+      badgeEl.style.border = '1px solid #DDD6FE';
     }
     if (memberNoticeEl) {
       if (count > 0) {
         memberNoticeEl.style.display = 'block';
-        memberNoticeEl.innerHTML = `⚠️ <strong>${count} ${count === 1 ? 'member is' : 'members are'}</strong> currently assigned to <strong>${roleDef.name}</strong>. Deleting this role will automatically reassign ${count === 1 ? 'them' : 'those members'} to <strong>Trainee</strong>.`;
+        memberNoticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 15) : ''} <span><strong>${count} ${count === 1 ? 'member is' : 'members are'}</strong> currently assigned to <strong>${escapeHtml(roleDef.name)}</strong>. Deleting this role will automatically reassign ${count === 1 ? 'them' : 'those members'} to <strong>Trainee</strong>.</span></span>`;
       } else {
         memberNoticeEl.style.display = 'none';
         memberNoticeEl.innerHTML = '';
@@ -4667,11 +4816,27 @@ function renderBranchesTable(branches) {
         </td>
         <td style="white-space: nowrap;">
           <div style="display: flex; gap: 6px; align-items: center;">
-            <button class="btn ${isActive ? 'btn-danger' : 'btn-success'} btn-sm" onclick="toggleBranchStatus('${bId}', '${escapeHtml(b.status || '')}')" style="padding: 5px 12px; font-size: .82rem;">
-              ${isActive ? 'Deactivate' : 'Activate'}
-            </button>
-            <button class="btn btn-sm" onclick="confirmDeleteBranch('${bId}', '${escapeHtml(deleteParam)}')" style="background: #DC2626 !important; color: #fff !important; border: 1px solid #DC2626; padding: 5px 10px; border-radius: 6px; cursor: pointer;" title="Delete Branch">
-              🗑️
+            ${isActive ? `
+              <button type="button" class="icon-deactivate-btn" onclick="toggleBranchStatus('${bId}', '${escapeHtml(b.status || '')}')" title="Deactivate Branch" aria-label="Deactivate Branch">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="10.65" y="7.3" width="2.7" height="9.4" rx="0.35" fill="currentColor"/>
+                </svg>
+              </button>
+            ` : `
+              <button type="button" class="btn btn-success btn-sm" onclick="toggleBranchStatus('${bId}', '${escapeHtml(b.status || '')}')" style="padding: 5px 12px; font-size: .82rem;">
+                Activate
+              </button>
+            `}
+            <button type="button" class="icon-delete-btn" onclick="confirmDeleteBranch('${bId}', '${escapeHtml(deleteParam)}')" title="Delete Branch" aria-label="Delete Branch">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
+                <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>
+                <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2"/>
+                <line x1="9" y1="11.5" x2="9" y2="18"/>
+                <line x1="12" y1="11.5" x2="12" y2="18"/>
+                <line x1="15" y1="11.5" x2="15" y2="18"/>
+              </svg>
             </button>
           </div>
         </td>

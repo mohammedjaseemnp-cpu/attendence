@@ -1,25 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  DEVICE_BLOCKED_HTML,
   fetchJsonWithTimeout,
   getActiveAppsScriptUrl,
-  isMobileUserAgent,
 } from '@/lib/backend';
 
 const MAX_REQUEST_BODY = 8 * 1024 * 1024;
 
-export async function GET(req: NextRequest) {
-  const userAgent = req.headers.get('user-agent') || '';
-  if (isMobileUserAgent(userAgent)) {
-    return new NextResponse(DEVICE_BLOCKED_HTML, {
-      status: 403,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
+export async function GET() {
   try {
     const activeUrl = getActiveAppsScriptUrl();
     const { text } = await fetchJsonWithTimeout(
@@ -43,17 +30,6 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const userAgent = req.headers.get('user-agent') || '';
-  if (isMobileUserAgent(userAgent)) {
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          'Access Denied: Mobile devices and tablets are not permitted. Please access this system through a laptop or PC.',
-      },
-      { status: 403 }
-    );
-  }
 
   let postData = '';
   try {

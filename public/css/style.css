@@ -152,9 +152,10 @@ h6 { font-size: .875rem;  font-weight: 600; }
 
 .login-card .login-logo {
   display: block;
-  margin: 0 auto 1rem;
-  height: 64px;
-  width: auto;
+  margin: 0;
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
 }
 
 .login-card h2 {
@@ -1934,37 +1935,78 @@ select.form-control {
 }
 .nav-sub-item .nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
 
-/* ── Role Cards Grid ───────────────────────────────────────── */
+/* ── Role Cards Grid (Soft 3D Sculpted Neumorphic Style) ───── */
+.card.role-cards-panel {
+  background: linear-gradient(145deg, #F5F2FB 0%, #EFEAF8 100%);
+  border: 1px solid rgba(124, 58, 237, 0.08);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 2px 6px rgba(76, 29, 149, 0.05),
+    0 2px 8px rgba(76, 29, 149, 0.04);
+}
+.card.role-cards-panel .card-body {
+  padding: 1.25rem;
+}
 .role-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-  padding: 0;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 18px;
+  padding: 4px;
 }
 .role-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 16px 10px;
-  border-radius: var(--radius-lg);
-  border: 2px solid var(--border);
-  background: var(--white);
+  gap: 7px;
+  padding: 18px 12px;
+  border-radius: 20px;
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  background: linear-gradient(145deg, #FFFFFF 0%, #F7F5FC 100%);
+  box-shadow:
+    9px 9px 18px rgba(76, 29, 149, 0.13),
+    -7px -7px 16px rgba(255, 255, 255, 0.96),
+    inset 1px 1px 1.5px rgba(255, 255, 255, 0.95),
+    inset -1px -1px 2px rgba(109, 40, 217, 0.05);
   cursor: pointer;
-  transition: var(--transition);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease, background 0.22s ease;
   text-align: center;
 }
-.role-card:hover { border-color: var(--primary-accent); box-shadow: var(--shadow-md); }
-.role-card.selected { border-color: var(--primary); background: var(--primary-light); }
+.role-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(124, 58, 237, 0.28);
+  box-shadow:
+    12px 14px 24px rgba(76, 29, 149, 0.17),
+    -8px -8px 18px rgba(255, 255, 255, 0.98),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.98),
+    inset -1px -1px 2px rgba(109, 40, 217, 0.06);
+}
+.role-card:active {
+  transform: translateY(-1px) scale(0.99);
+  box-shadow:
+    5px 5px 12px rgba(76, 29, 149, 0.12),
+    -4px -4px 10px rgba(255, 255, 255, 0.92),
+    inset 2px 2px 5px rgba(76, 29, 149, 0.08);
+}
+.role-card.selected {
+  border: 2px solid var(--primary);
+  background: linear-gradient(145deg, #FAF8FF 0%, #EFEAFE 100%);
+  box-shadow:
+    10px 10px 20px rgba(109, 40, 217, 0.2),
+    -7px -7px 16px rgba(255, 255, 255, 0.98),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.95);
+}
 
 .role-card-icon {
-  width: 44px; height: 44px;
+  width: 46px; height: 46px;
   border-radius: var(--radius-full);
   display: flex; align-items: center; justify-content: center;
   font-size: 1.2rem;
   color: var(--white);
+  box-shadow:
+    4px 4px 10px rgba(76, 29, 149, 0.12),
+    -3px -3px 8px rgba(255, 255, 255, 0.95);
 }
-.role-card-name { font-weight: 700; font-size: .85rem; color: var(--text-black); }
+.role-card-name { font-weight: 700; font-size: .86rem; color: var(--text-black); }
 .role-card-count { font-size: .75rem; color: var(--text-gray); }
 
 /* ── Permission Grid ───────────────────────────────────────── */
@@ -2020,15 +2062,19 @@ select.form-control {
   text-transform: uppercase;
 }
 
-/* ── Role Badge Colors ─────────────────────────────────────── */
-.badge-superadmin  { background: #DC2626; color: #fff; }
-.badge-admin       { background: #7C3AED; color: #fff; }
-.badge-teamhead    { background: #2563EB; color: #fff; }
-.badge-teammanager { background: #0891B2; color: #fff; }
-.badge-branchhead  { background: #059669; color: #fff; }
-.badge-teamlead    { background: #D97706; color: #fff; }
-.badge-instructor  { background: #DB2777; color: #fff; }
-.badge-trainee     { background: #6B7280; color: #fff; }
+/* ── Role Badge Colors (Unified Standard Theme) ─────────────── */
+.badge-superadmin,
+.badge-admin,
+.badge-teamhead,
+.badge-teammanager,
+.badge-branchhead,
+.badge-teamlead,
+.badge-instructor,
+.badge-trainee {
+  background: #F5F3FF;
+  color: #5B21B6;
+  border: 1px solid #DDD6FE;
+}
 
 /* ── Super Admin Exclusive Badge / Hierarchy Status Badge ─────────── */
 .badge-exclusive {
@@ -3486,13 +3532,13 @@ select.form-control,
 
 /* ── Role Cards Delete & Edit Action Controls ── */
 .role-cards-grid {
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)) !important;
-  gap: 0.7rem !important;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) !important;
+  gap: 1.15rem !important;
 }
 
 .role-card {
   position: relative;
-  padding: 0.95rem 0.45rem !important;
+  padding: 1.2rem 0.85rem !important;
 }
 
 .role-card-quick-delete {
@@ -3760,6 +3806,659 @@ select.form-control,
     white-space: normal;
   }
 }
+
+/* ── Department Headcount & Distribution Tiles ── */
+.dept-distribution-tile {
+  padding: 1rem 1.15rem;
+  border-radius: 12px;
+  background: #FAF9FF;
+  border: 1px solid #EAE4FB;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.dept-distribution-tile:hover {
+  border-color: #C4B5FD;
+  box-shadow: 0 6px 16px rgba(109, 40, 217, 0.08);
+  transform: translateY(-1px);
+}
+
+.dept-distribution-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.dept-distribution-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #1E1B4B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dept-distribution-count-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dept-distribution-count {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #5B21B6;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.dept-distribution-unit {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #6B7280;
+}
+
+.dept-distribution-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: #EDE9FE;
+  overflow: hidden;
+}
+
+.dept-distribution-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #6D28D9 0%, #8B5CF6 100%);
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dept-distribution-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: #6B7280;
+}
+
+.dept-distribution-breakdown {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dept-meta-sep {
+  color: #CBD5E1;
+  font-weight: 700;
+}
+
+.dept-stat-present {
+  color: #059669;
+  font-weight: 600;
+}
+
+.dept-stat-absent {
+  color: #DC2626;
+  font-weight: 600;
+}
+
+.dept-stat-leave {
+  color: #2563EB;
+  font-weight: 600;
+}
+
+.dept-distribution-share {
+  font-weight: 700;
+  color: #4C1D95;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* ── Top Bar User Profile Indicator ── */
+.header-right .header-user-profile-link {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+  color: var(--text-gray);
+  font-size: 0.9rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 9999px;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.header-right .header-user-profile-link:hover {
+  background-color: #F5F3FF;
+  color: #4C1D95;
+}
+
+.header-right .header-user-profile-link strong {
+  color: #111827;
+  font-weight: 700;
+}
+
+.header-user-avatar-icon {
+  color: #1E1B4B;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* ── Unified Square-Pencil Edit Icon Button ── */
+.icon-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  background: #F5F3FF;
+  border: 1px solid #DDD6FE;
+  color: #5B21B6;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.icon-edit-btn:hover {
+  background: #6D28D9;
+  border-color: #5B21B6;
+  color: #FFFFFF;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(109, 40, 217, 0.24);
+}
+
+.icon-edit-btn:active {
+  transform: translateY(0);
+}
+
+.icon-edit-btn:focus-visible {
+  outline: 2px solid #7C3AED;
+  outline-offset: 2px;
+}
+
+.icon-edit-btn.icon-edit-btn-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.asset-category-card .cat-actions .icon-edit-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: #F5F3FF;
+  border: 1px solid #DDD6FE;
+  color: #5B21B6;
+}
+
+.asset-category-card .cat-actions .icon-edit-btn:hover {
+  background: #6D28D9;
+  border-color: #5B21B6;
+  color: #FFFFFF;
+}
+
+/* ── Unified Trash Delete Icon Button ── */
+.icon-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #DC2626;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.icon-delete-btn:hover {
+  background: #DC2626;
+  border-color: #B91C1C;
+  color: #FFFFFF;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(220, 38, 38, 0.26);
+}
+
+.icon-delete-btn:active {
+  transform: translateY(0);
+}
+
+.icon-delete-btn:focus-visible {
+  outline: 2px solid #EF4444;
+  outline-offset: 2px;
+}
+
+.icon-delete-btn.icon-delete-btn-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.asset-category-card .cat-actions .icon-delete-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #DC2626;
+}
+
+.asset-category-card .cat-actions .icon-delete-btn:hover {
+  background: #DC2626;
+  border-color: #B91C1C;
+  color: #FFFFFF;
+}
+
+/* ── Unified Power-Off Deactivate Icon Button ── */
+.icon-deactivate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  background: #F5F3FF;
+  border: 1px solid #DDD6FE;
+  color: #5B21B6;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.icon-deactivate-btn:hover {
+  background: #6D28D9;
+  border-color: #5B21B6;
+  color: #FFFFFF;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(109, 40, 217, 0.24);
+}
+
+.icon-deactivate-btn:active {
+  transform: translateY(0);
+}
+
+.icon-deactivate-btn:focus-visible {
+  outline: 2px solid #7C3AED;
+  outline-offset: 2px;
+}
+
+/* ── Crisp Inline Lucide UI Icons ── */
+.ui-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}
+
+.ui-icon-inline {
+  display: inline-block;
+  vertical-align: -0.15em;
+  margin-right: 0.35rem;
+  flex-shrink: 0;
+}
+
+.ui-icon-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+  flex-shrink: 0;
+}
+
+/* ── Mobile Header Brand & Comprehensive Phone Responsive Polish ── */
+.mobile-header-brand {
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: #1E1B4B;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mobile-header-brand-orb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #6D28D9 0%, #4C1D95 100%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 8px rgba(76, 29, 149, 0.25);
+  flex-shrink: 0;
+}
+
+.mobile-header-brand-orb img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+
+.mobile-header-brand-text {
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #1E1B4B;
+}
+
+@media (max-width: 768px) {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100vw;
+  }
+
+  .app-layout.ios-app-layout {
+    grid-template-columns: 1fr !important;
+    grid-template-areas:
+      "header"
+      "main" !important;
+    background: var(--off-white);
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: clip;
+  }
+
+  .app-layout.ios-app-layout .header {
+    height: 56px;
+    padding: 0 0.85rem;
+    border-top-left-radius: 0 !important;
+    box-shadow: 0 2px 10px rgba(30, 14, 74, 0.06);
+    width: 100%;
+    max-width: 100vw;
+    gap: 0.5rem;
+  }
+
+  .hamburger {
+    display: inline-flex !important;
+    width: 44px;
+    height: 44px;
+    margin-left: -6px;
+    border-radius: 12px;
+  }
+
+  .hamburger:active {
+    background: rgba(109, 40, 217, 0.08);
+  }
+
+  .mobile-header-brand {
+    display: inline-flex;
+  }
+
+  .header-right {
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .header-right .header-user-profile-link {
+    display: inline-flex !important;
+    padding: 0.35rem 0.5rem;
+    min-height: 40px;
+    font-size: 0.84rem;
+    max-width: 150px;
+  }
+
+  .header-right .header-user-profile-link strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #adminSwitchBtn {
+    margin-right: 0 !important;
+    padding: 0.35rem 0.6rem !important;
+    font-size: 0.74rem !important;
+    white-space: nowrap;
+  }
+
+  /* Slide-out mobile drawer */
+  .sidebar.ios-fluid-sidebar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(280px, 84vw) !important;
+    z-index: 120;
+    transform: translateX(-104%);
+    box-shadow: none;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sidebar.ios-fluid-sidebar.open {
+    transform: translateX(0) !important;
+    box-shadow: 0 20px 44px rgba(17, 7, 46, 0.38);
+  }
+
+  .sidebar.ios-fluid-sidebar .sidebar-collapse-btn {
+    display: none !important;
+  }
+
+  /* Clean mobile active nav pill (avoid overhanging right-edge notch inside drawer) */
+  .sidebar.ios-fluid-sidebar.open .nav-item.active,
+  .sidebar.ios-fluid-sidebar.open .nav-sub-item.active {
+    margin: 5px 14px !important;
+    border-radius: 999px !important;
+    box-shadow: 0 6px 18px rgba(20, 7, 54, 0.24) !important;
+  }
+
+  .sidebar.ios-fluid-sidebar.open .nav-sub-item.active {
+    margin: 4px 14px 4px 36px !important;
+  }
+
+  .sidebar.ios-fluid-sidebar.open .nav-item.active::before,
+  .sidebar.ios-fluid-sidebar.open .nav-item.active::after,
+  .sidebar.ios-fluid-sidebar.open .nav-sub-item.active::before,
+  .sidebar.ios-fluid-sidebar.open .nav-sub-item.active::after {
+    display: none !important;
+  }
+
+  .sidebar-overlay {
+    z-index: 110;
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  /* Main content container & cards */
+  .main-content,
+  .app-layout.ios-app-layout .main-content {
+    padding: 0.9rem 0.85rem 1.5rem;
+    min-width: 0;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: clip;
+  }
+
+  .card {
+    padding: 1rem;
+    border-radius: 14px;
+    max-width: 100%;
+  }
+
+  .card-header {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+
+  /* Dashboard Hero & Metrics */
+  .card.dashboard-overview-hero {
+    padding: 1.15rem 1.1rem;
+    gap: 0.9rem;
+  }
+
+  .dashboard-overview-hero-title {
+    font-size: 1.2rem;
+  }
+
+  .dashboard-staff-attendance-body {
+    padding: 1rem;
+  }
+
+  .dashboard-staff-metrics-grid {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+
+  .dashboard-staff-metric-tile {
+    padding: 0.95rem 1rem;
+  }
+
+  .dashboard-staff-metric-value {
+    font-size: 1.3rem;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.7rem !important;
+  }
+
+  /* Department headcount grid */
+  #departmentCountsGrid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Role management cards & header */
+  .card.role-cards-panel .card-body {
+    padding: 0.85rem !important;
+  }
+
+  .role-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.85rem !important;
+  }
+
+  .role-card {
+    padding: 0.95rem 0.5rem !important;
+  }
+
+  .permissions-grid,
+  .perm-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Asset & Task pages */
+  .asset-stats-grid,
+  .task-stats-grid,
+  .asset-categories-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.7rem !important;
+  }
+
+  .asset-toolbar,
+  .task-toolbar,
+  .toolbar,
+  .users-toolbar,
+  .search-filter-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.65rem !important;
+  }
+
+  .asset-toolbar > *,
+  .task-toolbar > *,
+  .filter-bar > * {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* Tabs horizontal scroll */
+  .asset-tabs,
+  .task-tabs,
+  .tab-list {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+
+  .asset-tabs::-webkit-scrollbar,
+  .task-tabs::-webkit-scrollbar,
+  .tab-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .asset-tab-btn,
+  .task-tab-btn,
+  .tab-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Tables: smooth horizontal touch scroll without overflowing page */
+  .table-wrapper,
+  .table-container,
+  .table-responsive {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  table {
+    font-size: 0.82rem;
+  }
+
+  /* Comfortable mobile touch targets */
+  .icon-edit-btn,
+  .icon-deactivate-btn,
+  .icon-delete-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .icon-edit-btn.icon-edit-btn-sm,
+  .icon-delete-btn.icon-delete-btn-sm {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* Login screen phone ergonomics */
+  .login-page,
+  .login-wrapper {
+    padding: 1rem !important;
+    min-height: 100dvh;
+  }
+
+  .login-card {
+    width: 100% !important;
+    max-width: 400px !important;
+    padding: 1.75rem 1.25rem !important;
+    border-radius: 22px !important;
+  }
+}
+
+@media (max-width: 420px) {
+  .asset-categories-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .stats-grid,
+  .asset-stats-grid,
+  .task-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+
+
 
 
 

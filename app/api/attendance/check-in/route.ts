@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   fetchJsonWithTimeout,
   getActiveAppsScriptUrl,
-  isMobileUserAgent,
 } from '@/lib/backend';
 import {
   AttendanceSubmissionSchema,
@@ -24,17 +23,6 @@ import {
  */
 
 export async function POST(req: NextRequest) {
-  const userAgent = req.headers.get('user-agent') || '';
-  if (isMobileUserAgent(userAgent)) {
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          'Access Denied: Mobile devices and tablets are not permitted. Please use a desktop or laptop computer.',
-      },
-      { status: 403 }
-    );
-  }
 
   let rawBody: unknown;
   try {

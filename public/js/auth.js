@@ -335,7 +335,7 @@ function enforcePagePermission(activePage) {
     if (mainContent) {
       mainContent.innerHTML = `
         <div style="padding: 3rem 2rem; text-align: center; background: white; border-radius: 12px; margin: 2rem auto; max-width: 580px; box-shadow: var(--shadow); border: 1px solid var(--border);">
-          <div style="font-size: 3.5rem; margin-bottom: 1rem;">🔒</div>
+          <div style="display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 16px; background: #FEF2F2; color: #DC2626; margin-bottom: 1rem;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 32) : ''}</div>
           <h2 style="color: #DC2626; margin-bottom: 0.5rem; font-size: 1.6rem;">Access Denied</h2>
           <p style="color: #4B5563; font-size: 0.95rem; margin-bottom: 0.75rem;">
             You do not have permission to access <strong>${modLabel}</strong>.

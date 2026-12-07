@@ -1,6 +1,16 @@
 'use client';
 
 import { useCallback } from 'react';
+import {
+  BookOpen,
+  Clock,
+  Crown,
+  Loader2,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_BACKEND_SCRIPTS = [
@@ -31,9 +41,12 @@ export default function AdminBackendPage() {
                   letterSpacing: '0.06em',
                   opacity: 0.9,
                   marginBottom: '4px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
                 }}
               >
-                👑 Master Super Admin Control
+                <Crown size={14} strokeWidth={2.2} aria-hidden="true" /> Master Super Admin Control
               </div>
               <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800 }}>
                 Google Apps Script Backend Switcher
@@ -56,7 +69,7 @@ export default function AdminBackendPage() {
                   fontSize: '0.85rem',
                 }}
               >
-                ⏳ Checking connection...
+                <Loader2 size={14} strokeWidth={2.2} aria-hidden="true" /> Checking connection...
               </div>
               <div id="activeModeHint" style={{ fontSize: '0.76rem', marginTop: '6px', opacity: 0.9 }}>
                 Detecting environment...
@@ -67,7 +80,10 @@ export default function AdminBackendPage() {
           <div className="backend-grid">
             <div className="card">
               <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0 }}>🔄 Switch / Update Backend API</h3>
+                <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <RefreshCw size={17} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Switch / Update Backend API
+                </h3>
                 <span id="currentModeBadge" className="badge" style={{ background: '#E0E7FF', color: '#3730A3' }}>
                   Loading...
                 </span>
@@ -158,16 +174,17 @@ export default function AdminBackendPage() {
                       className="btn btn-secondary"
                       id="testConnBtn"
                       onClick={() => (window as any).handleTestConnectionClick?.()}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
-                      🔍 Test Connection
+                      <Search size={15} strokeWidth={2.2} aria-hidden="true" /> Test Connection
                     </button>
                     <button
                       type="submit"
                       className="btn btn-primary"
                       id="saveBackendBtn"
-                      style={{ flex: 1, justifyContent: 'center' }}
+                      style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                     >
-                      🚀 Save &amp; Switch Backend
+                      <Rocket size={15} strokeWidth={2.2} aria-hidden="true" /> Save &amp; Switch Backend
                     </button>
                     <button
                       type="button"
@@ -179,9 +196,12 @@ export default function AdminBackendPage() {
                         color: '#B91C1C',
                         border: '1px solid #FECACA',
                         fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
                       }}
                     >
-                      🔄 Reset to Default
+                      <RotateCcw size={15} strokeWidth={2.2} aria-hidden="true" /> Reset to Default
                     </button>
                   </div>
                 </form>
@@ -190,7 +210,10 @@ export default function AdminBackendPage() {
 
             <div className="card">
               <div className="card-header">
-                <h3 style={{ margin: 0 }}>📘 How to Change Your Backend (No Code Needed)</h3>
+                <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <BookOpen size={17} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  How to Change Your Backend (No Code Needed)
+                </h3>
               </div>
               <div className="card-body">
                 <div className="step-item">
@@ -240,9 +263,97 @@ export default function AdminBackendPage() {
             </div>
           </div>
 
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div
+              className="card-header"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <BookOpen size={17} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Google Apps Script Source Code (<code>Code.gs</code>)
+                </h3>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-gray)', marginTop: '2px' }}>
+                  Complete, synchronized Apps Script backend code for Google Sheets &rarr; Extensions &rarr; Apps Script
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span
+                  id="codeGsLineCountBadge"
+                  className="badge"
+                  style={{
+                    background: '#F5F3FF',
+                    color: '#5B21B6',
+                    border: '1px solid #DDD6FE',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  Loading script...
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  id="toggleCodeGsBtn"
+                  onClick={() => (window as any).handleToggleCodeGsViewer?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  Show Code
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  id="downloadCodeGsBtn"
+                  onClick={() => (window as any).handleDownloadCodeGs?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  Download Code.gs
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  id="copyCodeGsBtn"
+                  onClick={() => (window as any).handleCopyCodeGs?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  Copy Full Code.gs
+                </button>
+              </div>
+            </div>
+            <div className="card-body" id="codeGsViewerContainer" style={{ display: 'none', padding: '1rem' }}>
+              <textarea
+                id="codeGsTextarea"
+                readOnly
+                rows={18}
+                style={{
+                  width: '100%',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                  fontSize: '0.8rem',
+                  lineHeight: 1.5,
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid #DDD6FE',
+                  background: '#1E1B4B',
+                  color: '#F5F3FF',
+                  resize: 'vertical',
+                }}
+                defaultValue="Loading Code.gs..."
+              />
+            </div>
+          </div>
+
           <div className="card">
             <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0 }}>🕒 Backup &amp; Rollback History</h3>
+              <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <Clock size={17} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                Backup &amp; Rollback History
+              </h3>
               <span style={{ fontSize: '0.8rem', color: 'var(--text-gray)' }}>
                 Restore any previous backend in 1 click
               </span>

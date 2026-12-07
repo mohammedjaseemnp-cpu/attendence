@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight, Package, Repeat } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_USERS_SCRIPTS = [
@@ -344,10 +345,10 @@ export default function AdminUsersPage() {
                     borderRadius: '6px',
                   }}
                 >
-                  <option value="onsite">🏢 On-Site Employee</option>
-                  <option value="remote">🏠 Remote Employee</option>
-                  <option value="hybrid">🔄 Hybrid Employee</option>
-                  <option value="intern">🎓 Intern</option>
+                  <option value="onsite">On-Site Employee</option>
+                  <option value="remote">Remote Employee</option>
+                  <option value="hybrid">Hybrid Employee</option>
+                  <option value="intern">Intern</option>
                 </select>
               </div>
 
@@ -368,14 +369,16 @@ export default function AdminUsersPage() {
                   <label
                     htmlFor="userFormAllowMultipleLogin"
                     style={{
-                      display: 'block',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
                       fontWeight: 700,
                       fontSize: '0.88rem',
                       color: '#4C1D95',
                       cursor: 'pointer',
                     }}
                   >
-                    🔄 Multiple Daily Logins Permission
+                    <Repeat size={15} strokeWidth={2.2} aria-hidden="true" /> Multiple Daily Logins Permission
                   </label>
                   <span style={{ fontSize: '0.78rem', color: '#6D28D9', display: 'block', marginTop: '2px' }}>
                     Allow this employee to check in and check out multiple times in a day
@@ -406,15 +409,15 @@ export default function AdminUsersPage() {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-black)' }}>
-                    📦 Assigned Company Assets
+                  <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-black)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Package size={15} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" /> Assigned Company Assets
                   </span>
                   <Link
                     to="/admin/assets"
                     onClick={() => (window as any).closeUserModal?.()}
-                    style={{ fontSize: '0.78rem', color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}
+                    style={{ fontSize: '0.78rem', color: 'var(--primary)', fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                   >
-                    Manage in Assets ➔
+                    Manage in Assets <ArrowRight size={13} strokeWidth={2.2} aria-hidden="true" />
                   </Link>
                 </div>
                 <div id="userModalAssetsList" style={{ fontSize: '0.85rem', color: 'var(--text-gray)' }}>
@@ -436,18 +439,29 @@ export default function AdminUsersPage() {
                 <button
                   type="button"
                   id="userModalDeleteBtn"
-                  className="btn btn-sm"
-                  style={{
-                    display: 'none',
-                    background: '#DC2626',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '7px 14px',
-                    fontWeight: 600,
-                    borderRadius: '6px',
-                  }}
+                  className="icon-delete-btn"
+                  title="Delete User"
+                  aria-label="Delete User"
+                  style={{ display: 'none' }}
                 >
-                  🗑️ Delete User
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1" />
+                    <rect x="3" y="5" width="18" height="3.2" rx="1.6" />
+                    <path d="M5 8.2v10.8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8.2" />
+                    <line x1="9" y1="11.5" x2="9" y2="18" />
+                    <line x1="12" y1="11.5" x2="12" y2="18" />
+                    <line x1="15" y1="11.5" x2="15" y2="18" />
+                  </svg>
                 </button>
                 <div style={{ display: 'flex', gap: '0.75rem', marginLeft: 'auto' }}>
                   <button

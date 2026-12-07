@@ -83,35 +83,68 @@ function doPost(e) {
 
     // ── 3. Server-Side Role-Based Access Control (RBAC) ──
 
-    // A. Master Admin Operations (Super Admin & Admin Only)
-    var masterAdminActions = [
-      'addEmployee', 'updateEmployee', 'deleteEmployee',
-      'createRole', 'updateRole', 'deleteRole', 'updateRolePermissions', 'assignUserRole',
-      'addBranch', 'updateBranchStatus', 'deleteBranch',
-      'addAssetCategory', 'updateAssetCategory', 'deleteAssetCategory',
-      'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset',
-      'updateSettings'
-    ];
-    if (masterAdminActions.indexOf(action) !== -1 && !isAdmin) {
-      return jsonResponse(false, null, 'Forbidden: Administrative privileges required.');
+    // Helper: check if caller role has a specific module permission in Roles sheet
+    var callerHasPerm = function(permId) {
+      if (isAdmin) return true;
+      try {
+        var rSheet = getSheet('Roles');
+        if (!rSheet) return false;
+        var rObjs = sheetDataToObjects(rSheet);
+        for (var ri = 0; ri < rObjs.length; ri++) {
+          var rClean = String(rObjs[ri].roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+          if (rClean === userRole) {
+            var pList = typeof rObjs[ri].permissions === 'string' ? JSON.parse(rObjs[ri].permissions) : rObjs[ri].permissions;
+            return Array.isArray(pList) && pList.indexOf(permId) !== -1;
+          }
+        }
+      } catch (e) {}
+      return false;
+    };
+
+    // A. Module-Aware Administrative Operations
+    var userMgmtActions = ['addEmployee', 'updateEmployee', 'deleteEmployee'];
+    if (userMgmtActions.indexOf(action) !== -1 && !isAdmin && !callerHasPerm('user_management')) {
+      return jsonResponse(false, null, 'Forbidden: User Management privileges required.');
     }
 
-    // B. Leave Review & Approval Operations (Supervisors and Admins Only)
-    if (action === 'updateLeave' && !isSupervisor) {
+    var roleMgmtActions = ['createRole', 'updateRole', 'deleteRole', 'updateRolePermissions', 'assignUserRole'];
+    if (roleMgmtActions.indexOf(action) !== -1 && !isAdmin && !callerHasPerm('system_configuration') && !callerHasPerm('user_management')) {
+      return jsonResponse(false, null, 'Forbidden: Role Management privileges required.');
+    }
+
+    var branchMgmtActions = ['addBranch', 'updateBranchStatus', 'deleteBranch'];
+    if (branchMgmtActions.indexOf(action) !== -1 && !isAdmin && !callerHasPerm('branches_classes')) {
+      return jsonResponse(false, null, 'Forbidden: Branch Management privileges required.');
+    }
+
+    var assetMgmtActions = [
+      'addAssetCategory', 'updateAssetCategory', 'deleteAssetCategory',
+      'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset'
+    ];
+    if (assetMgmtActions.indexOf(action) !== -1 && !isAdmin && !callerHasPerm('asset_management')) {
+      return jsonResponse(false, null, 'Forbidden: Asset Management privileges required.');
+    }
+
+    if (action === 'updateSettings' && !isAdmin && !callerHasPerm('settings') && !callerHasPerm('system_configuration')) {
+      return jsonResponse(false, null, 'Forbidden: System Settings privileges required.');
+    }
+
+    // B. Leave Review & Approval Operations (Supervisors, Admins, or leave_applications permission)
+    if (action === 'updateLeave' && !isSupervisor && !callerHasPerm('leave_applications')) {
       return jsonResponse(false, null, 'Forbidden: Supervisory permissions required to review or update leave requests.');
     }
 
-    // C. Supervisory & Staff Operations (All Staff Tiers 1-7: Admins, Team Heads, Managers, Leads, Instructors)
+    // C. Supervisory & Staff Operations (All Staff Tiers 1-7 or granted module permission)
     var staffOverviewActions = [
       'getAllAttendance', 'getAttendanceRatios', 'getDashboardStats',
       'getAllLeaves'
     ];
-    if (staffOverviewActions.indexOf(action) !== -1 && !isStaffMember) {
+    if (staffOverviewActions.indexOf(action) !== -1 && !isStaffMember && !callerHasPerm('attendance_logs') && !callerHasPerm('dashboard')) {
       return jsonResponse(false, null, 'Forbidden: Staff permissions required.');
     }
 
     // D. Non-Admin Employees Directory Access
-    if (action === 'getEmployees' && !isStaffMember) {
+    if (action === 'getEmployees' && !isStaffMember && !callerHasPerm('user_management') && !callerHasPerm('task_management')) {
       return jsonResponse(false, null, 'Forbidden: Restricted to staff members and administrators.');
     }
 
@@ -280,18 +313,27 @@ function setupSheets() {
   }
 
   // ── Roles ──
-  var rolesHeaders = ['roleId', 'roleName', 'hierarchy', 'permissions', 'description'];
+  var rolesHeaders = ['roleId', 'roleName', 'hierarchy', 'permissions', 'description', 'icon', 'color'];
   var rolesSheet = createSheetIfMissing(ss, 'Roles', rolesHeaders);
+  if (rolesSheet.getLastColumn() > 0) {
+    var curRoleHeaders = rolesSheet.getRange(1, 1, 1, rolesSheet.getLastColumn()).getValues()[0];
+    if (curRoleHeaders.indexOf('icon') === -1) {
+      rolesSheet.getRange(1, rolesSheet.getLastColumn() + 1).setValue('icon').setFontWeight('bold');
+    }
+    if (curRoleHeaders.indexOf('color') === -1) {
+      rolesSheet.getRange(1, rolesSheet.getLastColumn() + 1).setValue('color').setFontWeight('bold');
+    }
+  }
   if (rolesSheet && rolesSheet.getLastRow() <= 1) {
     var defaultRoles = [
-      ['superadmin', 'Super Admin', 1, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings', 'system_configuration']), 'Unrestricted master access to all platform features.'],
-      ['admin', 'Admin', 2, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings']), 'Administrative access across users, logs, and settings.'],
-      ['teamhead', 'Team Head', 3, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management']), 'Supervises department heads and operational teams.'],
-      ['teammanager', 'Team Manager', 4, JSON.stringify(['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management']), 'Supervises daily operations and leave requests.'],
-      ['branchhead', 'Branch Head', 5, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management', 'branches_classes']), 'Head of branch operations and branch classes.'],
-      ['teamlead', 'Team Lead', 6, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management']), 'Leads project pods and monitors squad check-ins.'],
-      ['instructor', 'Instructor', 7, JSON.stringify(['dashboard', 'attendance_logs', 'task_management']), 'Conducts sessions and monitors attendee attendance.'],
-      ['trainee', 'Trainee', 8, JSON.stringify(['dashboard', 'task_management']), 'Standard student/trainee account with attendance check-in.']
+      ['superadmin', 'Super Admin', 1, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings', 'system_configuration']), 'Unrestricted master access to all platform features.', 'crown', '#6D28D9'],
+      ['admin', 'Admin', 2, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings']), 'Administrative access across users, logs, and settings.', 'shield', '#6D28D9'],
+      ['teamhead', 'Team Head', 3, JSON.stringify(['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management']), 'Supervises department heads and operational teams.', 'users', '#6D28D9'],
+      ['teammanager', 'Team Manager', 4, JSON.stringify(['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management']), 'Supervises daily operations and leave requests.', 'bar-chart', '#6D28D9'],
+      ['branchhead', 'Branch Head', 5, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management', 'branches_classes']), 'Head of branch operations and branch classes.', 'building', '#6D28D9'],
+      ['teamlead', 'Team Lead', 6, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management']), 'Leads project pods and monitors squad check-ins.', 'target', '#6D28D9'],
+      ['instructor', 'Instructor', 7, JSON.stringify(['dashboard', 'attendance_logs', 'task_management']), 'Conducts sessions and monitors attendee attendance.', 'book-open', '#6D28D9'],
+      ['trainee', 'Trainee', 8, JSON.stringify(['dashboard', 'task_management']), 'Standard student/trainee account with attendance check-in.', 'graduation-cap', '#6D28D9']
     ];
     defaultRoles.forEach(function(r) { rolesSheet.appendRow(r); });
   } else if (rolesSheet && rolesSheet.getLastRow() > 1) {
@@ -329,31 +371,31 @@ function setupSheets() {
   var catSheet = createSheetIfMissing(ss, 'AssetCategories', catHeaders);
   if (catSheet && catSheet.getLastRow() <= 1) {
     var defaultCats = [
-      ['CAT001', 'Laptop', '💻', 'Company laptops and notebooks'],
-      ['CAT002', 'Mobile Phone', '📱', 'Company-issued mobile phones'],
-      ['CAT003', 'SIM Card', '📶', 'Company SIM cards and cellular plans'],
-      ['CAT004', 'Software Subscription', '🔑', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
-      ['CAT005', 'Tablet', '📟', 'Company tablets and iPads'],
-      ['CAT006', 'Monitor', '🖥️', 'External monitors and displays'],
-      ['CAT007', 'Accessories', '🎧', 'Keyboards, mice, headsets, adapters'],
-      ['CAT008', 'ID Card / Access', '🪪', 'Security access cards and badges'],
-      ['CAT009', 'Other', '📦', 'Miscellaneous organizational assets']
+      ['CAT001', 'Laptop', 'laptop', 'Company laptops and notebooks'],
+      ['CAT002', 'Mobile Phone', 'smartphone', 'Company-issued mobile phones'],
+      ['CAT003', 'SIM Card', 'wifi', 'Company SIM cards and cellular plans'],
+      ['CAT004', 'Software Subscription', 'key', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
+      ['CAT005', 'Tablet', 'tablet', 'Company tablets and iPads'],
+      ['CAT006', 'Monitor', 'monitor', 'External monitors and displays'],
+      ['CAT007', 'Accessories', 'headphones', 'Keyboards, mice, headsets, adapters'],
+      ['CAT008', 'ID Card / Access', 'id-card', 'Security access cards and badges'],
+      ['CAT009', 'Other', 'package', 'Miscellaneous organizational assets']
     ];
     defaultCats.forEach(function(c) { catSheet.appendRow(c); });
   }
 
   // ── Assets ──
-  var assetHeaders = ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy'];
+  var assetHeaders = ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications'];
   var assetSheet = createSheetIfMissing(ss, 'Assets', assetHeaders);
   if (assetSheet && assetSheet.getLastRow() <= 1) {
     var today = getTodayDateString();
     var defaultAssets = [
-      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001'],
-      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001'],
-      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001'],
-      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001'],
-      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001'],
-      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001']
+      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001', 'Apple M3 Pro chip, 18GB unified memory, 512GB SSD'],
+      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001', '128GB Storage, 5G Capable'],
+      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001', 'Airtel Corporate Postpaid 5G Plan'],
+      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001', 'GPT-4o / Team Workspace Subscription'],
+      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001', 'Brand Kit & Pro Templates Access'],
+      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001', '27-inch 4K UHD IPS Black USB-C Hub Monitor']
     ];
     defaultAssets.forEach(function(a) { assetSheet.appendRow(a); });
   }
@@ -387,7 +429,7 @@ function setupSheets() {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   createSheetIfMissing(ss, 'Tasks', taskHeaders);
 
@@ -442,20 +484,23 @@ function setupSheets() {
     settingsSheet.appendRow(['maxJumpSpeedKmh', '150']);
   }
 
-  // Seed default admin if Employees sheet is empty
+  // Seed default Super Admin if Employees sheet is empty
   var empSheet = ss.getSheetByName('Employees');
   if (empSheet.getLastRow() <= 1) {
     empSheet.appendRow([
       'EMP001',                        // id
-      'Admin',                         // name
+      'Super Admin',                   // name
       'admin@techythrone.com',         // email
       hashPassword('admin123'),        // password (SHA-256 hex)
-      'Administration',               // department
+      'Administration',                // department
       '',                              // phone
-      'admin',                         // role
+      'superadmin',                    // role
       getTodayDateString(),            // joiningDate
       'active',                        // status
-      ''                               // profilePhotoUrl
+      '',                              // profilePhotoUrl
+      'Main Campus - Calicut',         // branch
+      'onsite',                        // workMode
+      true                             // allowMultipleLogin
     ]);
   }
 
@@ -531,7 +576,8 @@ function handleLogin(data) {
       clearFailedLogin(email);
 
       // Issue cryptographically signed tamper-proof HMAC session token
-      var signedToken = generateSignedToken(rows[i].id, rows[i].role);
+      var resolvedRole = (rows[i].id === 'EMP001') ? 'superadmin' : (rows[i].role || 'trainee');
+      var signedToken = generateSignedToken(rows[i].id, resolvedRole);
 
       // Success — build safe user object (no password)
       var user = {
@@ -540,8 +586,10 @@ function handleLogin(data) {
         email: rows[i].email,
         department: rows[i].department,
         phone: rows[i].phone,
-        role: rows[i].role,
+        role: resolvedRole,
         branch: rows[i].branch || '',
+        workMode: rows[i].workMode || 'onsite',
+        allowMultipleLogin: (rows[i].allowMultipleLogin === true || String(rows[i].allowMultipleLogin).toLowerCase() === 'true' || rows[i].id === 'EMP001'),
         joiningDate: rows[i].joiningDate,
         status: rows[i].status,
         profilePhotoUrl: rows[i].profilePhotoUrl,
@@ -774,10 +822,10 @@ function handleAddEmployee(data) {
     }
   }
 
-  // Enforce strong password complexity policy (Phase 4)
+  // Enforce password length policy matching frontend validation (at least 6 characters)
   var pw = String(data.password);
-  if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
-    return jsonResponse(false, null, 'Password must be at least 8 characters long and contain both letters and numbers.');
+  if (pw.length < 6) {
+    return jsonResponse(false, null, 'Password must be at least 6 characters long.');
   }
 
   // Privilege Escalation Prevention: Only Super Admin can create Super Admin or Admin accounts
@@ -962,10 +1010,10 @@ function handleChangePassword(data) {
     return jsonResponse(false, null, 'empId, oldPassword, and newPassword are required.');
   }
 
-  // Enforce strong password complexity policy (Phase 4)
+  // Enforce password length policy matching frontend validation (at least 6 characters)
   var newPw = String(data.newPassword);
-  if (newPw.length < 8 || !/[A-Za-z]/.test(newPw) || !/[0-9]/.test(newPw)) {
-    return jsonResponse(false, null, 'New password must be at least 8 characters long and contain both letters and numbers.');
+  if (newPw.length < 6) {
+    return jsonResponse(false, null, 'New password must be at least 6 characters long.');
   }
 
   var sheet = getSheet('Employees');
@@ -1444,10 +1492,12 @@ function handleGetAttendance(data) {
   var year = data.year;
 
   var filtered = rows.filter(function (r) {
-    if (r.empId !== data.empId) return false;
+    if (String(r.empId).trim() !== String(data.empId).trim()) return false;
+    var normDate = normalizeDateString(r.date);
+    r.date = normDate;
     if (month && year) {
-      if (!r.date) return false;
-      var parts = String(r.date).split('-');
+      if (!normDate) return false;
+      var parts = String(normDate).split('-');
       if (parts.length < 2) return false;
       return parseInt(parts[0], 10) === parseInt(year, 10) &&
              parseInt(parts[1], 10) === parseInt(month, 10);
@@ -1462,13 +1512,15 @@ function handleGetAttendance(data) {
  * Get ALL attendance records for a specific date (admin view).
  */
 function handleGetAllAttendance(data) {
-  var targetDate = data.date || getTodayDateString();
+  var targetDate = normalizeDateString(data.date || getTodayDateString());
 
   var sheet = getSheet('Attendance');
   var rows = sheetDataToObjects(sheet);
 
   var filtered = rows.filter(function (r) {
-    return r.date === targetDate;
+    var normDate = normalizeDateString(r.date);
+    r.date = normDate;
+    return normDate === targetDate;
   });
 
   // Enrich with employee details (name, department, role)
@@ -1519,8 +1571,9 @@ function handleGetAttendanceRatios(data) {
 
     // Count attendance records
     attRows.forEach(function (a) {
-      if (a.empId !== emp.id || !a.date) return;
-      var parts = String(a.date).split('-');
+      if (String(a.empId).trim() !== String(emp.id).trim() || !a.date) return;
+      var normDate = normalizeDateString(a.date);
+      var parts = String(normDate).split('-');
       if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
         if (a.status === 'Present') present++;
         else if (a.status === 'Late') late++;
@@ -1529,8 +1582,9 @@ function handleGetAttendanceRatios(data) {
 
     // Count approved leaves
     leaveRows.forEach(function (l) {
-      if (l.empId !== emp.id || l.status !== 'Approved' || !l.date) return;
-      var parts = String(l.date).split('-');
+      if (String(l.empId).trim() !== String(emp.id).trim() || String(l.status || '').toLowerCase() !== 'approved' || !l.date) return;
+      var normDate = normalizeDateString(l.date);
+      var parts = String(normDate).split('-');
       if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
         leaveDays++;
       }
@@ -1576,7 +1630,9 @@ function handleGetDashboardStats() {
   var attSheet = getSheet('Attendance');
   var attRows = sheetDataToObjects(attSheet);
   var todayRecords = attRows.filter(function (a) {
-    return String(a.date || '').trim() === String(today).trim();
+    var normDate = normalizeDateString(a.date);
+    a.date = normDate;
+    return normDate === String(today).trim();
   });
 
   // Map employee details (name, department, role) to today's attendance records
@@ -1601,7 +1657,7 @@ function handleGetDashboardStats() {
   var leaveSheet = getSheet('LeaveRequests');
   var leaveRows = sheetDataToObjects(leaveSheet);
   var onLeave = leaveRows.filter(function (l) {
-    var lDate = String(l.date || '').trim();
+    var lDate = normalizeDateString(l.date);
     var lStatus = String(l.status || '').trim().toLowerCase();
     return lDate === String(today).trim() && lStatus === 'approved';
   }).length;
@@ -2111,7 +2167,7 @@ function getSettingsObject() {
 }
 
 /**
- * Remove the password field from an employee object.
+ * Remove the password field from an employee object and normalize fields.
  */
 function stripPassword(emp) {
   var copy = {};
@@ -2120,12 +2176,59 @@ function stripPassword(emp) {
       copy[key] = emp[key];
     }
   }
+  if (copy.id === 'EMP001') {
+    copy.role = 'superadmin';
+  }
+  copy.workMode = copy.workMode || 'onsite';
+  copy.allowMultipleLogin = (copy.allowMultipleLogin === true || String(copy.allowMultipleLogin).toLowerCase() === 'true' || copy.id === 'EMP001');
   return copy;
 }
 
 // ═══════════════════════════════════════════════════════════
 //  ROLES & PERMISSIONS MANAGEMENT
 // ═══════════════════════════════════════════════════════════
+
+function normalizeRoleIconName(rawIcon, roleId) {
+  var defaultMap = {
+    superadmin: 'crown',
+    admin: 'shield',
+    teamhead: 'users',
+    teammanager: 'bar-chart',
+    branchhead: 'building',
+    teamlead: 'target',
+    instructor: 'book-open',
+    trainee: 'graduation-cap'
+  };
+  var cleanId = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+  if (!rawIcon) return defaultMap[cleanId] || 'briefcase';
+  var s = String(rawIcon).trim();
+  var emojiMap = {
+    '👑': 'crown',
+    '🛡️': 'shield',
+    '🛡': 'shield',
+    '👥': 'users',
+    '📊': 'bar-chart',
+    '🏢': 'building',
+    '🎯': 'target',
+    '📖': 'book-open',
+    '🎓': 'graduation-cap',
+    '💼': 'briefcase'
+  };
+  if (emojiMap[s]) return emojiMap[s];
+  if (/^[a-z0-9-]+$/i.test(s)) return s.toLowerCase();
+  return defaultMap[cleanId] || 'briefcase';
+}
+
+function ensureRoleColumns(sheet) {
+  if (!sheet || sheet.getLastColumn() <= 0) return;
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('icon') === -1) {
+    sheet.getRange(1, sheet.getLastColumn() + 1).setValue('icon').setFontWeight('bold');
+  }
+  if (headers.indexOf('color') === -1) {
+    sheet.getRange(1, sheet.getLastColumn() + 1).setValue('color').setFontWeight('bold');
+  }
+}
 
 /**
  * Get all configured roles and their permissions.
@@ -2135,6 +2238,7 @@ function handleGetRoles() {
   if (!sheet) {
     return jsonResponse(true, [], 'No roles sheet found.');
   }
+  ensureRoleColumns(sheet);
   var rows = sheetDataToObjects(sheet);
   rows.forEach(function(r) {
     if (typeof r.permissions === 'string') {
@@ -2144,6 +2248,8 @@ function handleGetRoles() {
         r.permissions = [];
       }
     }
+    r.icon = normalizeRoleIconName(r.icon, r.roleId);
+    r.color = r.color || '#6D28D9';
   });
   // Sort by hierarchy ascending (1: Super Admin down to 8: Trainee)
   rows.sort(function(a, b) { return (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99); });
@@ -2175,25 +2281,44 @@ function handleCreateRole(data) {
   if (!roleId) return jsonResponse(false, null, 'Invalid role identifier.');
 
   var sheet = getSheet('Roles');
+  ensureRoleColumns(sheet);
   var existingIdx = findRowIndex(sheet, 1, roleId);
   if (existingIdx !== -1) {
     return jsonResponse(false, null, 'A role with identifier "' + roleId + '" already exists.');
   }
 
-  var row = [
-    roleId,
-    data.roleName.trim(),
-    targetHierarchy,
-    JSON.stringify(Array.isArray(data.permissions) ? data.permissions : ['dashboard']),
-    data.description || ''
-  ];
-  sheet.appendRow(sanitizeSheetRow(row));
+  var iconVal = normalizeRoleIconName(data.icon, roleId);
+  var colorVal = data.color || '#6D28D9';
+  var permsArr = Array.isArray(data.permissions) ? data.permissions : ['dashboard', 'task_management'];
 
-  return jsonResponse(true, { roleId: roleId, roleName: data.roleName.trim(), hierarchy: targetHierarchy }, 'Role created successfully.');
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var newRow = [];
+  for (var c = 0; c < headers.length; c++) {
+    var h = headers[c];
+    if (h === 'roleId') newRow.push(roleId);
+    else if (h === 'roleName') newRow.push(data.roleName.trim());
+    else if (h === 'hierarchy') newRow.push(targetHierarchy);
+    else if (h === 'permissions') newRow.push(JSON.stringify(permsArr));
+    else if (h === 'description') newRow.push(data.description || '');
+    else if (h === 'icon') newRow.push(iconVal);
+    else if (h === 'color') newRow.push(colorVal);
+    else newRow.push('');
+  }
+  sheet.appendRow(sanitizeSheetRow(newRow));
+
+  return jsonResponse(true, {
+    roleId: roleId,
+    roleName: data.roleName.trim(),
+    hierarchy: targetHierarchy,
+    permissions: permsArr,
+    description: data.description || '',
+    icon: iconVal,
+    color: colorVal
+  }, 'Role created successfully.');
 }
 
 /**
- * Update an existing role's name, hierarchy, or description.
+ * Update an existing role's name, hierarchy, icon, color, or description.
  */
 function handleUpdateRole(data) {
   if (!data.roleId) return jsonResponse(false, null, 'roleId is required.');
@@ -2212,6 +2337,7 @@ function handleUpdateRole(data) {
   }
 
   var sheet = getSheet('Roles');
+  ensureRoleColumns(sheet);
   var rowIdx = findRowIndex(sheet, 1, data.roleId);
   if (rowIdx === -1) return jsonResponse(false, null, 'Role not found.');
 
@@ -2219,6 +2345,8 @@ function handleUpdateRole(data) {
   var nameCol = headers.indexOf('roleName') + 1;
   var hCol = headers.indexOf('hierarchy') + 1;
   var descCol = headers.indexOf('description') + 1;
+  var iconCol = headers.indexOf('icon') + 1;
+  var colorCol = headers.indexOf('color') + 1;
 
   if (data.roleName && nameCol > 0) {
     sheet.getRange(rowIdx, nameCol).setValue(sanitizeSheetCell(data.roleName.trim()));
@@ -2230,14 +2358,27 @@ function handleUpdateRole(data) {
     }
   }
   if (data.description !== undefined && descCol > 0) {
-    sheet.getRange(rowIdx, descCol).setValue(sanitizeSheetCell(data.description.trim()));
+    sheet.getRange(rowIdx, descCol).setValue(sanitizeSheetCell(String(data.description).trim()));
+  }
+  if (data.icon !== undefined && iconCol > 0) {
+    sheet.getRange(rowIdx, iconCol).setValue(sanitizeSheetCell(normalizeRoleIconName(data.icon, data.roleId)));
+  }
+  if (data.color !== undefined && colorCol > 0) {
+    sheet.getRange(rowIdx, colorCol).setValue(sanitizeSheetCell(data.color || '#6D28D9'));
   }
 
-  return jsonResponse(true, { roleId: data.roleId, roleName: data.roleName }, 'Role updated successfully.');
+  return jsonResponse(true, {
+    roleId: data.roleId,
+    roleName: data.roleName,
+    hierarchy: data.hierarchy,
+    icon: data.icon,
+    color: data.color || '#6D28D9',
+    description: data.description
+  }, 'Role updated successfully.');
 }
 
 /**
- * Delete a custom role.
+ * Delete a custom role and reassign any affected users to 'trainee'.
  */
 function handleDeleteRole(data) {
   if (!data.roleId) return jsonResponse(false, null, 'roleId is required.');
@@ -2272,6 +2413,27 @@ function handleDeleteRole(data) {
   if (rowIdx !== -1) {
     sheet.deleteRow(rowIdx);
   }
+
+  // Reassign any employees holding the deleted role back to 'trainee'
+  try {
+    var empSheet = getSheet('Employees');
+    if (empSheet && empSheet.getLastRow() > 1) {
+      var empData = empSheet.getDataRange().getValues();
+      var empHeaders = empData[0];
+      var roleCol = empHeaders.indexOf('role');
+      var idCol = empHeaders.indexOf('id');
+      if (roleCol !== -1) {
+        for (var er = 1; er < empData.length; er++) {
+          var empIdVal = idCol !== -1 ? String(empData[er][idCol]) : '';
+          if (empIdVal === 'EMP001') continue;
+          var empRoleClean = String(empData[er][roleCol] || '').toLowerCase().replace(/[\s_-]+/g, '');
+          if (empRoleClean === targetClean) {
+            empSheet.getRange(er + 1, roleCol + 1).setValue('trainee');
+          }
+        }
+      }
+    }
+  } catch (e) {}
 
   return jsonResponse(true, { roleId: data.roleId }, 'Role deleted successfully.');
 }
@@ -2486,34 +2648,57 @@ function getOrCreateSheetWithHeaders(sheetName, headers) {
   return sheet;
 }
 
+function normalizeAssetCatIcon(rawIcon) {
+  if (!rawIcon) return 'package';
+  var s = String(rawIcon).trim();
+  var emojiToLucide = {
+    '💻': 'laptop',
+    '📱': 'smartphone',
+    '📶': 'wifi',
+    '🔑': 'key',
+    '📟': 'tablet',
+    '🖥️': 'monitor',
+    '🖥': 'monitor',
+    '🎧': 'headphones',
+    '🪪': 'id-card',
+    '📦': 'package'
+  };
+  if (emojiToLucide[s]) return emojiToLucide[s];
+  if (/^[a-z0-9-]+$/i.test(s)) return s.toLowerCase();
+  return 'package';
+}
+
 function handleGetAssetCategories() {
   var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
   if (sheet.getLastRow() <= 1) {
     var defaultCats = [
-      ['CAT001', 'Laptop', '💻', 'Company laptops and notebooks'],
-      ['CAT002', 'Mobile Phone', '📱', 'Company-issued mobile phones'],
-      ['CAT003', 'SIM Card', '📶', 'Company SIM cards and cellular plans'],
-      ['CAT004', 'Software Subscription', '🔑', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
-      ['CAT005', 'Tablet', '📟', 'Company tablets and iPads'],
-      ['CAT006', 'Monitor', '🖥️', 'External monitors and displays'],
-      ['CAT007', 'Accessories', '🎧', 'Keyboards, mice, headsets, adapters'],
-      ['CAT008', 'ID Card / Access', '🪪', 'Security access cards and badges'],
-      ['CAT009', 'Other', '📦', 'Miscellaneous organizational assets']
+      ['CAT001', 'Laptop', 'laptop', 'Company laptops and notebooks'],
+      ['CAT002', 'Mobile Phone', 'smartphone', 'Company-issued mobile phones'],
+      ['CAT003', 'SIM Card', 'wifi', 'Company SIM cards and cellular plans'],
+      ['CAT004', 'Software Subscription', 'key', 'Premium software licenses (ChatGPT, Canva, Adobe, etc.)'],
+      ['CAT005', 'Tablet', 'tablet', 'Company tablets and iPads'],
+      ['CAT006', 'Monitor', 'monitor', 'External monitors and displays'],
+      ['CAT007', 'Accessories', 'headphones', 'Keyboards, mice, headsets, adapters'],
+      ['CAT008', 'ID Card / Access', 'id-card', 'Security access cards and badges'],
+      ['CAT009', 'Other', 'package', 'Miscellaneous organizational assets']
     ];
     defaultCats.forEach(function(c) { sheet.appendRow(c); });
   }
   var rows = sheetDataToObjects(sheet);
+  rows.forEach(function(r) {
+    r.icon = normalizeAssetCatIcon(r.icon);
+  });
   return jsonResponse(true, rows, 'Categories retrieved.');
 }
 
 function handleAddAssetCategory(data) {
   if (!data.name) return jsonResponse(false, null, 'Category name is required.');
   var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
-  var catId = data.categoryId || ('CAT' + padNumber(sheet.getLastRow(), 3));
+  var catId = data.categoryId || getNextId(sheet, 'CAT');
   var newCat = {
     categoryId: catId,
     name: data.name,
-    icon: data.icon || '📦',
+    icon: normalizeAssetCatIcon(data.icon),
     description: data.description || ''
   };
   sheet.appendRow(sanitizeSheetRow([newCat.categoryId, newCat.name, newCat.icon, newCat.description]));
@@ -2526,7 +2711,7 @@ function handleUpdateAssetCategory(data) {
   var rowIdx = findRowIndex(sheet, 1, data.categoryId);
   if (rowIdx === -1) return jsonResponse(false, null, 'Category not found.');
   sheet.getRange(rowIdx, 2).setValue(sanitizeSheetCell(data.name));
-  if (data.icon) sheet.getRange(rowIdx, 3).setValue(sanitizeSheetCell(data.icon));
+  if (data.icon) sheet.getRange(rowIdx, 3).setValue(sanitizeSheetCell(normalizeAssetCatIcon(data.icon)));
   if (data.description !== undefined) sheet.getRange(rowIdx, 4).setValue(sanitizeSheetCell(data.description));
   return jsonResponse(true, data, 'Category updated.');
 }
@@ -2541,16 +2726,16 @@ function handleDeleteAssetCategory(data) {
 }
 
 function handleGetAssets() {
-  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
   if (sheet.getLastRow() <= 1) {
     var today = getTodayDateString();
     var defaultAssets = [
-      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001'],
-      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001'],
-      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001'],
-      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001'],
-      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001'],
-      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001']
+      ['AST0001', 'MacBook Pro 14"', 'CAT001', 'Apple', 'M3 Pro / 18GB / 512GB', 'C02GK9P8MD6R', '', '2026-01-15', 199900, '2027-01-15', 'assigned', 'Assigned with charger and laptop bag', today, 'EMP001', 'Apple M3 Pro chip, 18GB unified memory, 512GB SSD'],
+      ['AST0002', 'iPhone 15', 'CAT002', 'Apple', '128GB Black', 'DN6L9P2MXR1', '', '2026-02-01', 79900, '2027-02-01', 'assigned', 'Company official phone for business calls', today, 'EMP001', '128GB Storage, 5G Capable'],
+      ['AST0003', 'Airtel Business 5G SIM', 'CAT003', 'Airtel', 'Unlimited Calling + 100GB/mo', '+91 98765 00112', '', '2026-02-01', 999, '', 'assigned', 'Corporate postpaid SIM card', today, 'EMP001', 'Airtel Corporate Postpaid 5G Plan'],
+      ['AST0004', 'ChatGPT Plus Premium', 'CAT004', 'OpenAI', 'Team / Plus License', '', 'OPENAI-TEAM-TT-2026-A49X', '2026-01-01', 2000, '2026-12-31', 'assigned', 'Assigned for curriculum & code development', today, 'EMP001', 'GPT-4o / Team Workspace Subscription'],
+      ['AST0005', 'Canva Pro Enterprise', 'CAT004', 'Canva', 'Enterprise Seat', '', 'CANVA-SEAT-DESIGN-004', '2026-01-10', 4000, '2027-01-10', 'available', 'Seat available for marketing / UI team', today, 'EMP001', 'Brand Kit & Pro Templates Access'],
+      ['AST0006', 'Dell UltraSharp 27" 4K', 'CAT006', 'Dell', 'U2723QE', 'CN-0Y8K2P-74261-39B', '', '2026-01-20', 48000, '2029-01-20', 'available', 'Workstation 4 display', today, 'EMP001', '27-inch 4K UHD IPS Black USB-C Hub Monitor']
     ];
     defaultAssets.forEach(function(a) { sheet.appendRow(a); });
   }
@@ -2561,7 +2746,13 @@ function handleGetAssets() {
 function handleAddAsset(data) {
   if (!data.name || !data.categoryId) return jsonResponse(false, null, 'Asset name and category required.');
   var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
-  var assetId = data.assetId || ('AST' + padNumber(sheet.getLastRow(), 4));
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('specifications') === -1) {
+    var nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue('specifications').setFontWeight('bold');
+    headers.push('specifications');
+  }
+  var assetId = data.assetId || getNextId(sheet, 'AST');
   var today = getTodayDateString();
   var assetObj = {
     assetId: assetId,
@@ -2581,24 +2772,12 @@ function handleAddAsset(data) {
     createdBy: data.createdBy || ''
   };
 
-  var row = [
-    assetObj.assetId,
-    assetObj.name,
-    assetObj.categoryId,
-    assetObj.brand,
-    assetObj.model,
-    assetObj.serialNumber,
-    assetObj.licenseKey,
-    assetObj.purchaseDate,
-    assetObj.purchaseCost,
-    assetObj.warrantyExpiry,
-    assetObj.status,
-    assetObj.notes,
-    assetObj.createdAt,
-    assetObj.createdBy,
-    assetObj.specifications
-  ];
-  sheet.appendRow(sanitizeSheetRow(row));
+  var newRow = [];
+  for (var c = 0; c < headers.length; c++) {
+    var h = headers[c];
+    newRow.push(assetObj[h] !== undefined ? assetObj[h] : '');
+  }
+  sheet.appendRow(sanitizeSheetRow(newRow));
   return jsonResponse(true, assetObj, 'Asset added.');
 }
 
@@ -2608,10 +2787,10 @@ function handleUpdateAsset(data) {
   var rowIdx = findRowIndex(sheet, 1, data.assetId);
   if (rowIdx === -1) return jsonResponse(false, null, 'Asset not found.');
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  if (headers.indexOf('adminReply') === -1) {
+  if (headers.indexOf('specifications') === -1) {
     var nextCol = sheet.getLastColumn() + 1;
-    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
-    headers.push('adminReply');
+    sheet.getRange(1, nextCol).setValue('specifications').setFontWeight('bold');
+    headers.push('specifications');
   }
   var colMap = {};
   headers.forEach(function (h, i) { colMap[h] = i + 1; });
@@ -2625,7 +2804,7 @@ function handleUpdateAsset(data) {
 
 function handleDeleteAsset(data) {
   if (!data.assetId) return jsonResponse(false, null, 'assetId required.');
-  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
   var rowIdx = findRowIndex(sheet, 1, data.assetId);
   if (rowIdx === -1) return jsonResponse(false, null, 'Asset not found.');
   sheet.deleteRow(rowIdx);
@@ -2650,7 +2829,7 @@ function handleGetAssetAssignments() {
 function handleAssignAsset(data) {
   if (!data.assetId || !data.empId) return jsonResponse(false, null, 'assetId and empId required.');
   var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
-  var asgnId = data.assignmentId || ('ASGN' + padNumber(sheet.getLastRow(), 4));
+  var asgnId = data.assignmentId || getNextId(sheet, 'ASGN');
   var today = getTodayDateString();
   var asgnObj = {
     assignmentId: asgnId,
@@ -2676,7 +2855,7 @@ function handleAssignAsset(data) {
   sheet.appendRow(sanitizeSheetRow(row));
 
   // Mark asset as assigned in Assets sheet
-  var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+  var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
   var aRow = findRowIndex(aSheet, 1, data.assetId);
   if (aRow !== -1) {
     var aHeaders = aSheet.getRange(1, 1, 1, aSheet.getLastColumn()).getValues()[0];
@@ -2688,28 +2867,42 @@ function handleAssignAsset(data) {
 }
 
 function handleReturnAsset(data) {
-  if (!data.assignmentId) return jsonResponse(false, null, 'assignmentId required.');
-  var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
-  var rowIdx = findRowIndex(sheet, 1, data.assignmentId);
-  if (rowIdx === -1) return jsonResponse(false, null, 'Assignment not found.');
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  if (headers.indexOf('adminReply') === -1) {
-    var nextCol = sheet.getLastColumn() + 1;
-    sheet.getRange(1, nextCol).setValue('adminReply').setFontWeight('bold');
-    headers.push('adminReply');
+  if (!data.assignmentId && !data.assetId) {
+    return jsonResponse(false, null, 'assignmentId or assetId required.');
   }
+  var sheet = getOrCreateSheetWithHeaders('AssetAssignments', ['assignmentId', 'assetId', 'empId', 'assignedDate', 'returnDate', 'status', 'notes', 'assignedBy']);
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var colMap = {};
   headers.forEach(function (h, i) { colMap[h] = i + 1; });
 
+  var rowIdx = -1;
+  if (data.assignmentId) {
+    rowIdx = findRowIndex(sheet, 1, data.assignmentId);
+  }
+  // If assignmentId was not found (or if caller passed assetId as assignmentId / only passed assetId), locate active assignment by assetId
+  if (rowIdx === -1) {
+    var lookupAssetId = data.assetId || data.assignmentId;
+    var allValues = sheet.getDataRange().getValues();
+    var assetColIdx = (colMap['assetId'] || 2) - 1;
+    var statusColIdx = (colMap['status'] || 6) - 1;
+    for (var r = 1; r < allValues.length; r++) {
+      if (String(allValues[r][assetColIdx]) === String(lookupAssetId) && String(allValues[r][statusColIdx]).toLowerCase() === 'active') {
+        rowIdx = r + 1;
+        break;
+      }
+    }
+  }
+  if (rowIdx === -1) return jsonResponse(false, null, 'Active assignment not found.');
+
   var today = getTodayDateString();
   var retDate = data.returnDate || today;
-  sheet.getRange(rowIdx, colMap['status']).setValue('returned');
-  sheet.getRange(rowIdx, colMap['returnDate']).setValue(retDate);
+  if (colMap['status']) sheet.getRange(rowIdx, colMap['status']).setValue('returned');
+  if (colMap['returnDate']) sheet.getRange(rowIdx, colMap['returnDate']).setValue(retDate);
 
-  // Mark asset as available in Assets sheet
-  var assetId = data.assetId || sheet.getRange(rowIdx, colMap['assetId']).getValue();
+  var resolvedAssignmentId = colMap['assignmentId'] ? sheet.getRange(rowIdx, colMap['assignmentId']).getValue() : data.assignmentId;
+  var assetId = data.assetId || (colMap['assetId'] ? sheet.getRange(rowIdx, colMap['assetId']).getValue() : '');
   if (assetId) {
-    var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy']);
+    var aSheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
     var aRow = findRowIndex(aSheet, 1, assetId);
     if (aRow !== -1) {
       var aHeaders = aSheet.getRange(1, 1, 1, aSheet.getLastColumn()).getValues()[0];
@@ -2718,7 +2911,7 @@ function handleReturnAsset(data) {
     }
   }
 
-  return jsonResponse(true, { assignmentId: data.assignmentId, assetId: assetId, status: 'returned', returnDate: retDate }, 'Asset returned.');
+  return jsonResponse(true, { assignmentId: resolvedAssignmentId, assetId: assetId, status: 'returned', returnDate: retDate }, 'Asset returned.');
 }
 
 // ═══════════════════════════════════════════════════════════

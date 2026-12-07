@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Shield } from 'lucide-react';
 import { ensureScriptsLoaded } from '@/components/ScriptRunner';
-import { getStudentPageTitle } from '@/lib/routeUtils';
 
 const CORE_STUDENT_SCRIPTS = [
   '/js/device-lock.js',
@@ -31,6 +31,18 @@ function closeMobileSidebarIfOpen() {
   }
 }
 
+function toggleMobileSidebar() {
+  if (typeof document === 'undefined') return;
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sidebarOverlay');
+  const hamburger = document.getElementById('hamburgerBtn');
+  if (!sidebar) return;
+  const willOpen = !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', willOpen);
+  if (overlay) overlay.classList.toggle('active', willOpen);
+  if (hamburger) hamburger.classList.toggle('active', willOpen);
+}
+
 export function StudentSidebar({
   onLogout,
   isExpanded,
@@ -48,12 +60,20 @@ export function StudentSidebar({
     <aside
       className={`sidebar ios-fluid-sidebar${isExpanded ? ' is-expanded' : ''}${isPinned ? ' is-pinned' : ''}`}
       id="sidebar"
-      onMouseEnter={() => onHoverChange(true)}
-      onMouseLeave={() => onHoverChange(false)}
+      onMouseEnter={() => {
+        if (typeof window !== 'undefined' && window.innerWidth > 768) {
+          onHoverChange(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (typeof window !== 'undefined' && window.innerWidth > 768) {
+          onHoverChange(false);
+        }
+      }}
     >
       <div className="sidebar-brand">
         <div className="sidebar-brand-orb" title="Techythrone Academy">
-          <img src="/assets/logo.png?v=7.0" alt="Techythrone Academy" />
+          <img src="/assets/logo-mark.png?v=1.0" alt="Techythrone Academy" />
         </div>
         <div className="sidebar-brand-title">
           <span className="brand-main">Techythrone</span>
@@ -228,30 +248,32 @@ export function StudentSidebar({
 }
 
 export function StudentHeader({
-  pageTitle,
   userName,
   showAdminSwitch,
-  onLogout,
 }: {
-  pageTitle: string;
   userName: string;
   showAdminSwitch: boolean;
-  onLogout: () => void;
 }) {
   return (
     <header className="header">
       <div className="header-left">
         <button
+          type="button"
           className="hamburger"
           id="hamburgerBtn"
-          onClick={() => (window as any).toggleSidebar?.()}
+          onClick={toggleMobileSidebar}
           aria-label="Toggle Navigation"
         >
           <span></span>
           <span></span>
           <span></span>
         </button>
-        <h1 className="page-title">{pageTitle}</h1>
+        <Link to="/student/dashboard" className="mobile-header-brand" onClick={closeMobileSidebarIfOpen}>
+          <span className="mobile-header-brand-orb">
+            <img src="/assets/logo-mark.png?v=1.0" alt="Techythrone Academy" />
+          </span>
+          <span className="mobile-header-brand-text">Techythrone</span>
+        </Link>
       </div>
       <div className="header-right">
         {showAdminSwitch && (
@@ -259,29 +281,30 @@ export function StudentHeader({
             to="/admin/dashboard"
             id="adminSwitchBtn"
             className="btn btn-primary btn-sm"
-            style={{ marginRight: '12px' }}
+            style={{ marginRight: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            🛡️ Switch to Admin Dashboard
+            <Shield size={15} strokeWidth={2.2} aria-hidden="true" />
+            Switch to Admin Dashboard
           </Link>
         )}
-        <div className="user-greeting">
-          Welcome, <strong id="headerUserName">{userName}</strong>
-        </div>
-        <button className="btn-logout" onClick={onLogout}>
+        <Link to="/student/profile" className="user-greeting header-user-profile-link" title="My Profile">
           <svg
-            width="16"
-            height="16"
+            className="header-user-avatar-icon"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
+            aria-hidden="true"
           >
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-            <polyline points="16 17 21 12 16 7"></polyline>
-            <line x1="21" y1="12" x2="9" y2="12"></line>
+            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.75" />
+            <circle cx="12" cy="9.3" r="3.3" fill="currentColor" />
+            <path
+              d="M5.65 19.72C6.7 16.4 9.1 14.6 12 14.6C14.9 14.6 17.3 16.4 18.35 19.72A10 10 0 0 1 5.65 19.72Z"
+              fill="currentColor"
+            />
           </svg>
-          Logout
-        </button>
+          <strong id="headerUserName">{userName}</strong>
+        </Link>
       </div>
     </header>
   );
@@ -290,7 +313,6 @@ export function StudentHeader({
 export default function StudentLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const pageTitle = getStudentPageTitle(location.pathname);
 
   const [userName, setUserName] = useState('Student');
   const [showAdminSwitch, setShowAdminSwitch] = useState(false);
@@ -348,7 +370,7 @@ export default function StudentLayout() {
       <div
         className="sidebar-overlay"
         id="sidebarOverlay"
-        onClick={() => (window as any).toggleSidebar?.()}
+        onClick={closeMobileSidebarIfOpen}
       ></div>
       <StudentSidebar
         onLogout={handleLogout}
@@ -358,10 +380,8 @@ export default function StudentLayout() {
         onTogglePin={() => setIsPinned((prev) => !prev)}
       />
       <StudentHeader
-        pageTitle={pageTitle}
         userName={userName}
         showAdminSwitch={showAdminSwitch}
-        onLogout={handleLogout}
       />
       <main className="main-content">
         <Outlet />

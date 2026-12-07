@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { Building2, GraduationCap, Home, Info, Repeat } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
 
 const ADMIN_SETTINGS_SCRIPTS = [
@@ -112,7 +113,7 @@ export default function AdminSettingsPage() {
                       gap: '6px',
                     }}
                   >
-                    <span>ℹ️</span>
+                    <Info size={15} strokeWidth={2.2} style={{ color: 'var(--primary)', flexShrink: 0 }} aria-hidden="true" />
                     <span>User names and identity details are managed exclusively by the Super Administrator.</span>
                   </div>
                 </div>
@@ -122,7 +123,8 @@ export default function AdminSettingsPage() {
             <div id="companySettingsCard" className="card">
               <div className="card-header">
                 <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>🏢</span> Office Hours &amp; Company Configuration
+                  <Building2 size={18} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
+                  Office Hours &amp; Company Configuration
                 </h3>
               </div>
               <div className="card-body">
@@ -168,7 +170,7 @@ export default function AdminSettingsPage() {
                         gap: '6px',
                       }}
                     >
-                      <span>🏢</span> On-Site Employees (Default Office Hours)
+                      <Building2 size={16} strokeWidth={2.2} aria-hidden="true" /> On-Site Employees (Default Office Hours)
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group" style={{ margin: 0 }}>
@@ -232,7 +234,7 @@ export default function AdminSettingsPage() {
                         gap: '6px',
                       }}
                     >
-                      <span>🏠</span> Remote Employees
+                      <Home size={16} strokeWidth={2.2} aria-hidden="true" /> Remote Employees
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group" style={{ margin: 0 }}>
@@ -296,7 +298,7 @@ export default function AdminSettingsPage() {
                         gap: '6px',
                       }}
                     >
-                      <span>🔄</span> Hybrid Employees
+                      <Repeat size={16} strokeWidth={2.2} aria-hidden="true" /> Hybrid Employees
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group" style={{ margin: 0 }}>
@@ -360,7 +362,7 @@ export default function AdminSettingsPage() {
                         gap: '6px',
                       }}
                     >
-                      <span>🎓</span> Interns
+                      <GraduationCap size={16} strokeWidth={2.2} aria-hidden="true" /> Interns
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group" style={{ margin: 0 }}>
