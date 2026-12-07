@@ -242,6 +242,14 @@ function updateTabUI() {
 }
 
 // ── Render Tasks Table ───────────────────────────────────────
+function getTaskInitials(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 function renderTasksTable() {
   const tbody = document.getElementById('tasksTableBody');
   if (!tbody) return;
@@ -254,12 +262,14 @@ function renderTasksTable() {
   const todayStr = new Date().toISOString().split('T')[0];
   const myUserId = currentTasksSession?.userId;
 
-  let filtered = allTasksList.filter(t => {
-    // Mode filter
+  const tabTasks = allTasksList.filter(t => {
     if (currentTabMode === 'my' && t.assignedTo !== myUserId) {
       return false;
     }
+    return true;
+  });
 
+  let filtered = tabTasks.filter(t => {
     // Status filter
     if (statusVal && statusVal !== 'all') {
       if ((t.status || '').toLowerCase() !== statusVal) return false;
@@ -288,13 +298,22 @@ function renderTasksTable() {
     return true;
   });
 
+  const countEl = document.getElementById('tasksCountSummary');
+  if (countEl) {
+    if (filtered.length === tabTasks.length) {
+      countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'task' : 'tasks'}`;
+    } else {
+      countEl.textContent = `Showing ${filtered.length} of ${tabTasks.length}`;
+    }
+  }
+
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="8" class="text-center text-muted" style="padding: 3rem 1.5rem;">
-          <div style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:12px;background:#F3F4F6;color:#6B7280;margin-bottom:0.65rem;">${typeof lucideIcon === 'function' ? lucideIcon('clipboard-list', 24) : ''}</div>
-          <div style="font-size: 1rem; font-weight: 600; color: #374151;">No tasks found</div>
-          <div style="font-size: 0.85rem; color: #9CA3AF; margin-top: 4px;">Try adjusting filters or create a new task.</div>
+        <td colspan="8" class="text-center text-muted" style="padding: 3.25rem 1.5rem;">
+          <div style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;color:#64748B;margin-bottom:0.65rem;">${typeof lucideIcon === 'function' ? lucideIcon('clipboard-list', 22) : ''}</div>
+          <div style="font-size: 0.95rem; font-weight: 600; color: #334155;">No tasks found</div>
+          <div style="font-size: 0.82rem; color: #94A3B8; margin-top: 4px;">Try adjusting filters or assign a new task.</div>
         </td>
       </tr>
     `;
@@ -312,55 +331,72 @@ function renderTasksTable() {
     const myTier = (typeof getRoleTier === 'function') ? getRoleTier(currentTasksSession?.userRole) : 1;
     const canManage = (myTier <= 2) || (t.assignedBy === myUserId);
 
+    const assigneeName = t.assignedToName || t.assignedTo || 'Unassigned';
+    const assigneeInitials = getTaskInitials(assigneeName);
+    const hasNotes = Boolean(t.completionNotes || t.adminReply);
+
     return `
       <tr>
         <td>
-          <div style="font-weight: 700; color: var(--primary); font-size: 0.85rem;">${escapeHtml(t.taskId)}</div>
-          <div style="font-size: 0.76rem; color: #6B7280;">${t.createdAt || ''}</div>
+          <div class="task-id-code">${escapeHtml(t.taskId)}</div>
+          <div class="task-created-date">${escapeHtml(t.createdAt || '')}</div>
         </td>
         <td>
-          <div style="font-weight: 700; color: #1F2937; font-size: 0.95rem;">${escapeHtml(t.title)}</div>
-          <div style="font-size: 0.82rem; color: #6B7280; margin-top: 2px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(t.description)}">
+          <div class="task-title-main" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
+          <div class="task-desc-sub" title="${escapeHtml(t.description || '')}">
             ${escapeHtml(t.description || '—')}
           </div>
-          ${t.completionNotes ? `
-            <div style="font-size: 0.76rem; color: #059669; background: #ECFDF5; padding: 2px 7px; border-radius: 4px; margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Latest Report: ${escapeHtml(t.completionNotes)}">
-              ${typeof lucideIcon === 'function' ? lucideIcon('file-text', 12) : ''} Report: ${escapeHtml(t.completionNotes)}
-            </div>
-          ` : ''}
-          ${t.adminReply ? `
-            <div style="font-size: 0.76rem; color: #3730A3; background: #EEF2FF; padding: 2px 7px; border-radius: 4px; margin-top: 3px; display: inline-flex; align-items: center; gap: 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Admin Reply: ${escapeHtml(t.adminReply)}">
-              ${typeof lucideIcon === 'function' ? lucideIcon('message-square', 12) : ''} Reply: ${escapeHtml(t.adminReply)}
+          ${hasNotes ? `
+            <div class="task-inline-notes">
+              ${t.completionNotes ? `
+                <div class="task-note-chip report" title="Latest Report: ${escapeHtml(t.completionNotes)}">
+                  ${typeof lucideIcon === 'function' ? lucideIcon('file-text', 12) : ''}
+                  <span>Report: ${escapeHtml(t.completionNotes)}</span>
+                </div>
+              ` : ''}
+              ${t.adminReply ? `
+                <div class="task-note-chip reply" title="Admin Reply: ${escapeHtml(t.adminReply)}">
+                  ${typeof lucideIcon === 'function' ? lucideIcon('message-square', 12) : ''}
+                  <span>Reply: ${escapeHtml(t.adminReply)}</span>
+                </div>
+              ` : ''}
             </div>
           ` : ''}
         </td>
         <td>
-          <div style="font-weight: 600; color: #111827; font-size: 0.9rem;">${escapeHtml(t.assignedToName || t.assignedTo)}</div>
-          <div style="font-size: 0.78rem; color: #6B7280;">${escapeHtml(t.department || 'General')} • ${t.assignedTo}</div>
+          <div class="task-emp-cell">
+            <div class="task-emp-avatar" aria-hidden="true">${escapeHtml(assigneeInitials)}</div>
+            <div class="task-emp-meta">
+              <div class="task-emp-name" title="${escapeHtml(assigneeName)}">${escapeHtml(assigneeName)}</div>
+              <div class="task-emp-sub" title="${escapeHtml(t.department || 'General')} · ${escapeHtml(t.assignedTo || '')}">
+                ${escapeHtml(t.department || 'General')} · ${escapeHtml(t.assignedTo || '')}
+              </div>
+            </div>
+          </div>
         </td>
         <td>${priorityBadge}</td>
         <td>
-          <div style="font-size: 0.88rem; font-weight: 600; color: ${isOverdue ? '#DC2626' : '#374151'};">
-            ${t.dueDate ? t.dueDate : '—'}
+          <div class="task-due-date ${isOverdue ? 'overdue' : ''}">
+            ${t.dueDate ? escapeHtml(t.dueDate) : '—'}
           </div>
-          ${isOverdue ? `<span style="display:inline-flex; align-items:center; gap:3px; font-size: 0.72rem; font-weight: 700; color: #DC2626; background: #FEE2E2; padding: 1px 6px; border-radius: 4px; margin-top: 2px;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 11) : ''} OVERDUE</span>` : ''}
+          ${isOverdue ? `<span class="task-overdue-tag">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 11) : ''} OVERDUE</span>` : ''}
         </td>
         <td>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <div style="flex: 1; min-width: 70px; background: #E5E7EB; border-radius: 999px; height: 7px; overflow: hidden;">
-              <div style="width: ${progress}%; background: ${getProgressColor(progress)}; height: 100%; border-radius: 999px; transition: width 0.3s ease;"></div>
+          <div class="task-progress-wrap">
+            <div class="task-progress-track">
+              <div class="task-progress-fill" style="width: ${progress}%; background: ${getProgressColor(progress)};"></div>
             </div>
-            <span style="font-size: 0.78rem; font-weight: 700; color: #4B5563; min-width: 32px;">${progress}%</span>
+            <span class="task-progress-pct">${progress}%</span>
           </div>
         </td>
         <td>${statusBadge}</td>
         <td>
-          <div style="display: flex; gap: 6px; align-items: center;">
-            <button class="btn btn-secondary btn-sm" onclick="openTrackTaskModal('${t.taskId}')" title="Track & Update Status" style="padding: 4px 10px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px;">
+          <div class="task-actions-cell">
+            <button type="button" class="task-track-btn" onclick="openTrackTaskModal('${escapeHtml(t.taskId)}')" title="Track & Update Status">
               ${typeof lucideIcon === 'function' ? lucideIcon('eye', 13) : ''} Track
             </button>
             ${canManage ? `
-              <button type="button" class="icon-edit-btn" onclick="openEditTaskModal('${t.taskId}')" title="Edit Task Details" aria-label="Edit Task Details">
+              <button type="button" class="icon-edit-btn" onclick="openEditTaskModal('${escapeHtml(t.taskId)}')" title="Edit Task Details" aria-label="Edit Task Details">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
                   <path d="M19.35 2.65C18.88 2.18 18.12 2.18 17.65 2.65L16.35 3.95L20.05 7.65L21.35 6.35C21.82 5.88 21.82 5.12 21.35 4.65L19.35 2.65Z" fill="currentColor"/>
@@ -368,7 +404,7 @@ function renderTasksTable() {
                   <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
                 </svg>
               </button>
-              <button type="button" class="icon-delete-btn" onclick="handleDeleteTaskPrompt('${t.taskId}')" title="Delete Task" aria-label="Delete Task">
+              <button type="button" class="icon-delete-btn" onclick="handleDeleteTaskPrompt('${escapeHtml(t.taskId)}')" title="Delete Task" aria-label="Delete Task">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
                   <rect x="3" y="5" width="18" height="3.2" rx="1.6"/>

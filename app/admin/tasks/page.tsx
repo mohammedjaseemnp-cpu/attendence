@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   ThumbsUp,
   User,
   Users,
@@ -75,68 +76,89 @@ export default function AdminTasksPage() {
             </button>
           </div>
 
-          <div className="search-bar-task">
-            <div className="search-bar-left">
-              <input
-                type="text"
-                id="taskSearchInput"
-                placeholder="Search tasks, title, employee..."
-                onInput={() => (window as any).renderTasksTable?.()}
-              />
-              <select
-                id="taskStatusFilter"
-                onChange={() => (window as any).renderTasksTable?.()}
-              >
-                <option value="all">All Statuses</option>
-                <option value="pending">Pending</option>
-                <option value="in_progress">In Progress</option>
-                <option value="review">In Review</option>
-                <option value="completed">Completed</option>
-              </select>
-              <select
-                id="taskPriorityFilter"
-                onChange={() => (window as any).renderTasksTable?.()}
-              >
-                <option value="all">All Priorities</option>
-                <option value="urgent">Urgent</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-              <select
-                id="taskEmployeeFilter"
-                onChange={() => (window as any).renderTasksTable?.()}
-              >
-                <option value="">All Employees</option>
-              </select>
+          <div className="tasks-workspace-card">
+            <div className="tasks-toolbar-header">
+              <div className="tasks-toolbar-filters">
+                <div className="tasks-search-wrap">
+                  <Search size={15} strokeWidth={2.2} aria-hidden="true" />
+                  <input
+                    type="text"
+                    id="taskSearchInput"
+                    placeholder="Search tasks, title, employee..."
+                    onInput={() => (window as any).renderTasksTable?.()}
+                  />
+                </div>
+                <select
+                  id="taskStatusFilter"
+                  className="tasks-filter-select"
+                  onChange={() => (window as any).renderTasksTable?.()}
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="review">In Review</option>
+                  <option value="completed">Completed</option>
+                </select>
+                <select
+                  id="taskPriorityFilter"
+                  className="tasks-filter-select"
+                  onChange={() => (window as any).renderTasksTable?.()}
+                >
+                  <option value="all">All Priorities</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+                <select
+                  id="taskEmployeeFilter"
+                  className="tasks-filter-select"
+                  onChange={() => (window as any).renderTasksTable?.()}
+                >
+                  <option value="">All Employees</option>
+                </select>
+              </div>
+              <div className="tasks-toolbar-right">
+                <span id="tasksCountSummary" className="tasks-count-label">
+                  0 tasks
+                </span>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => (window as any).openCreateTaskModal?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Plus size={16} strokeWidth={2.4} aria-hidden="true" /> Assign New Task
+                </button>
+              </div>
             </div>
-            <button
-              className="btn btn-primary"
-              onClick={() => (window as any).openCreateTaskModal?.()}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              <Plus size={16} strokeWidth={2.4} aria-hidden="true" /> Assign New Task
-            </button>
-          </div>
 
-          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-            <div style={{ overflowX: 'auto' }}>
-              <table className="table" style={{ margin: 0 }}>
+            <div className="tasks-table-scroll">
+              <table className="tasks-pro-table">
+                <colgroup>
+                  <col style={{ width: '108px' }} />
+                  <col />
+                  <col style={{ width: '196px' }} />
+                  <col style={{ width: '104px' }} />
+                  <col style={{ width: '118px' }} />
+                  <col style={{ width: '136px' }} />
+                  <col style={{ width: '134px' }} />
+                  <col style={{ width: '172px' }} />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th style={{ width: '105px' }}>Task ID</th>
+                    <th>Task ID</th>
                     <th>Task Title &amp; Details</th>
                     <th>Assigned Employee</th>
                     <th>Priority</th>
                     <th>Due Date</th>
-                    <th style={{ width: '140px' }}>Progress</th>
+                    <th>Progress</th>
                     <th>Status</th>
-                    <th style={{ width: '130px', textAlign: 'center' }}>Actions</th>
+                    <th className="col-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="tasksTableBody">
                   <tr>
-                    <td colSpan={8} className="text-center" style={{ padding: '2.5rem', color: '#6B7280' }}>
+                    <td colSpan={8} className="text-center" style={{ padding: '2.5rem', color: '#64748B' }}>
                       Loading tasks...
                     </td>
                   </tr>
