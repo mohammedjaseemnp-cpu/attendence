@@ -69,7 +69,15 @@ async function initAdminTasksPage() {
 // ── Cache-First Employee Loading ─────────────────────────────
 function loadEmployeesFromCache() {
   try {
-    allTaskEmployeesList = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    const cached = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    if (typeof isTeamScopedUser === 'function' && isTeamScopedUser(currentTasksSession) && typeof getScopedEmployeeIdsForUser === 'function') {
+      const scopedSet = getScopedEmployeeIdsForUser(currentTasksSession?.userId, cached);
+      allTaskEmployeesList = Array.isArray(cached)
+        ? cached.filter(e => scopedSet && scopedSet.has(String(e.id || '').trim().toUpperCase()))
+        : [];
+    } else {
+      allTaskEmployeesList = Array.isArray(cached) ? cached : [];
+    }
   } catch (e) {
     allTaskEmployeesList = [];
   }
@@ -97,13 +105,24 @@ function populateEmployeeDropdowns() {
   const assignList = document.getElementById('taskAssigneeList');
   const filterSelect = document.getElementById('taskEmployeeFilter');
 
+  const isTeamScoped = (typeof isTeamScopedUser === 'function') && isTeamScopedUser(currentTasksSession);
   const myTier = (typeof getRoleTier === 'function')
     ? getRoleTier(currentTasksSession?.userRole)
     : 1;
 
-  // Filter assignable employees: only active members at or below your authority level
+  if (typeof renderTeamScopeBanner === 'function') {
+    renderTeamScopeBanner('.main-content', {
+      teamSize: Math.max(0, allTaskEmployeesList.length - 1),
+      contextLabel: 'tasks & deliverables'
+    });
+  }
+
+  // Filter assignable employees:
+  // - If team-scoped leader/instructor: any active member in their scoped team (5-15 members + self)
+  // - Otherwise: active members at or below caller's hierarchy tier
   const assignable = allTaskEmployeesList.filter(emp => {
     if ((emp.status || 'active').toLowerCase() !== 'active') return false;
+    if (isTeamScoped) return true;
     const empTier = (typeof getRoleTier === 'function') ? getRoleTier(emp.role) : 99;
     return empTier >= myTier; // equal or subordinate tiers
   });
@@ -130,7 +149,7 @@ function populateEmployeeDropdowns() {
 
   if (filterSelect) {
     const currentFilterVal = filterSelect.value;
-    filterSelect.innerHTML = '<option value="">All Employees</option>' +
+    filterSelect.innerHTML = `<option value="">${isTeamScoped ? 'All Team Members' : 'All Employees'}</option>` +
       allTaskEmployeesList.map(e => `
         <option value="${e.id}">${escapeHtml(e.name)} (${e.id})</option>
       `).join('');
@@ -150,11 +169,22 @@ function loadTasksFromCache() {
   try {
     const cached = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
     // Remove legacy pre-seeded demo tasks if still lingering in localStorage
-    allTasksList = Array.isArray(cached)
+    let cleaned = Array.isArray(cached)
       ? cached.filter(t => !LEGACY_DEMO_TASK_TITLES.has(t && t.title))
       : [];
-    if (Array.isArray(cached) && allTasksList.length !== cached.length) {
-      localStorage.setItem('techy_tasks', JSON.stringify(allTasksList));
+    if (Array.isArray(cached) && cleaned.length !== cached.length) {
+      localStorage.setItem('techy_tasks', JSON.stringify(cleaned));
+    }
+    if (typeof isTeamScopedUser === 'function' && isTeamScopedUser(currentTasksSession) && typeof getScopedEmployeeIdsForUser === 'function') {
+      const scopedSet = getScopedEmployeeIdsForUser(currentTasksSession?.userId);
+      const myId = String(currentTasksSession?.userId || '').trim().toUpperCase();
+      allTasksList = cleaned.filter(t => {
+        const assignee = String(t.assignedTo || '').trim().toUpperCase();
+        const assigner = String(t.assignedBy || '').trim().toUpperCase();
+        return (scopedSet && scopedSet.has(assignee)) || (myId && assigner === myId);
+      });
+    } else {
+      allTasksList = cleaned;
     }
   } catch (e) {
     allTasksList = [];
@@ -327,9 +357,10 @@ function renderTasksTable() {
     const priorityBadge = getPriorityBadgeHtml(t.priority);
     const statusBadge = getTaskStatusBadgeHtml(t.status, isOverdue);
 
-    // Permission to edit/delete: Admins or the creator
+    // Permission to edit/delete: Admins, the creator, or a team-scoped Leader/Instructor managing their team's task
     const myTier = (typeof getRoleTier === 'function') ? getRoleTier(currentTasksSession?.userRole) : 1;
-    const canManage = (myTier <= 2) || (t.assignedBy === myUserId);
+    const isTeamScoped = (typeof isTeamScopedUser === 'function') && isTeamScopedUser(currentTasksSession);
+    const canManage = (myTier <= 2) || (t.assignedBy === myUserId) || isTeamScoped;
 
     const assigneeName = t.assignedToName || t.assignedTo || 'Unassigned';
     const assigneeInitials = getTaskInitials(assigneeName);

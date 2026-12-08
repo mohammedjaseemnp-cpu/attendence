@@ -68,7 +68,7 @@ async function openCameraModal(options = {}) {
     `;
 
     const title = document.createElement('h3');
-    title.textContent = 'Capture Photo & Location';
+    title.textContent = 'Capture Photo';
     title.style.cssText = `
       margin: 0; font-size: 18px; font-weight: 600; color: #1F2937;
     `;
@@ -206,7 +206,7 @@ async function openCameraModal(options = {}) {
       if (isFetchingLocation && activeLocPromise && typeof activeLocPromise.then === 'function') {
         confirmBtn.disabled = true;
         const origHtml = confirmBtn.innerHTML;
-        confirmBtn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Fetching location...</span>`;
+        confirmBtn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Processing...</span>`;
         try {
           const waitedLoc = await activeLocPromise;
           if (waitedLoc) {
@@ -220,9 +220,32 @@ async function openCameraModal(options = {}) {
       if (isCancelled) return;
 
       if (!isValidResolvedLoc(resolvedLoc)) {
+        const retryPromise = (options && typeof options.onRetryLocation === 'function')
+          ? options.onRetryLocation()
+          : (typeof getCurrentLocation === 'function' ? getCurrentLocation() : null);
+
+        if (retryPromise && typeof retryPromise.then === 'function') {
+          confirmBtn.disabled = true;
+          const origHtml = confirmBtn.innerHTML;
+          confirmBtn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Processing...</span>`;
+          try {
+            bindLocPromise(retryPromise);
+            const retriedLoc = await retryPromise;
+            if (retriedLoc) {
+              resolvedLoc = retriedLoc;
+            }
+          } catch (_) {}
+          confirmBtn.disabled = false;
+          confirmBtn.innerHTML = origHtml;
+        }
+      }
+
+      if (isCancelled) return;
+
+      if (!isValidResolvedLoc(resolvedLoc)) {
         const failReason =
           (resolvedLoc && resolvedLoc.errorMessage) ||
-          'Unable to fetch your current location. Please allow location access and click "Retry Location".';
+          'Unable to verify your location. Please allow location access and click Confirm again.';
         errorMsg.textContent = failReason;
         errorMsg.style.display = 'block';
         return;
@@ -235,16 +258,7 @@ async function openCameraModal(options = {}) {
       resolve(capturedBase64);
     });
 
-    // ── Live Browser Geolocation Status Bar ──
-    const locBar = document.createElement('div');
-    locBar.id = 'cameraLocationStatusBar';
-    locBar.style.cssText = `
-      margin-top: 12px; padding: 10px 12px; border-radius: 8px;
-      font-size: 12.5px; line-height: 1.45; display: block;
-      background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3;
-    `;
-    locBar.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} <strong>Fetching location...</strong></span> Requesting current position from browser Geolocation API...`;
-
+    // ── Silent Background Browser Geolocation Resolution ──
     const bindLocPromise = (p) => {
       if (!p || typeof p.then !== 'function') return;
       activeLocPromise = p;
@@ -252,13 +266,7 @@ async function openCameraModal(options = {}) {
       isFetchingLocation = true;
       errorMsg.style.display = 'none';
 
-      locBar.style.display = 'block';
-      locBar.style.background = '#EEF2FF';
-      locBar.style.borderColor = '#C7D2FE';
-      locBar.style.color = '#3730A3';
-      locBar.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} <strong>Fetching location...</strong></span> Requesting current position from browser Geolocation API...`;
-
-      const renderLocState = (loc) => {
+      const handleLocState = (loc) => {
         if (isCancelled) return;
         isFetchingLocation = false;
         resolvedLoc = loc;
@@ -266,77 +274,22 @@ async function openCameraModal(options = {}) {
         if (options && typeof options.onLocationSelected === 'function' && isValidResolvedLoc(loc)) {
           options.onLocationSelected(loc);
         }
-
-        const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-        if (isValidResolvedLoc(loc)) {
-          const latNum = Number(loc.lat);
-          const lngNum = Number(loc.lng);
-          const accNum = Number(loc.accuracy);
-          const accText = Number.isFinite(accNum) && accNum > 0 ? `±${Math.round(accNum)}m` : 'N/A';
-          const tsVal = loc.timestamp || loc.gpsTimestamp || Date.now();
-          const tsFormatted = new Date(tsVal).toLocaleTimeString();
-          const safeAddr = esc(loc.address || `${latNum.toFixed(6)}, ${lngNum.toFixed(6)}`);
-          const osmUrl = (typeof getLocationLink === 'function')
-            ? getLocationLink(latNum, lngNum)
-            : `https://www.openstreetmap.org/?mlat=${encodeURIComponent(latNum)}&mlon=${encodeURIComponent(lngNum)}#map=17/${encodeURIComponent(latNum)}/${encodeURIComponent(lngNum)}`;
-
-          locBar.style.background = '#ECFDF5';
-          locBar.style.borderColor = '#A7F3D0';
-          locBar.style.color = '#065F46';
-          locBar.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 14) : ''} <strong>Browser Location Fetched (${accText})</strong> <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;font-weight:600;margin-left:4px;">Map ↗</a></span>
-              <button type="button" id="camLocRetryBtn" style="background:#fff;border:1px solid #10B981;color:#065F46;padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 12) : ''} Retry Location</button>
-            </div>
-            <div style="margin-top:4px;font-size:12px;">
-              <div><strong>Coordinates:</strong> ${latNum.toFixed(6)}, ${lngNum.toFixed(6)} • <strong>Accuracy:</strong> ${accText} • <strong>Time:</strong> ${esc(tsFormatted)}</div>
-              <div style="margin-top:2px;opacity:0.9;">${safeAddr}</div>
-            </div>
-          `;
-        } else {
-          const errReason = esc(
-            (loc && loc.errorMessage) ||
-            'Location permission was denied, unavailable, or timed out. Please allow location access and retry.'
-          );
-          locBar.style.background = '#FEF2F2';
-          locBar.style.borderColor = '#FECACA';
-          locBar.style.color = '#991B1B';
-          locBar.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 14) : ''} <strong>Location Fetch Failed</strong></span>
-              <button type="button" id="camLocRetryBtn" style="background:#DC2626;border:1px solid #B91C1C;color:#FFFFFF;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 12) : ''} Retry Location</button>
-            </div>
-            <div style="margin-top:4px;font-size:12px;">${errReason}</div>
-          `;
-        }
-
-        const retryBtn = locBar.querySelector('#camLocRetryBtn');
-        if (retryBtn) {
-          retryBtn.onclick = () => {
-            errorMsg.style.display = 'none';
-            const nextPromise = (options && typeof options.onRetryLocation === 'function')
-              ? options.onRetryLocation()
-              : (typeof getCurrentLocation === 'function' ? getCurrentLocation() : null);
-            if (nextPromise) bindLocPromise(nextPromise);
-          };
-        }
       };
 
       p.then((loc) => {
         if (activeLocPromise === p) {
-          renderLocState(loc);
+          handleLocState(loc);
         }
       }).catch((err) => {
         if (activeLocPromise === p) {
-          renderLocState({
+          handleLocState({
             ok: false,
             lat: null,
             lng: null,
             accuracy: null,
             timestamp: null,
             errorCode: 'LOCATION_ERROR',
-            errorMessage: (err && err.message) || 'Location request failed. Please click Retry Location.'
+            errorMessage: (err && err.message) || 'Location request failed. Please allow location access and try again.'
           });
         }
       });
@@ -354,7 +307,6 @@ async function openCameraModal(options = {}) {
     modal.appendChild(video);
     modal.appendChild(imgPreview);
     modal.appendChild(canvas);
-    modal.appendChild(locBar);
     modal.appendChild(errorMsg);
     modal.appendChild(btnContainer);
     overlay.appendChild(modal);

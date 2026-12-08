@@ -272,9 +272,21 @@ async function reloadDashboardLiveStats() {
       try {
         const cached = JSON.parse(localStorage.getItem('techy_employees') || '[]');
         if (Array.isArray(cached) && cached.length > 0) {
-          allEmpsRaw = cached;
+          if (typeof isTeamScopedUser === 'function' && isTeamScopedUser() && typeof getScopedEmployeeIdsForUser === 'function') {
+            const scopedSet = getScopedEmployeeIdsForUser(getSession()?.userId, cached);
+            allEmpsRaw = cached.filter(e => scopedSet && scopedSet.has(String(e.id || '').trim().toUpperCase()));
+          } else {
+            allEmpsRaw = cached;
+          }
         }
       } catch (_) {}
+    }
+
+    if (typeof renderTeamScopeBanner === 'function') {
+      renderTeamScopeBanner('.main-content', {
+        teamSize: Math.max(0, allEmpsRaw.length - 1),
+        contextLabel: 'dashboard metrics & today\'s attendance'
+      });
     }
 
     const isInactiveEmp = (e) => {
@@ -1804,6 +1816,13 @@ async function loadAdminAttendance() {
       ? empListRes.data.filter(e => e.status !== 'inactive')
       : Object.values(empMap);
 
+    if (typeof renderTeamScopeBanner === 'function') {
+      renderTeamScopeBanner('#allStaffAttendanceSection', {
+        teamSize: Math.max(0, allEmps.length - 1),
+        contextLabel: 'attendance logs'
+      });
+    }
+
     const checkInMap = {};
     records.forEach(r => { checkInMap[r.empId] = r; });
 
@@ -2107,6 +2126,12 @@ async function loadAllRatios() {
     const res = await getAttendanceRatios(month, year);
     if (res && res.success && res.data) {
       allRatiosList = Array.isArray(res.data) ? res.data : (res.data.ratios || []);
+      if (typeof renderTeamScopeBanner === 'function') {
+        renderTeamScopeBanner('.main-content', {
+          teamSize: Math.max(0, allRatiosList.length - 1),
+          contextLabel: 'monthly attendance ratios'
+        });
+      }
       renderRatiosTable(allRatiosList);
     } else {
       tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No ratio data available for this month.</td></tr>';
@@ -2345,6 +2370,11 @@ async function loadAllLeaves() {
     const res = await getAllLeaves();
     if (res.success && res.data) {
       allLeavesList = Array.isArray(res.data) ? res.data : (res.data.leaves || []);
+      if (typeof renderTeamScopeBanner === 'function') {
+        renderTeamScopeBanner('#reviewLeavesSection', {
+          contextLabel: 'team leave applications'
+        });
+      }
       filterLeavesByTab(currentFilterTab);
     } else {
       tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted" style="padding:2rem;">No leave requests found.</td></tr>';
@@ -2379,6 +2409,10 @@ function renderLeavesAdminTable(leaves) {
     return;
   }
 
+  const session = (typeof getSession === 'function') ? getSession() : null;
+  const isTeamScoped = (typeof isTeamScopedUser === 'function') && isTeamScopedUser(session);
+  const myEmpId = String(session?.userId || '').trim().toUpperCase();
+
   tbody.innerHTML = leaves.map(l => {
     const st = (l.status || 'Pending').toLowerCase();
     const isPending = st === 'pending';
@@ -2388,6 +2422,19 @@ function renderLeavesAdminTable(leaves) {
 
     const empName = l.employeeName || l.name || l.empId || 'Unknown Staff';
     const reqId = l.requestId || l.leaveId || '';
+    const isOwnLeave = myEmpId && String(l.empId || '').trim().toUpperCase() === myEmpId;
+
+    let actionCellHtml = '<span style="color:var(--text-gray); font-size:0.85rem;">Processed</span>';
+    if (isPending) {
+      if (isTeamScoped && isOwnLeave) {
+        actionCellHtml = '<span style="color:#6B7280; font-size:0.79rem; font-weight:600;">Requires Admin review</span>';
+      } else {
+        actionCellHtml = `
+          <button class="btn btn-success btn-sm" onclick="promptLeaveDecision('${escapeHtml(reqId)}', 'Approved')" style="margin-right: 4px;">Approve</button>
+          <button class="btn btn-danger btn-sm" onclick="promptLeaveDecision('${escapeHtml(reqId)}', 'Rejected')">Reject</button>
+        `;
+      }
+    }
 
     return `
       <tr>
@@ -2399,18 +2446,23 @@ function renderLeavesAdminTable(leaves) {
         <td>${escapeHtml(l.reason || '-')}</td>
         <td><span class="badge ${badgeClass}">${escapeHtml(l.status || 'Pending')}</span></td>
         <td>${escapeHtml(l.adminNotes || '-')}</td>
-        <td>
-          ${isPending ? `
-            <button class="btn btn-success btn-sm" onclick="promptLeaveDecision('${escapeHtml(reqId)}', 'Approved')" style="margin-right: 4px;">Approve</button>
-            <button class="btn btn-danger btn-sm" onclick="promptLeaveDecision('${escapeHtml(reqId)}', 'Rejected')">Reject</button>
-          ` : '<span style="color:var(--text-gray); font-size:0.85rem;">Processed</span>'}
-        </td>
+        <td>${actionCellHtml}</td>
       </tr>
     `;
   }).join('');
 }
 
 async function promptLeaveDecision(requestId, status) {
+  const session = (typeof getSession === 'function') ? getSession() : null;
+  if (typeof isTeamScopedUser === 'function' && isTeamScopedUser(session)) {
+    const targetLeave = (allLeavesList || []).find(l => (l.requestId || l.leaveId) === requestId);
+    const myEmpId = String(session?.userId || '').trim().toUpperCase();
+    if (targetLeave && myEmpId && String(targetLeave.empId || '').trim().toUpperCase() === myEmpId) {
+      showToast('You cannot approve or reject your own leave application. An Administrator must review it.', 'warning');
+      return;
+    }
+  }
+
   const notes = prompt(`Optional remarks / notes for ${status}:`) || '';
   try {
     const res = await updateLeave(requestId, status, notes);
@@ -3073,6 +3125,36 @@ function populateBranchDropdowns() {
   }
 }
 
+function populateLeaderDropdown(selectedLeaderId, editingUserId) {
+  const leaderSelect = document.getElementById('userFormLeader');
+  if (!leaderSelect) return;
+
+  const targetSelected = String(selectedLeaderId || '').trim().toUpperCase();
+  const targetEdit = String(editingUserId || '').trim().toUpperCase();
+
+  const eligibleLeaders = (allUsersList || []).filter(u => {
+    const uid = String(u.id || '').trim().toUpperCase();
+    if (!uid) return false;
+    if (targetEdit && uid === targetEdit) return false;
+    if ((u.status || 'active').toLowerCase() === 'inactive' && uid !== targetSelected) return false;
+    if (targetEdit && typeof wouldCreateLeaderCycle === 'function' && wouldCreateLeaderCycle(targetEdit, uid, allUsersList)) {
+      return false;
+    }
+    return true;
+  }).sort((a, b) => {
+    const tierDiff = getRoleTier(a.role) - getRoleTier(b.role);
+    if (tierDiff !== 0) return tierDiff;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+
+  leaderSelect.innerHTML = '<option value="">— No Reporting Leader (Direct) —</option>' + eligibleLeaders.map(leader => {
+    const lid = String(leader.id || '').trim();
+    const isSel = lid.toUpperCase() === targetSelected;
+    const roleLabel = String(leader.role || 'member');
+    return `<option value="${escapeHtml(lid)}" ${isSel ? 'selected' : ''}>${escapeHtml(leader.name || lid)} (${escapeHtml(lid)} • ${escapeHtml(roleLabel)})</option>`;
+  }).join('');
+}
+
 function updateUsersHeaderBadges() {
   const badge = document.getElementById('usersTotalBadge');
   if (badge) badge.textContent = `${allUsersList.length} Total`;
@@ -3093,20 +3175,28 @@ async function loadUsersList() {
     const res = await getEmployees();
     if (res.success && res.data) {
       const rawUsers = Array.isArray(res.data) ? res.data : (res.data.employees || []);
-      allUsersList = rawUsers.map(u => ({
-        ...u,
-        allowMultipleLogin: (typeof isUserMultiLoginAllowed === 'function')
-          ? isUserMultiLoginAllowed(u)
-          : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true')
-      }));
+      const leaderMap = (typeof getLeaderAssignmentsMap === 'function') ? getLeaderAssignmentsMap() : {};
+      allUsersList = rawUsers.map(u => {
+        const uid = String(u.id || '').trim().toUpperCase();
+        const storedLeader = (leaderMap && Object.prototype.hasOwnProperty.call(leaderMap, uid))
+          ? leaderMap[uid]
+          : (u.leaderId || u.reportingLeaderId || '');
+        return {
+          ...u,
+          leaderId: String(storedLeader || '').trim(),
+          allowMultipleLogin: (typeof isUserMultiLoginAllowed === 'function')
+            ? isUserMultiLoginAllowed(u)
+            : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true')
+        };
+      });
       updateUsersHeaderBadges();
       renderUsersTable(allUsersList);
     } else {
-      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">No users found.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted" style="padding:2rem;">No users found.</td></tr>';
     }
   } catch (err) {
     console.error('Error loading users:', err);
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger" style="padding:2rem;">Failed to fetch users.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-danger" style="padding:2rem;">Failed to fetch users.</td></tr>';
   }
 }
 
@@ -3126,6 +3216,12 @@ function filterUsers() {
     if (field === 'email') return (u.email || '').toLowerCase().includes(q);
     if (field === 'department') return (u.department || '').toLowerCase().includes(q);
     if (field === 'role') return (u.role || '').toLowerCase().includes(q);
+    if (field === 'leader') {
+      const lid = String(u.leaderId || '').trim();
+      const leaderObj = lid ? allUsersList.find(x => String(x.id || '').toUpperCase() === lid.toUpperCase()) : null;
+      const leaderSearchStr = leaderObj ? `${leaderObj.name || ''} ${leaderObj.id || ''}`.toLowerCase() : 'unassigned direct none';
+      return leaderSearchStr.includes(q);
+    }
     if (field === 'branch') return (u.branch || '').toLowerCase().includes(q);
     if (field === 'multilogin') {
       const isEnabled = (typeof isUserMultiLoginAllowed === 'function') ? isUserMultiLoginAllowed(u) : Boolean(u.allowMultipleLogin);
@@ -3144,7 +3240,7 @@ function renderUsersTable(users) {
   if (!tbody) return;
 
   if (users.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">No matching users found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted" style="padding:2rem;">No matching users found.</td></tr>';
     return;
   }
 
@@ -3168,6 +3264,19 @@ function renderUsersTable(users) {
     const isMultiLoginEnabled = (typeof isUserMultiLoginAllowed === 'function')
       ? isUserMultiLoginAllowed(u)
       : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true');
+
+    const leaderIdVal = String(u.leaderId || '').trim();
+    const leaderUser = leaderIdVal
+      ? allUsersList.find(x => String(x.id || '').toUpperCase() === leaderIdVal.toUpperCase())
+      : null;
+    const leaderCellHtml = leaderUser
+      ? `<div style="line-height: 1.25;">
+           <div style="font-weight: 600; font-size: 0.8rem; color: #111827;">${escapeHtml(leaderUser.name || leaderUser.id)}</div>
+           <div style="font-size: 0.72rem; color: #6B7280;" class="tabular-nums">${escapeHtml(leaderUser.id)}</div>
+         </div>`
+      : (leaderIdVal
+          ? `<span style="font-size: 0.78rem; color: #374151; font-weight: 600;" class="tabular-nums">${escapeHtml(leaderIdVal)}</span>`
+          : '<span class="text-muted" style="font-size:.8rem;">—</span>');
 
     let actionButtonsHtml = '';
     if (isCallerSuperAdmin) {
@@ -3287,6 +3396,7 @@ function renderUsersTable(users) {
           ${safeBranch ? `<span class="badge ui-icon-inline" style="background:#EDE9FE; color:#5B21B6; font-weight:600; font-size:.72rem;">${typeof lucideIcon === 'function' ? lucideIcon('building', 11) : ''} ${safeBranch}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
         </td>
         <td style="white-space: nowrap;">${getRoleBadge(u.role)}</td>
+        <td style="white-space: nowrap;">${leaderCellHtml}</td>
         <td style="white-space: nowrap;">
           <span class="badge ${isActive ? 'badge-present' : 'badge-danger'}" style="font-size:.72rem;">
             ${isActive ? 'Active' : 'Inactive'}
@@ -3408,6 +3518,7 @@ function openAddUserModal() {
   if (assetsSec) assetsSec.style.display = 'none';
 
   populateBranchDropdowns();
+  populateLeaderDropdown('', '');
   document.getElementById('userModalOverlay').style.display = 'flex';
 }
 
@@ -3430,6 +3541,7 @@ function openEditUserModal(userId) {
 
   populateBranchDropdowns();
   populateDepartmentDropdowns(u.department || 'HR');
+  populateLeaderDropdown(u.leaderId || '', u.id);
 
   document.getElementById('userModalTitle').textContent = `Edit User (${u.id})`;
   document.getElementById('userFormId').value = u.id;
@@ -3544,6 +3656,8 @@ async function handleSaveUser(e) {
   const branch = document.getElementById('userFormBranch').value;
   const workModeEl = document.getElementById('userFormWorkMode');
   const workMode = workModeEl ? workModeEl.value : 'onsite';
+  const leaderEl = document.getElementById('userFormLeader');
+  const leaderId = leaderEl ? String(leaderEl.value || '').trim() : '';
   const multiEl = document.getElementById('userFormAllowMultipleLogin');
   const allowMultipleLogin = multiEl ? Boolean(multiEl.checked) : false;
 
@@ -3556,6 +3670,12 @@ async function handleSaveUser(e) {
 
   if (!isCallerSuperAdmin && id !== 'EMP001' && targetRoleTier <= myTier) {
     showToast('Hierarchy violation: You cannot assign a role at or above your level.', 'error');
+    if (submitBtn) submitBtn.disabled = false;
+    return;
+  }
+
+  if (id && leaderId && typeof wouldCreateLeaderCycle === 'function' && wouldCreateLeaderCycle(id, leaderId, allUsersList)) {
+    showToast('Reporting cycle detected: An employee cannot report to themselves or their own subordinate.', 'error');
     if (submitBtn) submitBtn.disabled = false;
     return;
   }
@@ -3577,6 +3697,7 @@ async function handleSaveUser(e) {
         phone,
         branch,
         workMode,
+        leaderId,
         allowMultipleLogin
       };
       if (id !== 'EMP001') {
@@ -3587,6 +3708,9 @@ async function handleSaveUser(e) {
 
       const res = await updateEmployee(id, updatePayload);
       if (res.success) {
+        if (typeof setEmployeeLeaderLocal === 'function') {
+          setEmployeeLeaderLocal(id, leaderId);
+        }
         showToast('User updated successfully!', 'success');
 
         // If current user updated their own name, sync local session and header immediately
@@ -3610,7 +3734,7 @@ async function handleSaveUser(e) {
         if (submitBtn) submitBtn.disabled = false;
         return;
       }
-      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode, allowMultipleLogin });
+      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode, leaderId, allowMultipleLogin });
       if (res.success) {
         showToast('User created successfully!', 'success');
         closeUserModal();
@@ -3703,18 +3827,91 @@ const TIER_DESCRIPTIONS = {
 const PERMISSION_MODULES = [
   { id: 'dashboard', name: 'Dashboard', desc: 'View high-level attendance metrics, alerts, and quick actions' },
   { id: 'user_management', name: 'User Management', desc: 'View, create, and manage non-administrative & administrative users' },
+  { id: 'team_management', name: 'Team Management', desc: 'Organize 5–15 employees under Team Leaders and Instructors and manage team rosters' },
   { id: 'attendance_logs', name: 'Attendance Logs', desc: 'View daily employee check-in/out records, selfie photos, and GPS maps' },
   { id: 'attendance_ratios', name: 'Attendance Ratios', desc: 'Monitor employee monthly attendance percentages and ratios' },
   { id: 'leave_applications', name: 'Leave Applications', desc: 'Review, approve, or reject employee leave requests with remarks' },
   { id: 'asset_management', name: 'Asset Management', desc: 'Track company assets (laptops, phones, subscriptions) assigned to employees' },
   { id: 'task_management', name: 'Task Management', desc: 'Assign, track, and review employee tasks, deliverables, priorities, and deadlines' },
+  { id: 'audit_trail', name: 'Audit Trail', desc: 'Inspect activity logs showing who assigned tasks, created, edited, deactivated, or deleted users and settings' },
   { id: 'branches_classes', name: 'Branches & Classes', desc: 'Create and manage organizational branches and classes' },
   { id: 'settings', name: 'Settings', desc: 'Configure office working hours, late arrival thresholds, and academy info' },
   { id: 'system_configuration', name: 'System Configuration', desc: 'Modify system settings, role permissions, and danger zone resets' }
 ];
 
 let selectedRoleId = null;
+let selectedRoleDataScope = 'all';
 let currentRolesSession = null;
+
+function resolveRoleDataScopeForUi(roleId, roleDataObj) {
+  const cleanId = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+  if (cleanId === 'superadmin') return 'all';
+  if (roleDataObj && roleDataObj.dataScope) {
+    return String(roleDataObj.dataScope).toLowerCase() === 'team' ? 'team' : 'all';
+  }
+  if (typeof getRoleDataScope === 'function') {
+    return getRoleDataScope(cleanId);
+  }
+  return (cleanId === 'teamlead' || cleanId === 'instructor') ? 'team' : 'all';
+}
+
+function updateRoleScopeToggleUi(scope, isLocked) {
+  selectedRoleDataScope = (scope === 'team' && selectedRoleId !== 'superadmin') ? 'team' : 'all';
+  const btnAll = document.getElementById('roleScopeBtnAll');
+  const btnTeam = document.getElementById('roleScopeBtnTeam');
+  const statusTag = document.getElementById('roleDataScopeStatusTag');
+  const hintEl = document.getElementById('roleDataScopeHint');
+
+  if (btnAll) {
+    btnAll.classList.toggle('active', selectedRoleDataScope === 'all');
+    btnAll.disabled = Boolean(isLocked);
+    btnAll.style.opacity = isLocked ? '0.6' : '1';
+    btnAll.style.cursor = isLocked ? 'not-allowed' : 'pointer';
+  }
+  if (btnTeam) {
+    btnTeam.classList.toggle('active', selectedRoleDataScope === 'team');
+    btnTeam.disabled = Boolean(isLocked) || selectedRoleId === 'superadmin';
+    btnTeam.style.opacity = (isLocked || selectedRoleId === 'superadmin') ? '0.6' : '1';
+    btnTeam.style.cursor = (isLocked || selectedRoleId === 'superadmin') ? 'not-allowed' : 'pointer';
+  }
+  if (statusTag) {
+    statusTag.textContent = selectedRoleDataScope === 'team'
+      ? 'Scope: Own Team Only (5–15 Members + Self)'
+      : 'Scope: Company-Wide (All Employees)';
+    statusTag.style.color = selectedRoleDataScope === 'team' ? '#5B21B6' : '#374151';
+  }
+  if (hintEl) {
+    if (selectedRoleId === 'superadmin') {
+      hintEl.textContent = 'Super Admin always retains company-wide visibility across all employees, branches, and teams.';
+    } else if (selectedRoleDataScope === 'team') {
+      hintEl.textContent = 'Users with this role only see their assigned team members (5–15 employees) plus their own attendance, tasks, leaves, and assets.';
+    } else {
+      hintEl.textContent = 'Users with this role see records across all company employees in the modules enabled below.';
+    }
+  }
+}
+
+function setRoleDataScopeSelection(scope) {
+  const myTier = getRoleTier(currentRolesSession?.userRole);
+  const targetTier = getRoleTier(selectedRoleId);
+  const myPerms = (typeof getCurrentUserPermissions === 'function') ? getCurrentUserPermissions() : [];
+  const isCallerSuperAdmin = (currentRolesSession?.userId === 'EMP001') || (currentRolesSession?.userRole === 'superadmin');
+  const hasSystemConfig = isCallerSuperAdmin || myPerms.includes('system_configuration');
+
+  if (!selectedRoleId || selectedRoleId === 'superadmin') {
+    showToast('Super Admin always has company-wide visibility.', 'info');
+    return;
+  }
+  if (targetTier <= myTier || !hasSystemConfig) {
+    showToast('Hierarchy locked: You cannot change the data visibility scope for this role.', 'warning');
+    return;
+  }
+  updateRoleScopeToggleUi(scope === 'team' ? 'team' : 'all', false);
+}
+
+if (typeof window !== 'undefined') {
+  window.setRoleDataScopeSelection = setRoleDataScopeSelection;
+}
 
 async function initRolesManagementPage() {
   const session = checkAdmin();
@@ -3809,6 +4006,7 @@ async function loadRolesData() {
         icon: r.icon,
         color: r.color,
         description: '',
+        dataScope: (r.id === 'teamlead' || r.id === 'instructor') ? 'team' : 'all',
         permissions: (r.id === 'superadmin') ? PERMISSION_MODULES.map(m => m.id) : ['dashboard']
       }));
       allRolesList = (typeof deduplicateRoles === 'function') ? deduplicateRoles(defaults) : defaults;
@@ -3853,6 +4051,9 @@ function renderRoleCards() {
     const isSelected = selectedRoleId === def.id;
     const cardTier = def.tier || getRoleTier(def.id);
     const isManageable = (myTier < cardTier) && (def.id !== 'superadmin') && hasSystemConfig;
+    const roleDataObj = allRolesList.find(r => r.roleId === def.id);
+    const roleScope = resolveRoleDataScopeForUi(def.id, roleDataObj);
+    const scopeLabel = roleScope === 'team' ? 'Scope: Own Team' : 'Scope: Company-Wide';
 
     let tierBadgeHtml = '';
     if (def.id === 'superadmin') {
@@ -3905,6 +4106,7 @@ function renderRoleCards() {
         </div>
         <div class="role-card-name">${escapeHtml(def.name)}</div>
         <div class="role-card-count">${count} ${count === 1 ? 'member' : 'members'}</div>
+        <div class="role-card-scope" style="font-size: 0.72rem; font-weight: 600; color: ${roleScope === 'team' ? '#5B21B6' : '#6B7280'}; margin-top: 2px;">${scopeLabel}</div>
         ${tierBadgeHtml}
         ${cardActionsHtml}
       </div>
@@ -3942,6 +4144,10 @@ function selectRole(roleId) {
   const memCard = document.getElementById('membersCard');
   if (permCard) permCard.style.display = 'block';
   if (memCard) memCard.style.display = 'block';
+
+  // Update Data Visibility Scope segmented toggle
+  const currentScope = resolveRoleDataScopeForUi(roleId, roleData);
+  updateRoleScopeToggleUi(currentScope, isLocked);
 
   // Toggle Edit Role button (supports both legacy id and React page id)
   const editRoleBtn = document.getElementById('editRoleBtn') || document.getElementById('btnEditRoleName');
@@ -4186,24 +4392,32 @@ async function savePermissions() {
     }
   });
 
+  const targetScope = selectedRoleDataScope === 'team' ? 'team' : 'all';
+
   // Immediately sync locally before remote call
   if (typeof syncRolePermissionsToLocal === 'function') {
-    syncRolePermissionsToLocal(selectedRoleId, selected);
+    syncRolePermissionsToLocal(selectedRoleId, selected, targetScope);
   }
   const r = allRolesList.find(x => (x.roleId || '').toLowerCase() === (selectedRoleId || '').toLowerCase());
-  if (r) r.permissions = [...selected];
+  if (r) {
+    r.permissions = [...selected];
+    r.dataScope = targetScope;
+  }
   renderRoleCards();
 
   const saveBtn = document.getElementById('savePermBtn');
   if (saveBtn) saveBtn.disabled = true;
 
   try {
-    const res = await updateRolePermissions(selectedRoleId, selected);
+    const res = await updateRolePermissions(selectedRoleId, selected, targetScope);
     if (res.success) {
-      showToast('Permissions saved successfully!', 'success');
-      if (r) r.permissions = [...selected];
+      showToast(`Permissions and data scope (${targetScope === 'team' ? 'Assigned Team Only' : 'Company-Wide'}) saved!`, 'success');
+      if (r) {
+        r.permissions = [...selected];
+        r.dataScope = targetScope;
+      }
       if (typeof syncRolePermissionsToLocal === 'function') {
-        syncRolePermissionsToLocal(selectedRoleId, selected);
+        syncRolePermissionsToLocal(selectedRoleId, selected, targetScope);
       }
       renderRoleCards();
       if (typeof buildAdminSidebar === 'function') {
@@ -4438,6 +4652,7 @@ function openCreateRoleModal() {
   const idInput = document.getElementById('roleFormId');
   const nameInput = document.getElementById('roleFormName');
   const tierSelect = document.getElementById('roleFormHierarchy');
+  const scopeSelect = document.getElementById('roleFormScope');
   const iconSelect = document.getElementById('roleFormIcon');
   const colorSelect = document.getElementById('roleFormColor');
   const descInput = document.getElementById('roleFormDesc');
@@ -4459,6 +4674,7 @@ function openCreateRoleModal() {
   if (descInput) descInput.value = '';
   if (iconSelect) iconSelect.value = 'briefcase';
   if (colorSelect) colorSelect.value = '#2563EB';
+  if (scopeSelect) scopeSelect.value = 'all';
 
   populateHierarchyOptions(tierSelect, Math.min(8, myTier + 1), myTier);
 
@@ -4498,6 +4714,7 @@ function openEditRoleModal() {
   const idInput = document.getElementById('roleFormId');
   const nameInput = document.getElementById('roleFormName');
   const tierSelect = document.getElementById('roleFormHierarchy');
+  const scopeSelect = document.getElementById('roleFormScope');
   const iconSelect = document.getElementById('roleFormIcon');
   const colorSelect = document.getElementById('roleFormColor');
   const descInput = document.getElementById('roleFormDesc');
@@ -4524,6 +4741,9 @@ function openEditRoleModal() {
       : (roleDef.icon || 'briefcase');
   }
   if (colorSelect) colorSelect.value = roleDef.color || '#2563EB';
+  if (scopeSelect) {
+    scopeSelect.value = resolveRoleDataScopeForUi(selectedRoleId, roleData);
+  }
 
   populateHierarchyOptions(tierSelect, targetTier, myTier);
 
@@ -4559,6 +4779,7 @@ async function handleSaveRole(e) {
   const name = document.getElementById('roleFormName')?.value.trim();
   const roleId = document.getElementById('roleFormId')?.value.trim().toLowerCase();
   const hierarchy = parseInt(document.getElementById('roleFormHierarchy')?.value, 10);
+  const dataScope = (document.getElementById('roleFormScope')?.value === 'team') ? 'team' : 'all';
   const icon = document.getElementById('roleFormIcon')?.value || 'briefcase';
   const color = document.getElementById('roleFormColor')?.value || '#2563EB';
   const description = document.getElementById('roleFormDesc')?.value.trim();
@@ -4588,6 +4809,7 @@ async function handleSaveRole(e) {
         roleId,
         roleName: name,
         hierarchy,
+        dataScope,
         icon,
         color,
         description
@@ -4606,6 +4828,7 @@ async function handleSaveRole(e) {
         roleId: originalId,
         roleName: name,
         hierarchy,
+        dataScope,
         icon,
         color,
         description

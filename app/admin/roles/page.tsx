@@ -106,6 +106,88 @@ export default function AdminRolesPage() {
               </div>
             </div>
             <div className="card-body">
+              <div
+                id="roleDataScopeBar"
+                className="role-scope-bar"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '1rem',
+                  flexWrap: 'wrap',
+                  padding: '0.9rem 1.1rem',
+                  marginBottom: '1.1rem',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
+                  background: '#FAFAFA',
+                }}
+              >
+                <div style={{ flex: '1 1 280px' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span>Data Visibility Scope</span>
+                    <span
+                      id="roleDataScopeStatusTag"
+                      style={{
+                        fontSize: '0.73rem',
+                        fontWeight: 600,
+                        color: '#4B5563',
+                      }}
+                    >
+                      Company-Wide
+                    </span>
+                  </div>
+                  <div id="roleDataScopeHint" style={{ fontSize: '0.79rem', color: '#6B7280', marginTop: '3px', lineHeight: 1.4 }}>
+                    Controls whether users in this role see all company employees or only their assigned team members (5–15 employees) plus their own records.
+                  </div>
+                </div>
+                <div
+                  className="role-scope-segmented"
+                  role="group"
+                  aria-label="Data Visibility Scope"
+                  style={{
+                    display: 'inline-flex',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    background: '#FFFFFF',
+                    padding: '3px',
+                    gap: '3px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    id="roleScopeBtnAll"
+                    className="role-scope-btn active"
+                    onClick={() => (window as any).setRoleDataScopeSelection?.('all')}
+                    style={{
+                      padding: '6px 12px',
+                      fontSize: '0.79rem',
+                      fontWeight: 600,
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    All Employees (Company-Wide)
+                  </button>
+                  <button
+                    type="button"
+                    id="roleScopeBtnTeam"
+                    className="role-scope-btn"
+                    onClick={() => (window as any).setRoleDataScopeSelection?.('team')}
+                    style={{
+                      padding: '6px 12px',
+                      fontSize: '0.79rem',
+                      fontWeight: 600,
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Assigned Team Only (Own Team + Self)
+                  </button>
+                </div>
+              </div>
+
               <p id="rolePermDesc" style={{ fontSize: '.85rem', color: 'var(--text-gray)', marginBottom: '1rem' }}>
                 Checked modules will be visible in this role&apos;s sidebar. Unchecked modules will be hidden and inaccessible.
               </p>
@@ -262,6 +344,27 @@ export default function AdminRolesPage() {
                 ></select>
                 <small style={{ color: 'var(--text-gray)', fontSize: '0.75rem' }}>
                   Roles in higher tiers (lower tier number) supervise and configure roles in lower tiers.
+                </small>
+              </div>
+
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                  Data Visibility Scope *
+                </label>
+                <select
+                  id="roleFormScope"
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                  }}
+                >
+                  <option value="all">Company-Wide (All Employees)</option>
+                  <option value="team">Assigned Team Only (5–15 Members + Self)</option>
+                </select>
+                <small style={{ color: 'var(--text-gray)', fontSize: '0.75rem' }}>
+                  Choose &ldquo;Assigned Team Only&rdquo; for Team Leaders and Instructors who should only view and manage their assigned team members.
                 </small>
               </div>
 

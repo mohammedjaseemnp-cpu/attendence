@@ -39,6 +39,30 @@ const DEFAULT_ASSET_CATEGORIES = [
   { categoryId: 'CAT009', name: 'Other', icon: 'package', description: 'Miscellaneous organizational assets' }
 ];
 
+// ── Helper: Check if current user is team-scoped (read-only assets view) ──
+function isAssetViewTeamScoped() {
+  return (typeof isTeamScopedUser === 'function') && isTeamScopedUser(assetSession);
+}
+
+function applyAssetTeamReadOnlyUi() {
+  const isScoped = isAssetViewTeamScoped();
+  if (typeof renderTeamScopeBanner === 'function') {
+    renderTeamScopeBanner('.main-content', {
+      teamSize: Math.max(0, allEmployeesForAssets.length - 1),
+      contextLabel: 'assigned team assets (read-only)'
+    });
+  }
+
+  const addAssetBtn = document.getElementById('addAssetBtn');
+  if (addAssetBtn) addAssetBtn.style.display = isScoped ? 'none' : '';
+
+  const assignTabAddBtn = document.querySelector('#tab-assignments .search-bar-asset button.btn-primary');
+  if (assignTabAddBtn) assignTabAddBtn.style.display = isScoped ? 'none' : 'inline-flex';
+
+  const catTabBtn = [...document.querySelectorAll('.asset-tab')].find(b => b.textContent.toLowerCase().includes('categories'));
+  if (catTabBtn) catTabBtn.style.display = isScoped ? 'none' : 'inline-flex';
+}
+
 // ── Initialize ──
 async function initAssetManagementPage() {
   const session = checkAdmin();
@@ -50,6 +74,7 @@ async function initAssetManagementPage() {
 
   // Load data in parallel
   await Promise.all([loadAssetCategories(), loadAssets(), loadAssetAssignments(), loadEmployeesForAssets()]);
+  applyAssetTeamReadOnlyUi();
   renderAssetStats();
   renderAssetsTable();
   renderAssignmentsTable();
@@ -83,28 +108,44 @@ async function loadAssetCategories() {
 async function loadAssets() {
   try {
     const res = await apiCall('getAssets');
-    if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+    if (res && res.success && Array.isArray(res.data)) {
       allAssets = res.data;
-      localStorage.setItem('techy_assets', JSON.stringify(allAssets));
+      if (!isAssetViewTeamScoped() && allAssets.length > 0) {
+        localStorage.setItem('techy_assets', JSON.stringify(allAssets));
+      }
     } else {
-      allAssets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+      const cached = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+      allAssets = (typeof applyTeamScopeToReadResult === 'function')
+        ? (applyTeamScopeToReadResult('getAssets', { success: true, data: cached }).data || [])
+        : cached;
     }
   } catch (e) {
-    allAssets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+    const cached = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+    allAssets = (typeof applyTeamScopeToReadResult === 'function')
+      ? (applyTeamScopeToReadResult('getAssets', { success: true, data: cached }).data || [])
+      : cached;
   }
 }
 
 async function loadAssetAssignments() {
   try {
     const res = await apiCall('getAssetAssignments');
-    if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+    if (res && res.success && Array.isArray(res.data)) {
       allAssetAssignments = res.data;
-      localStorage.setItem('techy_asset_assignments', JSON.stringify(allAssetAssignments));
+      if (!isAssetViewTeamScoped() && allAssetAssignments.length > 0) {
+        localStorage.setItem('techy_asset_assignments', JSON.stringify(allAssetAssignments));
+      }
     } else {
-      allAssetAssignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+      const cached = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+      allAssetAssignments = (typeof applyTeamScopeToReadResult === 'function')
+        ? (applyTeamScopeToReadResult('getAssetAssignments', { success: true, data: cached }).data || [])
+        : cached;
     }
   } catch (e) {
-    allAssetAssignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+    const cached = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+    allAssetAssignments = (typeof applyTeamScopeToReadResult === 'function')
+      ? (applyTeamScopeToReadResult('getAssetAssignments', { success: true, data: cached }).data || [])
+      : cached;
   }
 }
 
@@ -158,8 +199,10 @@ function renderAssetsTable() {
   const tbody = document.getElementById('assetsTableBody');
   if (!tbody) return;
 
+  const isScoped = isAssetViewTeamScoped();
+
   if (allAssets.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);">No assets found. Click "+ Add Asset" to register your first company asset.</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 2rem; color: var(--text-gray);">${isScoped ? 'No company assets are currently assigned to your team members.' : 'No assets found. Click "+ Add Asset" to register your first company asset.'}</td></tr>`;
     return;
   }
 
@@ -187,19 +230,9 @@ function renderAssetsTable() {
     const safeSerial = escapeHtml(asset.serialNumber || asset.licenseKey || '—');
     const safeAssignee = escapeHtml(assigneeName);
 
-    return `
-      <tr>
-        <td style="font-weight: 600; font-size: 0.82rem; color: var(--text-gray);">${safeAssetId || '—'}</td>
-        <td>
-          <div style="font-weight: 600;">${safeName}</div>
-          ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
-          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
-        </td>
-        <td>${catNameHtml}</td>
-        <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
-        <td>${safeAssignee}</td>
-        <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
-        <td>
+    const actionsHtml = isScoped
+      ? '<span style="color:#6B7280; font-size:0.78rem; font-weight:500;">View Only</span>'
+      : `
           <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
             <button type="button" class="icon-edit-btn" onclick="openEditAssetModal('${safeAssetId}')" title="Edit Asset" aria-label="Edit Asset">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -222,7 +255,21 @@ function renderAssetsTable() {
               </svg>
             </button>
           </div>
+        `;
+
+    return `
+      <tr>
+        <td style="font-weight: 600; font-size: 0.82rem; color: var(--text-gray);">${safeAssetId || '—'}</td>
+        <td>
+          <div style="font-weight: 600;">${safeName}</div>
+          ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
+          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
         </td>
+        <td>${catNameHtml}</td>
+        <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
+        <td>${safeAssignee}</td>
+        <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
+        <td>${actionsHtml}</td>
       </tr>
     `;
   }).join('');
@@ -236,6 +283,8 @@ function filterAssets() {
 
   const tbody = document.getElementById('assetsTableBody');
   if (!tbody) return;
+
+  const isScoped = isAssetViewTeamScoped();
 
   const filtered = allAssets.filter(a => {
     if (catFilter && a.categoryId !== catFilter) return false;
@@ -279,19 +328,9 @@ function filterAssets() {
     const safeSerial = escapeHtml(asset.serialNumber || asset.licenseKey || '—');
     const safeAssignee = escapeHtml(assigneeName);
 
-    return `
-      <tr>
-        <td style="font-weight: 600; font-size: 0.82rem; color: var(--text-gray);">${safeAssetId || '—'}</td>
-        <td>
-          <div style="font-weight: 600;">${safeName}</div>
-          ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
-          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
-        </td>
-        <td>${catNameHtml}</td>
-        <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
-        <td>${safeAssignee}</td>
-        <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
-        <td>
+    const actionsHtml = isScoped
+      ? '<span style="color:#6B7280; font-size:0.78rem; font-weight:500;">View Only</span>'
+      : `
           <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
             <button type="button" class="icon-edit-btn" onclick="openEditAssetModal('${safeAssetId}')" title="Edit Asset" aria-label="Edit Asset">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -314,7 +353,21 @@ function filterAssets() {
               </svg>
             </button>
           </div>
+        `;
+
+    return `
+      <tr>
+        <td style="font-weight: 600; font-size: 0.82rem; color: var(--text-gray);">${safeAssetId || '—'}</td>
+        <td>
+          <div style="font-weight: 600;">${safeName}</div>
+          ${safeBrand ? `<div style="font-size: 0.78rem; color: var(--text-gray);">${safeBrand}${safeModel ? ' · ' + safeModel : ''}</div>` : ''}
+          ${safeSpecs ? `<div class="ui-icon-inline" style="font-size: 0.76rem; color: #4F46E5; margin-top: 2px; font-weight: 500;">${typeof lucideIcon === 'function' ? lucideIcon('settings', 12) : ''} ${safeSpecs}</div>` : ''}
         </td>
+        <td>${catNameHtml}</td>
+        <td style="font-size: 0.85rem; font-family: monospace;">${safeSerial}</td>
+        <td>${safeAssignee}</td>
+        <td><span class="asset-badge ${statusClass}">${statusClass.charAt(0).toUpperCase() + statusClass.slice(1)}</span></td>
+        <td>${actionsHtml}</td>
       </tr>
     `;
   }).join('');
@@ -324,6 +377,8 @@ function filterAssets() {
 function renderAssignmentsTable() {
   const tbody = document.getElementById('assignmentsTableBody');
   if (!tbody) return;
+
+  const isScoped = isAssetViewTeamScoped();
 
   if (allAssetAssignments.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="padding: 2rem; color: var(--text-gray);">No asset assignments yet.</td></tr>';
@@ -364,7 +419,7 @@ function renderAssignmentsTable() {
         <td><span class="asset-badge ${isActive ? 'assigned' : 'returned'}">${isActive ? 'Active' : 'Returned'}</span></td>
         <td style="font-size: 0.82rem; max-width: 150px; overflow: hidden; text-overflow: ellipsis;">${safeNotes}</td>
         <td>
-          ${isActive ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAssetAssignment('${safeAsgnId}')">Return</button>` : ''}
+          ${isScoped ? '<span style="color:#6B7280; font-size:0.78rem; font-weight:500;">View Only</span>' : (isActive ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAssetAssignment('${safeAsgnId}')">Return</button>` : '')}
         </td>
       </tr>
     `;
@@ -378,6 +433,8 @@ function filterAssignments() {
 
   const tbody = document.getElementById('assignmentsTableBody');
   if (!tbody) return;
+
+  const isScoped = isAssetViewTeamScoped();
 
   const filtered = allAssetAssignments.filter(asgn => {
     if (statusFilter && asgn.status !== statusFilter) return false;
@@ -424,7 +481,7 @@ function filterAssignments() {
         <td><span class="asset-badge ${isActive ? 'assigned' : 'returned'}">${isActive ? 'Active' : 'Returned'}</span></td>
         <td style="font-size: 0.82rem; max-width: 150px; overflow: hidden; text-overflow: ellipsis;">${safeNotes}</td>
         <td>
-          ${isActive ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAssetAssignment('${safeAsgnId}')">Return</button>` : ''}
+          ${isScoped ? '<span style="color:#6B7280; font-size:0.78rem; font-weight:500;">View Only</span>' : (isActive ? `<button class="btn btn-sm" style="background: #FEF3C7; color: #92400E; font-size: 0.78rem;" onclick="returnAssetAssignment('${safeAsgnId}')">Return</button>` : '')}
         </td>
       </tr>
     `;

@@ -16,6 +16,7 @@ const SESSION_KEYS = [
   'userEmail',
   'userRole',
   'userDept',
+  'userDataScope',
   'loginTime',
 ];
 
@@ -29,6 +30,7 @@ const SESSION_KEYS = [
  * @param {Object} user - User object returned from the login API.
  */
 function saveSession(user) {
+  const scope = user.dataScope || getRoleDataScope(user.role);
   // 1. Tab-isolated storage (prevents tab collisions between Admin and Trainee)
   sessionStorage.setItem('userId', user.id || '');
   sessionStorage.setItem('userName', user.name || '');
@@ -36,6 +38,7 @@ function saveSession(user) {
   sessionStorage.setItem('userRole', user.role || '');
   sessionStorage.setItem('userDept', user.department || '');
   sessionStorage.setItem('userToken', user.token || '');
+  sessionStorage.setItem('userDataScope', scope);
   sessionStorage.setItem('loginTime', new Date().toISOString());
 
   // 2. Global fallback
@@ -45,6 +48,7 @@ function saveSession(user) {
   localStorage.setItem('userRole', user.role || '');
   localStorage.setItem('userDept', user.department || '');
   localStorage.setItem('userToken', user.token || '');
+  localStorage.setItem('userDataScope', scope);
   localStorage.setItem('loginTime', new Date().toISOString());
 }
 
@@ -61,13 +65,17 @@ function getSession() {
   const userId = storage.getItem('userId');
   if (!userId) return null;
 
+  const userRole = storage.getItem('userRole') || '';
+  const storedScope = storage.getItem('userDataScope') || '';
+
   return {
     userId: userId,
     userName: storage.getItem('userName') || '',
     userEmail: storage.getItem('userEmail') || '',
-    userRole: storage.getItem('userRole') || '',
+    userRole: userRole,
     userDept: storage.getItem('userDept') || '',
     userToken: storage.getItem('userToken') || '',
+    userDataScope: storedScope || getRoleDataScope(userRole),
     loginTime: storage.getItem('loginTime') || '',
   };
 }
@@ -187,6 +195,7 @@ async function logout() {
 const PAGE_MODULE_MAP = {
   dashboard: 'dashboard',
   users: 'user_management',
+  teams: 'team_management',
   roles: 'system_configuration',
   branches: 'branches_classes',
   attendance: 'attendance_logs',
@@ -194,6 +203,7 @@ const PAGE_MODULE_MAP = {
   leaves: 'leave_applications',
   assets: 'asset_management',
   tasks: 'task_management',
+  'audit-trail': 'audit_trail',
   backend: 'backend_config',
   settings: 'settings'
 };
@@ -201,6 +211,7 @@ const PAGE_MODULE_MAP = {
 const MODULE_PAGE_MAP = {
   dashboard: 'dashboard.html',
   user_management: 'users.html',
+  team_management: 'teams.html',
   system_configuration: 'roles.html',
   branches_classes: 'branches.html',
   attendance_logs: 'attendance.html',
@@ -208,9 +219,118 @@ const MODULE_PAGE_MAP = {
   leave_applications: 'leaves.html',
   asset_management: 'assets.html',
   task_management: 'tasks.html',
+  audit_trail: 'audit-trail.html',
   backend_config: 'backend.html',
   settings: 'settings.html'
 };
+
+function getDefaultRoleDataScope(roleId) {
+  const clean = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+  if (!clean || clean === 'superadmin' || clean === 'admin' || clean === 'administrator') {
+    return 'all';
+  }
+  if (clean === 'teamlead' || clean === 'instructor') {
+    return 'team';
+  }
+  return 'all';
+}
+
+function getRoleDataScope(roleId) {
+  const clean = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+  if (clean === 'superadmin') return 'all';
+  try {
+    const scopeMap = JSON.parse(localStorage.getItem('techy_role_scopes') || '{}');
+    if (scopeMap && scopeMap[clean]) {
+      return scopeMap[clean] === 'team' ? 'team' : 'all';
+    }
+    const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
+    const found = roles.find(r => String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '') === clean);
+    if (found && (found.dataScope === 'team' || found.dataScope === 'all')) {
+      return found.dataScope;
+    }
+  } catch (_) {}
+  return getDefaultRoleDataScope(clean);
+}
+
+function getCurrentUserDataScope() {
+  const session = getSession();
+  if (!session) return 'all';
+  const cleanRole = String(session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const tier = typeof getHierarchyForRole === 'function' ? getHierarchyForRole(session.userRole) : 99;
+  if (String(session.userId || '').trim().toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1) {
+    return 'all';
+  }
+  return getRoleDataScope(session.userRole);
+}
+
+function isTeamScopedUser() {
+  return getCurrentUserDataScope() === 'team';
+}
+
+function getScopedEmployeeIdsForUser(userId, employeesList) {
+  const allowed = new Set();
+  const cleanSelf = String(userId || '').trim().toUpperCase();
+  if (cleanSelf) allowed.add(cleanSelf);
+  let list = Array.isArray(employeesList) ? employeesList : null;
+  if (!list) {
+    try {
+      list = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    } catch (_) {
+      list = [];
+    }
+  }
+  let leaderMap = {};
+  try {
+    leaderMap = JSON.parse(localStorage.getItem('techy_leader_map') || '{}');
+  } catch (_) {
+    leaderMap = {};
+  }
+  list.forEach(emp => {
+    if (!emp || !emp.id) return;
+    const empIdUpper = String(emp.id).trim().toUpperCase();
+    const assignedLeader = String(
+      (leaderMap && leaderMap[emp.id] !== undefined ? leaderMap[emp.id] : emp.leaderId) || ''
+    ).trim().toUpperCase();
+    if (assignedLeader && assignedLeader === cleanSelf) {
+      allowed.add(empIdUpper);
+    }
+  });
+  return allowed;
+}
+
+function renderTeamScopeBanner(targetSelector, suffixText) {
+  if (typeof document === 'undefined') return;
+  const host = typeof targetSelector === 'string'
+    ? (document.getElementById(targetSelector) || document.querySelector(targetSelector))
+    : targetSelector;
+  if (!host) return;
+
+  const existing = host.querySelector('.team-scope-banner');
+  if (!isTeamScopedUser()) {
+    if (existing) existing.remove();
+    return;
+  }
+
+  const session = getSession();
+  const allowed = session ? getScopedEmployeeIdsForUser(session.userId) : new Set();
+  const teamCount = Math.max(0, allowed.size - (session && session.userId ? 1 : 0));
+  const memberLabel = teamCount === 1 ? '1 assigned member' : `${teamCount} assigned members`;
+  const detail = suffixText ? ` · ${suffixText}` : '';
+
+  const el = existing || document.createElement('div');
+  el.className = 'team-scope-banner';
+  el.innerHTML = `
+    <span class="team-scope-banner-icon" aria-hidden="true">${typeof lucideIcon === 'function' ? lucideIcon('users', 14) : ''}</span>
+    <span class="team-scope-banner-text">
+      <strong>Team Scope Active</strong>
+      <span class="team-scope-sep" aria-hidden="true">·</span>
+      <span>Showing ${memberLabel} + you${detail}</span>
+    </span>
+  `;
+  if (!existing) {
+    host.insertBefore(el, host.firstChild);
+  }
+}
 
 function getCurrentUserPermissions() {
   const session = getSession();
@@ -224,11 +344,13 @@ function getCurrentUserPermissions() {
     return [
       'dashboard',
       'user_management',
+      'team_management',
       'attendance_logs',
       'attendance_ratios',
       'leave_applications',
       'asset_management',
       'task_management',
+      'audit_trail',
       'branches_classes',
       'settings',
       'system_configuration',
@@ -251,6 +373,19 @@ function getCurrentUserPermissions() {
     if (found && Array.isArray(found.permissions)) {
       const perms = [...found.permissions];
       if (!perms.includes('task_management')) perms.push('task_management');
+      if ((cleanRole === 'admin' || cleanRole === 'administrator') && !perms.includes('audit_trail')) {
+        perms.push('audit_trail');
+      }
+      if ((cleanRole === 'admin' || cleanRole === 'administrator' || perms.includes('user_management')) && !perms.includes('team_management')) {
+        perms.push('team_management');
+      }
+      // Team-scoped leaders (e.g. Instructor, Team Lead) need access to team attendance ratios, leaves, and read-only team assets
+      const roleScope = getRoleDataScope(cleanRole);
+      if (roleScope === 'team') {
+        ['attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'].forEach(k => {
+          if (!perms.includes(k)) perms.push(k);
+        });
+      }
       return perms;
     }
   } catch (e) {
@@ -260,13 +395,13 @@ function getCurrentUserPermissions() {
   // Default permissions if not found in cache - fallback by hierarchy tier
   const tier = (typeof getHierarchyForRole === 'function') ? getHierarchyForRole(session.userRole) : 8;
   const tierPerms = {
-    1: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings', 'system_configuration'],
-    2: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings'],
-    3: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
-    4: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
+    1: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'],
+    2: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
+    3: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
+    4: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
     5: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'],
-    6: ['dashboard', 'attendance_logs', 'leave_applications', 'task_management'],
-    7: ['dashboard', 'attendance_logs', 'task_management'],
+    6: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
+    7: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
     8: ['dashboard', 'task_management']
   };
 
@@ -275,12 +410,12 @@ function getCurrentUserPermissions() {
   }
 
   const defaultRolePerms = {
-    admin: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'branches_classes', 'settings'],
-    teamhead: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
-    teammanager: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
+    admin: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
+    teamhead: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
+    teammanager: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
     branchhead: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'],
-    teamlead: ['dashboard', 'attendance_logs', 'leave_applications', 'task_management'],
-    instructor: ['dashboard', 'attendance_logs', 'task_management'],
+    teamlead: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
+    instructor: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
     trainee: ['dashboard', 'task_management']
   };
 
@@ -315,6 +450,7 @@ function enforcePagePermission(activePage) {
     const moduleNames = {
       dashboard: 'Dashboard',
       users: 'User Management',
+      teams: 'Team Management',
       roles: 'System Configuration (Roles & Permissions)',
       branches: 'Branches & Classes',
       attendance: 'Attendance Logs',
@@ -322,6 +458,7 @@ function enforcePagePermission(activePage) {
       leaves: 'Leave Applications',
       assets: 'Asset Management',
       tasks: 'Task Management',
+      'audit-trail': 'Audit Trail',
       backend: 'Backend API Configuration',
       settings: 'Settings'
     };
@@ -366,4 +503,13 @@ function enforcePagePermission(activePage) {
     return false;
   }
   return true;
+}
+
+if (typeof window !== 'undefined') {
+  window.getDefaultRoleDataScope = getDefaultRoleDataScope;
+  window.getRoleDataScope = getRoleDataScope;
+  window.getCurrentUserDataScope = getCurrentUserDataScope;
+  window.isTeamScopedUser = isTeamScopedUser;
+  window.getScopedEmployeeIdsForUser = getScopedEmployeeIdsForUser;
+  window.renderTeamScopeBanner = renderTeamScopeBanner;
 }

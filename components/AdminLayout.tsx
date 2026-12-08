@@ -15,18 +15,22 @@ const CORE_ADMIN_SCRIPTS = [
   '/js/rbac.js',
   '/js/sidebar.js',
   '/js/admin.js',
+  '/js/teams.js',
   '/js/assets.js',
   '/js/tasks.js',
+  '/js/audit-trail.js',
   '/js/backend-config.js',
 ];
 
 interface SidebarPermissions {
   canDashboard: boolean;
   canUsers: boolean;
+  canTeams: boolean;
   canRoles: boolean;
   canBranches: boolean;
   canAssets: boolean;
   canTasks: boolean;
+  canAuditTrail: boolean;
   canBackend: boolean;
   canAttendance: boolean;
   canRatios: boolean;
@@ -38,10 +42,12 @@ interface SidebarPermissions {
 const DEFAULT_ADMIN_PERMISSIONS: SidebarPermissions = {
   canDashboard: true,
   canUsers: true,
+  canTeams: true,
   canRoles: true,
   canBranches: true,
   canAssets: true,
   canTasks: true,
+  canAuditTrail: true,
   canBackend: false,
   canAttendance: true,
   canRatios: true,
@@ -94,6 +100,11 @@ function readAdminPermissions(): SidebarPermissions {
   return {
     canDashboard: hasPerm('dashboard'),
     canUsers: hasPerm('user_management'),
+    canTeams:
+      isSuperAdmin ||
+      isAdmin ||
+      hasPerm('team_management') ||
+      hasPerm('user_management'),
     canRoles: hasPerm('system_configuration'),
     canBranches: hasPerm('branches_classes'),
     canAssets: hasPerm('asset_management'),
@@ -101,6 +112,10 @@ function readAdminPermissions(): SidebarPermissions {
       typeof w.hasPermission === 'function'
         ? Boolean(w.hasPermission('task_management') || isSuperAdmin || isAdmin || myTier <= 7)
         : true,
+    canAuditTrail:
+      isSuperAdmin ||
+      isAdmin ||
+      (typeof w.hasPermission === 'function' && Boolean(w.hasPermission('audit_trail'))),
     canBackend: isSuperAdmin || (typeof w.hasPermission === 'function' && Boolean(w.hasPermission('backend_config'))),
     canAttendance: hasPerm('attendance_logs'),
     canRatios: hasPerm('attendance_ratios'),
@@ -168,10 +183,12 @@ export function AdminSidebar({
 
   const hasAnyManagement =
     perms.canUsers ||
+    perms.canTeams ||
     perms.canRoles ||
     perms.canBranches ||
     perms.canAssets ||
     perms.canTasks ||
+    perms.canAuditTrail ||
     perms.canBackend;
 
   const hasAdminSection =
@@ -396,6 +413,33 @@ export function AdminSidebar({
                     </NavLink>
                   )}
 
+                  {perms.canTeams && (
+                    <NavLink
+                      to="/admin/teams"
+                      onClick={closeMobileSidebarIfOpen}
+                      title="Teams"
+                      className={({ isActive }) =>
+                        `nav-sub-item${isActive || pageKey === 'teams' ? ' active' : ''}`
+                      }
+                    >
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                          <circle cx="9" cy="7" r="4"></circle>
+                          <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                          <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Teams</span>
+                    </NavLink>
+                  )}
+
                   {perms.canRoles && (
                     <NavLink
                       to="/admin/roles"
@@ -495,6 +539,34 @@ export function AdminSidebar({
                         </svg>
                       </span>
                       <span className="nav-item-text">Tasks</span>
+                    </NavLink>
+                  )}
+
+                  {perms.canAuditTrail && (
+                    <NavLink
+                      to="/admin/audit-trail"
+                      onClick={closeMobileSidebarIfOpen}
+                      title="Audit Trail"
+                      className={({ isActive }) =>
+                        `nav-sub-item${isActive || pageKey === 'audit-trail' ? ' active' : ''}`
+                      }
+                    >
+                      <span className="nav-icon-wrap">
+                        <svg
+                          className="nav-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                          <path d="M3 3v5h5"></path>
+                          <path d="M12 7v5l4 2"></path>
+                        </svg>
+                      </span>
+                      <span className="nav-item-text">Audit Trail</span>
                     </NavLink>
                   )}
 

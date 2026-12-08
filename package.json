@@ -10,15 +10,15 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "lucide-react": "^1.88.0",
-    "next": "^16.5.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7",
-    "typescript": "^7.0.2",
-    "zod": "^4.6.7"
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "lucide-react": "^0.475.0",
+    "next": "^15.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.2.0",
+    "typescript": "^5.8.2",
+    "zod": "^3.24.2"
   }
 }

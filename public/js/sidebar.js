@@ -49,18 +49,20 @@ function buildAdminSidebar(activePage) {
 
   const canDashboard = (typeof hasPermission === 'function') ? hasPermission('dashboard') : true;
   const canUsers = (typeof hasPermission === 'function') ? hasPermission('user_management') : true;
+  const canTeams = isSuperAdmin || isAdmin || ((typeof hasPermission === 'function') ? (hasPermission('team_management') || hasPermission('user_management')) : true);
   const canRoles = (typeof hasPermission === 'function') ? hasPermission('system_configuration') : true;
   const canBranches = (typeof hasPermission === 'function') ? hasPermission('branches_classes') : true;
   const canAssets = (typeof hasPermission === 'function') ? hasPermission('asset_management') : true;
   const canTasks = (typeof hasPermission === 'function') ? (hasPermission('task_management') || isSuperAdmin || isAdmin || myTier <= 7) : true;
+  const canAuditTrail = isSuperAdmin || isAdmin || (typeof hasPermission === 'function' && hasPermission('audit_trail'));
   const canBackend = isSuperAdmin || (typeof hasPermission === 'function' && hasPermission('backend_config'));
   const canAttendance = (typeof hasPermission === 'function') ? hasPermission('attendance_logs') : true;
   const canRatios = (typeof hasPermission === 'function') ? hasPermission('attendance_ratios') : true;
   const canLeaves = (typeof hasPermission === 'function') ? hasPermission('leave_applications') : true;
   const canSettings = (typeof hasPermission === 'function') ? hasPermission('settings') : true;
 
-  const hasAnyManagement = canUsers || canRoles || canBranches || canAssets || canTasks || canBackend;
-  const isManagementPage = ['users', 'roles', 'branches', 'assets', 'tasks', 'backend'].includes(page);
+  const hasAnyManagement = canUsers || canTeams || canRoles || canBranches || canAssets || canTasks || canAuditTrail || canBackend;
+  const isManagementPage = ['users', 'teams', 'roles', 'branches', 'assets', 'tasks', 'audit-trail', 'backend'].includes(page);
   const mgmtOpen = isManagementPage ? ' open' : '';
 
   // Determine current tab context for pages that share personal and supervisory modes
@@ -82,6 +84,14 @@ function buildAdminSidebar(activePage) {
         <a href="users.html" class="nav-sub-item${page === 'users' ? ' active' : ''}">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
           Users
+        </a>
+      `;
+    }
+    if (canTeams) {
+      subItemsHtml += `
+        <a href="teams.html" class="nav-sub-item${page === 'teams' ? ' active' : ''}">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          Teams
         </a>
       `;
     }
@@ -114,6 +124,14 @@ function buildAdminSidebar(activePage) {
         <a href="tasks.html" class="nav-sub-item${page === 'tasks' ? ' active' : ''}">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
           Tasks
+        </a>
+      `;
+    }
+    if (canAuditTrail) {
+      subItemsHtml += `
+        <a href="audit-trail.html" class="nav-sub-item${page === 'audit-trail' ? ' active' : ''}" title="Audit Trail & Activity Logs">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>
+          Audit Trail
         </a>
       `;
     }

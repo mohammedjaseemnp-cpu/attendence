@@ -48,6 +48,7 @@ export default function AdminUsersPage() {
               <option value="email">Email</option>
               <option value="department">Department</option>
               <option value="role">Role</option>
+              <option value="leader">Reporting Leader</option>
               <option value="branch">Branch</option>
               <option value="multilogin">Multi-Login</option>
               <option value="id">ID</option>
@@ -64,12 +65,21 @@ export default function AdminUsersPage() {
               }}
             />
           </div>
-          <button
-            className="btn btn-primary"
-            onClick={() => (window as any).openAddUserModal?.()}
-          >
-            + Add New User
-          </button>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <Link
+              to="/admin/teams"
+              className="btn btn-secondary"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              Manage Teams <ArrowRight size={14} strokeWidth={2.2} aria-hidden="true" />
+            </Link>
+            <button
+              className="btn btn-primary"
+              onClick={() => (window as any).openAddUserModal?.()}
+            >
+              + Add New User
+            </button>
+          </div>
         </div>
       </div>
 
@@ -121,6 +131,7 @@ export default function AdminUsersPage() {
                   <th>Email</th>
                   <th>Branch</th>
                   <th>Role</th>
+                  <th>Reporting Leader</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'center' }}>Multiple Login</th>
                   <th>Actions</th>
@@ -128,7 +139,7 @@ export default function AdminUsersPage() {
               </thead>
               <tbody id="usersTableBody">
                 <tr>
-                  <td colSpan={8} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
+                  <td colSpan={9} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
                     Loading users...
                   </td>
                 </tr>
@@ -332,24 +343,42 @@ export default function AdminUsersPage() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
-                  Work Mode / Shift Schedule
-                </label>
-                <select
-                  id="userFormWorkMode"
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    border: '1px solid var(--border)',
-                    borderRadius: '6px',
-                  }}
-                >
-                  <option value="onsite">On-Site Employee</option>
-                  <option value="remote">Remote Employee</option>
-                  <option value="hybrid">Hybrid Employee</option>
-                  <option value="intern">Intern</option>
-                </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Work Mode / Shift Schedule
+                  </label>
+                  <select
+                    id="userFormWorkMode"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <option value="onsite">On-Site Employee</option>
+                    <option value="remote">Remote Employee</option>
+                    <option value="hybrid">Hybrid Employee</option>
+                    <option value="intern">Intern</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.9rem' }}>
+                    Reporting Leader / Instructor
+                  </label>
+                  <select
+                    id="userFormLeader"
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <option value="">— No Reporting Leader (Direct) —</option>
+                  </select>
+                </div>
               </div>
 
               <div

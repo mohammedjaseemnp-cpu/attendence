@@ -20,10 +20,12 @@ import AdminAttendancePage from '@/app/admin/attendance/page';
 import AdminLeavesPage from '@/app/admin/leaves/page';
 import AdminProfilePage from '@/app/admin/profile/page';
 import AdminUsersPage from '@/app/admin/users/page';
+import AdminTeamsPage from '@/app/admin/teams/page';
 import AdminRolesPage from '@/app/admin/roles/page';
 import AdminBranchesPage from '@/app/admin/branches/page';
 import AdminAssetsPage from '@/app/admin/assets/page';
 import AdminTasksPage from '@/app/admin/tasks/page';
+import AdminAuditTrailPage from '@/app/admin/audit-trail/page';
 import AdminBackendPage from '@/app/admin/backend/page';
 import AdminRatiosPage from '@/app/admin/ratios/page';
 import AdminSettingsPage from '@/app/admin/settings/page';
@@ -156,12 +158,14 @@ export default function AppRouter() {
           <Route path="leaves" element={<AdminLeavesPage />} />
           <Route path="profile" element={<AdminProfilePage />} />
           <Route path="users" element={<AdminUsersPage />} />
+          <Route path="teams" element={<AdminTeamsPage />} />
           <Route path="employees" element={<AdminUsersPage />} />
           <Route path="departments" element={<AdminUsersPage />} />
           <Route path="roles" element={<AdminRolesPage />} />
           <Route path="branches" element={<AdminBranchesPage />} />
           <Route path="assets" element={<AdminAssetsPage />} />
           <Route path="tasks" element={<AdminTasksPage />} />
+          <Route path="audit-trail" element={<AdminAuditTrailPage />} />
           <Route path="backend" element={<AdminBackendPage />} />
           <Route path="ratios" element={<AdminRatiosPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />

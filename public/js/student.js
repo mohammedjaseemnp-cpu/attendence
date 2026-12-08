@@ -460,7 +460,7 @@ async function handleCheckIn() {
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Opening camera...`;
   }
   clearStudentLocationErrorBanner();
 
@@ -478,8 +478,7 @@ async function handleCheckIn() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves
-    showToast('Fetching location...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves silently in background
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,
@@ -576,7 +575,7 @@ async function handleCheckOut() {
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out Now`;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
+    btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Opening camera...`;
   }
   clearStudentLocationErrorBanner();
 
@@ -594,8 +593,7 @@ async function handleCheckOut() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves
-    showToast('Fetching location...', 'info');
+    // Open Camera Modal while fresh browser geolocation resolves silently in background
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,

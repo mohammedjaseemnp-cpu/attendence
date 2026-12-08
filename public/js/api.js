@@ -167,24 +167,224 @@ function deduplicateRoles(roles) {
   return result;
 }
 
-function syncRolePermissionsToLocal(roleId, permissions) {
+function normalizeRoleDataScope(roleId, rawScope) {
+  const cid = cleanRoleId(roleId);
+  if (cid === 'superadmin') return 'all';
+  if (rawScope === 'team' || rawScope === 'all') return rawScope;
+  if (typeof getDefaultRoleDataScope === 'function') {
+    return getDefaultRoleDataScope(cid);
+  }
+  return (cid === 'teamlead' || cid === 'instructor') ? 'team' : 'all';
+}
+
+function getRoleScopesMap() {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('techy_role_scopes') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function setRoleScopeLocal(roleId, dataScope) {
+  const cid = cleanRoleId(roleId);
+  if (!cid || typeof localStorage === 'undefined') return;
+  const norm = normalizeRoleDataScope(cid, dataScope);
+  try {
+    const map = getRoleScopesMap();
+    map[cid] = norm;
+    localStorage.setItem('techy_role_scopes', JSON.stringify(map));
+    const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
+    const r = roles.find(x => cleanRoleId(x.roleId) === cid);
+    if (r) {
+      r.dataScope = norm;
+      localStorage.setItem('techy_roles', JSON.stringify(roles));
+    }
+    const session = (typeof getSession === 'function') ? getSession() : null;
+    if (session && cleanRoleId(session.userRole) === cid) {
+      sessionStorage.setItem('userDataScope', norm);
+      localStorage.setItem('userDataScope', norm);
+    }
+  } catch (_) {}
+}
+
+function getLeaderAssignmentsMap() {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('techy_leader_map') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function setEmployeeLeaderLocal(empId, leaderId) {
+  if (!empId || typeof localStorage === 'undefined') return;
+  const cleanEmpId = String(empId).trim();
+  const cleanLeader = String(leaderId || '').trim();
+  try {
+    const map = getLeaderAssignmentsMap();
+    map[cleanEmpId] = cleanLeader;
+    localStorage.setItem('techy_leader_map', JSON.stringify(map));
+    const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    const target = emps.find(e => String(e.id) === cleanEmpId);
+    if (target) {
+      target.leaderId = cleanLeader;
+      localStorage.setItem('techy_employees', JSON.stringify(emps));
+    }
+  } catch (_) {}
+}
+
+function wouldCreateLeaderCycle(empId, candidateLeaderId, employeesList) {
+  const target = String(empId || '').trim().toUpperCase();
+  const cand = String(candidateLeaderId || '').trim().toUpperCase();
+  if (!cand) return false;
+  if (target === cand) return true;
+  const list = Array.isArray(employeesList) ? employeesList : [];
+  const leaderMap = getLeaderAssignmentsMap();
+  const parentOf = {};
+  list.forEach(e => {
+    if (!e || !e.id) return;
+    const idU = String(e.id).trim().toUpperCase();
+    const lid = (leaderMap[e.id] !== undefined ? leaderMap[e.id] : e.leaderId) || '';
+    if (lid) parentOf[idU] = String(lid).trim().toUpperCase();
+  });
+  let cursor = cand;
+  const visited = new Set([target]);
+  while (cursor) {
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = parentOf[cursor] || '';
+  }
+  return false;
+}
+
+function resolveCallerTeamScope(enrichedData, employeesOverride) {
+  const session = (typeof getSession === 'function') ? getSession() : null;
+  const callerId = String(
+    (session && session.userId) ||
+    (enrichedData && enrichedData.callerId) ||
+    (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('userId')) ||
+    ''
+  ).trim();
+  const callerRole = String(
+    (session && session.userRole) ||
+    (enrichedData && enrichedData.callerRole) ||
+    (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
+    ''
+  ).trim();
+
+  const cleanRole = cleanRoleId(callerRole);
+  const tier = getRoleTier(callerRole);
+  if (!callerId || callerId.toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1) {
+    return { isScoped: false, callerId, callerRole, allowedIds: null };
+  }
+
+  const scope = (typeof getRoleDataScope === 'function')
+    ? getRoleDataScope(callerRole)
+    : normalizeRoleDataScope(callerRole, getRoleScopesMap()[cleanRole]);
+
+  if (scope !== 'team') {
+    return { isScoped: false, callerId, callerRole, allowedIds: null };
+  }
+
+  const allowedIds = (typeof getScopedEmployeeIdsForUser === 'function')
+    ? getScopedEmployeeIdsForUser(callerId, employeesOverride)
+    : new Set([callerId.toUpperCase()]);
+
+  return { isScoped: true, callerId, callerRole, allowedIds };
+}
+
+function applyTeamScopeToReadResult(action, result, enrichedData) {
+  if (!result || !result.success) return result;
+  const empsSource = (action === 'getEmployees' && Array.isArray(result.data)) ? result.data : undefined;
+  const scopeInfo = resolveCallerTeamScope(enrichedData, empsSource);
+  if (!scopeInfo.isScoped || !scopeInfo.allowedIds) return result;
+
+  const allowed = scopeInfo.allowedIds;
+  const hasId = (id) => Boolean(id) && allowed.has(String(id).trim().toUpperCase());
+
+  if (action === 'getEmployees' && Array.isArray(result.data)) {
+    result.data = result.data.filter(e => e && hasId(e.id));
+  } else if (action === 'getAllAttendance' && Array.isArray(result.data)) {
+    result.data = result.data.filter(r => r && hasId(r.empId));
+  } else if (action === 'getAttendanceRatios' && Array.isArray(result.data)) {
+    result.data = result.data.filter(r => r && hasId(r.empId || r.id));
+  } else if (action === 'getAllLeaves' && Array.isArray(result.data)) {
+    result.data = result.data.filter(l => l && hasId(l.empId));
+  } else if (action === 'getTasks' && Array.isArray(result.data)) {
+    result.data = result.data.filter(t => t && hasId(t.assignedTo));
+  } else if (action === 'getAssetAssignments' && Array.isArray(result.data)) {
+    result.data = result.data.filter(a => a && hasId(a.empId));
+  } else if (action === 'getAssets' && Array.isArray(result.data)) {
+    const asgns = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+    const teamAssetIds = new Set(
+      asgns
+        .filter(a => a && a.status === 'active' && hasId(a.empId))
+        .map(a => String(a.assetId))
+    );
+    result.data = result.data.filter(a => a && (teamAssetIds.has(String(a.assetId)) || hasId(a.assignedTo)));
+  } else if (action === 'getDashboardStats' && result.data && typeof result.data === 'object') {
+    const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    const scopedEmps = emps.filter(e => e && hasId(e.id) && e.status !== 'inactive');
+    const todayRecords = Array.isArray(result.data.todayRecords)
+      ? result.data.todayRecords.filter(r => r && hasId(r.empId))
+      : [];
+    const uniquePresentIds = new Set();
+    const uniqueLateIds = new Set();
+    todayRecords.forEach(r => {
+      const st = String(r.status || '').toLowerCase();
+      const idU = String(r.empId || '').trim().toUpperCase();
+      if (st === 'late') uniqueLateIds.add(idU);
+      else if (st === 'present') uniquePresentIds.add(idU);
+    });
+    const present = uniquePresentIds.size;
+    const late = uniqueLateIds.size;
+    const totalEmployees = scopedEmps.length || allowed.size;
+    const leaves = JSON.parse(localStorage.getItem('techy_leaves') || '[]');
+    const todayStr = new Date().toISOString().split('T')[0];
+    const onLeave = leaves.filter(l => l && hasId(l.empId) && l.date === todayStr && String(l.status || '').toLowerCase() === 'approved').length;
+    const absent = Math.max(0, totalEmployees - (present + late + onLeave));
+    result.data = {
+      ...result.data,
+      totalEmployees,
+      present,
+      late,
+      absent,
+      onLeave,
+      todayRecords
+    };
+  }
+  return result;
+}
+
+function syncRolePermissionsToLocal(roleId, permissions, dataScope) {
   try {
     const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
     const cleanId = String(roleId || '').toLowerCase().replace(/[\s_-]/g, '');
     let r = roles.find(x => (x.roleId || '').toLowerCase().replace(/[\s_-]/g, '') === cleanId);
+    const resolvedScope = dataScope !== undefined
+      ? normalizeRoleDataScope(cleanId, dataScope)
+      : (r ? normalizeRoleDataScope(cleanId, r.dataScope) : normalizeRoleDataScope(cleanId));
     if (r) {
       r.permissions = Array.isArray(permissions) ? [...permissions] : [];
+      r.dataScope = resolvedScope;
     } else {
       roles.push({
         roleId: roleId,
         roleName: roleId.charAt(0).toUpperCase() + roleId.slice(1),
         hierarchy: getRoleTier(roleId),
-        permissions: Array.isArray(permissions) ? [...permissions] : []
+        permissions: Array.isArray(permissions) ? [...permissions] : [],
+        dataScope: resolvedScope
       });
     }
     localStorage.setItem('techy_roles', JSON.stringify(roles));
+    if (dataScope !== undefined) {
+      setRoleScopeLocal(roleId, resolvedScope);
+    }
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId, permissions } }));
+      window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId, permissions, dataScope: resolvedScope } }));
     }
   } catch (e) {
     console.warn('Error syncing role permissions locally:', e);
@@ -288,14 +488,14 @@ function initDemoDB() {
     }));
 
     const defaultRoles = [
-      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
-      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
-      { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management'], description: 'Supervises department heads and operational teams' },
-      { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications'], description: 'Manages team assignments, schedules, and leaves' },
-      { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes'], description: 'Oversees campus branch operations' },
-      { roleId: 'teamlead', roleName: 'Team Lead', hierarchy: 6, permissions: ['dashboard', 'attendance_logs', 'leave_applications'], description: 'Leads sprint batches and monitors check-ins' },
-      { roleId: 'instructor', roleName: 'Instructor', hierarchy: 7, permissions: ['dashboard', 'attendance_logs'], description: 'Conducts classroom sessions and takes attendance' },
-      { roleId: 'trainee', roleName: 'Trainee', hierarchy: 8, permissions: ['dashboard'], description: 'Standard student / trainee with personal dashboard' }
+      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
+      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
+      { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Supervises department heads and operational teams' },
+      { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, dataScope: 'all', permissions: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'], description: 'Manages team assignments, schedules, and leaves' },
+      { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, dataScope: 'all', permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'], description: 'Oversees campus branch operations' },
+      { roleId: 'teamlead', roleName: 'Team Lead', hierarchy: 6, dataScope: 'team', permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Leads assigned team members and monitors attendance, tasks, assets, and leaves' },
+      { roleId: 'instructor', roleName: 'Instructor', hierarchy: 7, dataScope: 'team', permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Mentors assigned cohort and views only their team attendance, tasks, assets, and leaves' },
+      { roleId: 'trainee', roleName: 'Trainee', hierarchy: 8, dataScope: 'all', permissions: ['dashboard', 'task_management'], description: 'Standard student / trainee with personal dashboard' }
     ];
     localStorage.setItem('techy_roles', JSON.stringify(defaultRoles));
 
@@ -312,14 +512,14 @@ function initDemoDB() {
   // Ensure roles and branches exist even if initialized before
   if (!localStorage.getItem('techy_roles')) {
     const defaultRoles = [
-      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
-      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
-      { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, permissions: ['dashboard', 'user_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management'], description: 'Supervises department heads and operational teams' },
-      { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications'], description: 'Manages team assignments, schedules, and leaves' },
-      { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes'], description: 'Oversees campus branch operations' },
-      { roleId: 'teamlead', roleName: 'Team Lead', hierarchy: 6, permissions: ['dashboard', 'attendance_logs', 'leave_applications'], description: 'Leads sprint batches and monitors check-ins' },
-      { roleId: 'instructor', roleName: 'Instructor', hierarchy: 7, permissions: ['dashboard', 'attendance_logs'], description: 'Conducts classroom sessions and takes attendance' },
-      { roleId: 'trainee', roleName: 'Trainee', hierarchy: 8, permissions: ['dashboard'], description: 'Standard student / trainee with personal dashboard' }
+      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
+      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
+      { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Supervises department heads and operational teams' },
+      { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, dataScope: 'all', permissions: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'], description: 'Manages team assignments, schedules, and leaves' },
+      { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, dataScope: 'all', permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'], description: 'Oversees campus branch operations' },
+      { roleId: 'teamlead', roleName: 'Team Lead', hierarchy: 6, dataScope: 'team', permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Leads assigned team members and monitors attendance, tasks, assets, and leaves' },
+      { roleId: 'instructor', roleName: 'Instructor', hierarchy: 7, dataScope: 'team', permissions: ['dashboard', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Mentors assigned cohort and views only their team attendance, tasks, assets, and leaves' },
+      { roleId: 'trainee', roleName: 'Trainee', hierarchy: 8, dataScope: 'all', permissions: ['dashboard', 'task_management'], description: 'Standard student / trainee with personal dashboard' }
     ];
     localStorage.setItem('techy_roles', JSON.stringify(defaultRoles));
   }
@@ -519,8 +719,9 @@ function invalidateApiReadCache(action = '') {
   }
   const map = {
     addEmployee: ['getEmployees', 'getDashboardStats'],
-    updateEmployee: ['getEmployees', 'getDashboardStats'],
-    deleteEmployee: ['getEmployees', 'getDashboardStats'],
+    updateEmployee: ['getEmployees', 'getDashboardStats', 'getAttendanceRatios'],
+    deleteEmployee: ['getEmployees', 'getDashboardStats', 'getAttendanceRatios'],
+    assignTeamMembers: ['getEmployees', 'getDashboardStats', 'getAttendanceRatios', 'getAllAttendance'],
     createRole: ['getRoles'],
     updateRole: ['getRoles'],
     deleteRole: ['getRoles'],
@@ -599,9 +800,15 @@ async function apiCall(action, data = {}) {
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
     (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
 
+  const auditSnap = captureAuditSnapshot(action, enrichedData);
+
   // If Google Apps Script URL has not been configured yet, or session uses local demo token, use local demo database
   if (!API_URL || API_URL === 'YOUR_GOOGLE_APPS_SCRIPT_URL' || API_URL.startsWith('YOUR_') || String(activeToken).startsWith('demo-token-')) {
-    return handleLocalDemoCall(action, enrichedData);
+    const localRes = handleLocalDemoCall(action, enrichedData);
+    if (localRes && localRes.success) {
+      recordAuditForMutation(action, enrichedData, localRes, auditSnap, false);
+    }
+    return localRes;
   }
 
   // Deduplicate concurrent read calls & serve fresh short-TTL memory cache
@@ -667,7 +874,11 @@ async function apiCall(action, data = {}) {
     // If Apps Script hasn't been redeployed with new actions yet, gracefully use local fallback
     if (result && !result.success && result.message && result.message.indexOf('Unknown action:') === 0) {
       console.warn(`[API ${action}] Backend does not recognize action yet, using local fallback.`);
-      return mockApiCall(action, enrichedData);
+      const fallbackRes = handleLocalDemoCall(action, enrichedData);
+      if (fallbackRes && fallbackRes.success) {
+        recordAuditForMutation(action, enrichedData, fallbackRes, auditSnap, false);
+      }
+      return fallbackRes;
     }
 
     // If unauthorized or session expired, prompt re-login and redirect
@@ -693,25 +904,35 @@ async function apiCall(action, data = {}) {
       try {
         const localRoles = deduplicateRoles(JSON.parse(localStorage.getItem('techy_roles') || '[]'));
         const remoteRoles = deduplicateRoles(result.data);
+        const scopeMap = getRoleScopesMap();
         const merged = remoteRoles.map(r => {
           const rClean = cleanRoleId(r.roleId);
           const localMatch = localRoles.find(lr => cleanRoleId(lr.roleId) === rClean);
+          const remoteScope = (r.dataScope === 'team' || r.dataScope === 'all') ? r.dataScope : '';
+          const resolvedScope = normalizeRoleDataScope(
+            rClean,
+            remoteScope || scopeMap[rClean] || (localMatch && localMatch.dataScope)
+          );
           if (localMatch) {
             return {
               ...localMatch,
               ...r,
+              dataScope: resolvedScope,
               // Remote permissions from database take precedence
               permissions: (Array.isArray(r.permissions) && r.permissions.length > 0) ? r.permissions : (localMatch.permissions || [])
             };
           }
-          return r;
+          return { ...r, dataScope: resolvedScope };
         });
 
         // Add any local custom roles that aren't in remote yet
         localRoles.forEach(lr => {
           const lrClean = cleanRoleId(lr.roleId);
           if (!merged.some(m => cleanRoleId(m.roleId) === lrClean)) {
-            merged.push(lr);
+            merged.push({
+              ...lr,
+              dataScope: normalizeRoleDataScope(lrClean, scopeMap[lrClean] || lr.dataScope)
+            });
           }
         });
 
@@ -728,18 +949,33 @@ async function apiCall(action, data = {}) {
       try {
         const roleId = enrichedData.roleId || (enrichedData.data && enrichedData.data.roleId);
         const perms = enrichedData.permissions || (enrichedData.data && enrichedData.data.permissions);
+        const dataScope = enrichedData.dataScope !== undefined ? enrichedData.dataScope : (enrichedData.data && enrichedData.data.dataScope);
         if (roleId && Array.isArray(perms)) {
-          syncRolePermissionsToLocal(roleId, perms);
+          syncRolePermissionsToLocal(roleId, perms, dataScope);
+        } else if (roleId && dataScope !== undefined) {
+          setRoleScopeLocal(roleId, dataScope);
         }
       } catch (e) {}
     }
 
-    // Asset Management, Multi-Login Permission & Employee Sync with local storage
+    if (result.success && (action === 'createRole' || action === 'updateRole')) {
+      try {
+        const roleId = enrichedData.roleId || (result.data && result.data.roleId);
+        const dataScope = enrichedData.dataScope !== undefined ? enrichedData.dataScope : (result.data && result.data.dataScope);
+        if (roleId && dataScope !== undefined) {
+          setRoleScopeLocal(roleId, dataScope);
+          if (result.data) result.data.dataScope = normalizeRoleDataScope(roleId, dataScope);
+        }
+      } catch (e) {}
+    }
+
+    // Asset Management, Multi-Login Permission, Leader Assignments & Employee Sync with local storage
     if (result.success) {
       try {
         if (action === 'getEmployees' && Array.isArray(result.data)) {
           const permMap = getMultiLoginPermissionsMap();
-          result.data = result.data.map(emp => {
+          const leaderMap = getLeaderAssignmentsMap();
+          const enrichedEmployees = result.data.map(emp => {
             const hasRemoteFlag = emp.allowMultipleLogin !== undefined && emp.allowMultipleLogin !== '';
             const remoteVal = emp.allowMultipleLogin === true || String(emp.allowMultipleLogin).toLowerCase() === 'true';
             const allowed = (emp.id && permMap[emp.id] !== undefined)
@@ -748,21 +984,61 @@ async function apiCall(action, data = {}) {
             if (emp.id && hasRemoteFlag && permMap[emp.id] === undefined) {
               permMap[emp.id] = remoteVal;
             }
-            return { ...emp, allowMultipleLogin: allowed };
+            const hasRemoteLeader = emp.leaderId !== undefined && emp.leaderId !== null && String(emp.leaderId).trim() !== '';
+            const resolvedLeader = hasRemoteLeader
+              ? String(emp.leaderId).trim()
+              : (emp.id && leaderMap[emp.id] !== undefined ? String(leaderMap[emp.id] || '').trim() : '');
+            if (emp.id && hasRemoteLeader && leaderMap[emp.id] === undefined) {
+              leaderMap[emp.id] = resolvedLeader;
+            }
+            return { ...emp, allowMultipleLogin: allowed, leaderId: resolvedLeader };
           });
           localStorage.setItem('techy_multi_login_perms', JSON.stringify(permMap));
-          localStorage.setItem('techy_employees', JSON.stringify(result.data));
+          localStorage.setItem('techy_leader_map', JSON.stringify(leaderMap));
+          const scopeCheck = resolveCallerTeamScope(enrichedData, enrichedEmployees);
+          if (!scopeCheck.isScoped) {
+            localStorage.setItem('techy_employees', JSON.stringify(enrichedEmployees));
+          }
+          result.data = enrichedEmployees;
         } else if (action === 'updateEmployee') {
           if (enrichedData.id && enrichedData.allowMultipleLogin !== undefined) {
             setUserMultiLoginPermission(enrichedData.id, enrichedData.allowMultipleLogin);
           }
+          if (enrichedData.id && enrichedData.leaderId !== undefined) {
+            setEmployeeLeaderLocal(enrichedData.id, enrichedData.leaderId);
+          }
           if (result.data && result.data.id) {
             result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
+            if (enrichedData.leaderId !== undefined) {
+              result.data.leaderId = String(enrichedData.leaderId || '').trim();
+            }
           }
         } else if (action === 'addEmployee' && result.data && result.data.id) {
           const allowed = Boolean(enrichedData.allowMultipleLogin);
           setUserMultiLoginPermission(result.data.id, allowed);
           result.data.allowMultipleLogin = allowed;
+          if (enrichedData.leaderId !== undefined) {
+            setEmployeeLeaderLocal(result.data.id, enrichedData.leaderId);
+            result.data.leaderId = String(enrichedData.leaderId || '').trim();
+          }
+        } else if (action === 'assignTeamMembers') {
+          const lid = String(enrichedData.leaderId || '').trim();
+          const addIds = Array.isArray(enrichedData.addMemberIds) ? enrichedData.addMemberIds : [];
+          const removeIds = Array.isArray(enrichedData.removeMemberIds) ? enrichedData.removeMemberIds : [];
+          addIds.forEach(id => setEmployeeLeaderLocal(id, lid));
+          removeIds.forEach(id => setEmployeeLeaderLocal(id, ''));
+          const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+          if (Array.isArray(emps) && emps.length > 0) {
+            const addSet = new Set(addIds.map(x => String(x).trim()));
+            const remSet = new Set(removeIds.map(x => String(x).trim()));
+            emps.forEach(e => {
+              if (!e || !e.id) return;
+              const eid = String(e.id).trim();
+              if (addSet.has(eid)) e.leaderId = lid;
+              else if (remSet.has(eid)) e.leaderId = '';
+            });
+            localStorage.setItem('techy_employees', JSON.stringify(emps));
+          }
         } else if (action === 'getProfile' && result.data && result.data.id) {
           result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
           const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
@@ -891,7 +1167,30 @@ async function apiCall(action, data = {}) {
     // If remote GAS doesn't have the new management action yet, smoothly fallback locally
     if (!result.success && result.message && result.message.startsWith('Unknown action:')) {
       console.warn(`[API] Remote backend does not have action "${action}" yet. Using local fallback.`);
-      return handleLocalDemoCall(action, enrichedData);
+      const fallbackRes = handleLocalDemoCall(action, enrichedData);
+      if (fallbackRes && fallbackRes.success) {
+        recordAuditForMutation(action, enrichedData, fallbackRes, auditSnap, false);
+      }
+      return fallbackRes;
+    }
+
+    // Merge remote AuditLogs with any locally recorded entries
+    if (result && result.success && action === 'getAuditLogs') {
+      try {
+        result.data = mergeAndNormalizeAuditLogs(Array.isArray(result.data) ? result.data : []);
+      } catch (e) {}
+    }
+
+    // Defense-in-depth team scope filtering for scoped roles (even if remote GAS hasn't been redeployed yet)
+    if (result && result.success) {
+      try {
+        applyTeamScopeToReadResult(action, result, enrichedData);
+      } catch (e) {}
+    }
+
+    // Record Audit Trail entry for successful administrative/operational mutations
+    if (result && result.success) {
+      recordAuditForMutation(action, enrichedData, result, auditSnap, true);
     }
 
     if (isCacheableRead && result && result.success) {
@@ -900,7 +1199,11 @@ async function apiCall(action, data = {}) {
     return result;
   } catch (error) {
     console.warn(`[API] Remote call failed for "${action}", attempting local fallback:`, error);
-    return handleLocalDemoCall(action, enrichedData);
+    const fallbackRes = handleLocalDemoCall(action, enrichedData);
+    if (fallbackRes && fallbackRes.success) {
+      recordAuditForMutation(action, enrichedData, fallbackRes, auditSnap, false);
+    }
+    return fallbackRes;
   }
   };
 
@@ -1066,6 +1369,8 @@ function handleLocalDemoCall(action, data) {
             email: user.email,
             role: user.role, // 'admin' or 'student'
             department: user.department,
+            leaderId: user.leaderId || '',
+            dataScope: normalizeRoleDataScope(user.role, getRoleScopesMap()[cleanRoleId(user.role)]),
             allowMultipleLogin: isUserMultiLoginAllowed(user),
             token: 'demo-token-' + Date.now()
           }
@@ -1227,27 +1532,38 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getAttendance': {
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped && data.empId && !scope.allowedIds.has(String(data.empId).trim().toUpperCase())) {
+        return { success: false, message: 'Forbidden: You can only view attendance for your assigned team members.' };
+      }
       const list = attendance.filter(a => a.empId === data.empId);
       return { success: true, data: list };
     }
 
     case 'getAllAttendance': {
       const filterDate = data.date || todayStr;
+      const scope = resolveCallerTeamScope(data, employees);
       const empMap = {};
       employees.forEach(e => { empMap[e.id] = e; });
-      const list = attendance.filter(a => a.date === filterDate).map(a => {
-        const emp = empMap[a.empId];
-        return {
-          ...a,
-          name: emp ? emp.name : a.empId,
-          department: emp ? emp.department : 'General'
-        };
-      });
+      const list = attendance
+        .filter(a => a.date === filterDate && (!scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase())))
+        .map(a => {
+          const emp = empMap[a.empId];
+          return {
+            ...a,
+            name: emp ? emp.name : a.empId,
+            department: emp ? emp.department : 'General'
+          };
+        });
       return { success: true, data: list };
     }
 
     case 'getAttendanceRatios': {
-      const activeEmps = employees.filter(e => e.status !== 'inactive');
+      const scope = resolveCallerTeamScope(data, employees);
+      const activeEmps = employees.filter(e =>
+        e.status !== 'inactive' &&
+        (!scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase()))
+      );
       const ratios = activeEmps.map(emp => {
         const empAtt = attendance.filter(a => a.empId === emp.id);
         const present = empAtt.filter(a => (a.status || '').toLowerCase() === 'present').length;
@@ -1271,20 +1587,30 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getDashboardStats': {
+      const scope = resolveCallerTeamScope(data, employees);
       const empMap = {};
       employees.forEach(e => { empMap[e.id] = e; });
-      const todayRecords = attendance.filter(a => a.date === todayStr).map(a => {
-        const emp = empMap[a.empId];
-        return {
-          ...a,
-          name: emp ? emp.name : a.empId,
-          department: emp ? emp.department : 'General'
-        };
-      });
+      const scopedEmployees = employees.filter(e =>
+        !scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase())
+      );
+      const todayRecords = attendance
+        .filter(a => a.date === todayStr && (!scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase())))
+        .map(a => {
+          const emp = empMap[a.empId];
+          return {
+            ...a,
+            name: emp ? emp.name : a.empId,
+            department: emp ? emp.department : 'General'
+          };
+        });
       const present = todayRecords.filter(a => (a.status || '').toLowerCase() === 'present').length;
       const late = todayRecords.filter(a => (a.status || '').toLowerCase() === 'late').length;
-      const onLeave = leaves.filter(l => l.date === todayStr && (l.status || '').toLowerCase() === 'approved').length;
-      const totalEmployees = employees.filter(e => e.status !== 'inactive').length;
+      const onLeave = leaves.filter(l =>
+        l.date === todayStr &&
+        (l.status || '').toLowerCase() === 'approved' &&
+        (!scope.isScoped || scope.allowedIds.has(String(l.empId || '').trim().toUpperCase()))
+      ).length;
+      const totalEmployees = scopedEmployees.filter(e => e.status !== 'inactive').length;
       const absent = Math.max(0, totalEmployees - (present + late + onLeave));
 
       return {
@@ -1301,16 +1627,22 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getEmployees': {
-      const enriched = employees.map(e => ({
-        ...e,
-        allowMultipleLogin: isUserMultiLoginAllowed(e)
-      }));
+      const scope = resolveCallerTeamScope(data, employees);
+      const leaderMap = getLeaderAssignmentsMap();
+      const enriched = employees
+        .filter(e => !scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase()))
+        .map(e => ({
+          ...e,
+          leaderId: leaderMap[e.id] !== undefined ? String(leaderMap[e.id] || '').trim() : String(e.leaderId || '').trim(),
+          allowMultipleLogin: isUserMultiLoginAllowed(e)
+        }));
       return { success: true, data: enriched };
     }
 
     case 'addEmployee': {
       const newId = 'EMP' + (employees.length + 1).toString().padStart(3, '0');
       const allowMulti = Boolean(data.allowMultipleLogin);
+      const leaderId = String(data.leaderId || '').trim();
       const newEmp = {
         id: newId,
         name: data.name,
@@ -1321,6 +1653,7 @@ function handleLocalDemoCall(action, data) {
         role: data.role || 'trainee',
         branch: data.branch || '',
         workMode: data.workMode || 'onsite',
+        leaderId: leaderId,
         allowMultipleLogin: allowMulti,
         joiningDate: todayStr,
         status: 'active'
@@ -1328,18 +1661,28 @@ function handleLocalDemoCall(action, data) {
       employees.push(newEmp);
       localStorage.setItem('techy_employees', JSON.stringify(employees));
       setUserMultiLoginPermission(newId, allowMulti);
+      setEmployeeLeaderLocal(newId, leaderId);
       return { success: true, message: 'Employee added successfully', data: newEmp };
     }
 
     case 'updateEmployee': {
       const idx = employees.findIndex(e => e.id === data.id);
+      if (data.leaderId !== undefined && data.leaderId !== '') {
+        if (wouldCreateLeaderCycle(data.id, data.leaderId, employees)) {
+          return { success: false, message: 'Invalid Reporting Leader: An employee cannot report to themselves or create a circular reporting loop.' };
+        }
+      }
       if (data.id && data.allowMultipleLogin !== undefined) {
         setUserMultiLoginPermission(data.id, data.allowMultipleLogin);
+      }
+      if (data.id && data.leaderId !== undefined) {
+        setEmployeeLeaderLocal(data.id, data.leaderId);
       }
       if (idx !== -1) {
         employees[idx] = {
           ...employees[idx],
           ...data,
+          leaderId: data.leaderId !== undefined ? String(data.leaderId || '').trim() : String(employees[idx].leaderId || '').trim(),
           allowMultipleLogin: data.allowMultipleLogin !== undefined
             ? Boolean(data.allowMultipleLogin)
             : isUserMultiLoginAllowed(employees[idx])
@@ -1350,8 +1693,47 @@ function handleLocalDemoCall(action, data) {
       return { success: true, message: 'Employee updated', data: { id: data.id, ...data } };
     }
 
+    case 'assignTeamMembers': {
+      const leaderId = String(data.leaderId || '').trim();
+      const addIds = Array.isArray(data.addMemberIds) ? data.addMemberIds.map(x => String(x).trim()).filter(Boolean) : [];
+      const removeIds = Array.isArray(data.removeMemberIds) ? data.removeMemberIds.map(x => String(x).trim()).filter(Boolean) : [];
+
+      if (leaderId) {
+        for (const mid of addIds) {
+          if (wouldCreateLeaderCycle(mid, leaderId, employees)) {
+            return { success: false, message: `Cannot assign ${mid} under ${leaderId}: self-reporting or circular team chain detected.` };
+          }
+        }
+      }
+
+      let updatedCount = 0;
+      addIds.forEach(mid => {
+        const emp = employees.find(e => String(e.id) === mid);
+        if (emp) {
+          emp.leaderId = leaderId;
+          updatedCount++;
+        }
+        setEmployeeLeaderLocal(mid, leaderId);
+      });
+      removeIds.forEach(mid => {
+        const emp = employees.find(e => String(e.id) === mid);
+        if (emp && (!leaderId || String(emp.leaderId || '') === leaderId)) {
+          emp.leaderId = '';
+          updatedCount++;
+        }
+        setEmployeeLeaderLocal(mid, '');
+      });
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+      return {
+        success: true,
+        message: `Team roster updated (${updatedCount} member${updatedCount === 1 ? '' : 's'} updated).`,
+        data: { leaderId, addMemberIds: addIds, removeMemberIds: removeIds, updatedCount }
+      };
+    }
+
     case 'getRoles': {
       let roles = deduplicateRoles(JSON.parse(localStorage.getItem('techy_roles') || '[]'));
+      const scopeMap = getRoleScopesMap();
       const defaultMeta = {
         superadmin: { icon: 'crown', color: '#6D28D9' },
         admin: { icon: 'shield', color: '#6D28D9' },
@@ -1366,6 +1748,7 @@ function handleLocalDemoCall(action, data) {
         const cid = cleanRoleId(r.roleId);
         if (!r.icon) r.icon = (defaultMeta[cid] && defaultMeta[cid].icon) || 'briefcase';
         if (!r.color) r.color = (defaultMeta[cid] && defaultMeta[cid].color) || '#6D28D9';
+        r.dataScope = normalizeRoleDataScope(cid, scopeMap[cid] || r.dataScope);
       });
       roles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
       localStorage.setItem('techy_roles', JSON.stringify(roles));
@@ -1425,6 +1808,7 @@ function handleLocalDemoCall(action, data) {
         icon: data.icon || 'briefcase',
         color: data.color || '#2563EB',
         description: data.description ? data.description.trim() : '',
+        dataScope: normalizeRoleDataScope(roleId, data.dataScope),
         permissions: Array.isArray(data.permissions) ? data.permissions : ['dashboard'],
         isCustom: true
       };
@@ -1432,6 +1816,7 @@ function handleLocalDemoCall(action, data) {
       activeRoles.push(newRole);
       activeRoles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
       localStorage.setItem('techy_roles', JSON.stringify(activeRoles));
+      setRoleScopeLocal(roleId, newRole.dataScope);
       return { success: true, message: 'Role created successfully!', data: newRole };
     }
 
@@ -1497,9 +1882,16 @@ function handleLocalDemoCall(action, data) {
       if (data.icon) r.icon = data.icon;
       if (data.color) r.color = data.color;
       if (data.description !== undefined) r.description = data.description.trim();
+      if (data.dataScope !== undefined) {
+        r.dataScope = normalizeRoleDataScope(r.roleId, data.dataScope);
+        setRoleScopeLocal(r.roleId, r.dataScope);
+      }
 
       roles.sort((a, b) => (Number(a.hierarchy) || 99) - (Number(b.hierarchy) || 99));
       localStorage.setItem('techy_roles', JSON.stringify(roles));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId: r.roleId, dataScope: r.dataScope } }));
+      }
       return { success: true, message: 'Role details updated successfully!', data: r };
     }
 
@@ -1601,9 +1993,13 @@ function handleLocalDemoCall(action, data) {
       const r = roles.find(x => x.roleId === data.roleId);
       if (r) {
         r.permissions = data.permissions;
+        if (data.dataScope !== undefined) {
+          r.dataScope = normalizeRoleDataScope(r.roleId, data.dataScope);
+          setRoleScopeLocal(r.roleId, r.dataScope);
+        }
         localStorage.setItem('techy_roles', JSON.stringify(roles));
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId: data.roleId, permissions: data.permissions } }));
+          window.dispatchEvent(new CustomEvent('techy_roles_updated', { detail: { roleId: data.roleId, permissions: data.permissions, dataScope: r.dataScope } }));
         }
         return { success: true, message: 'Role permissions saved successfully!', data: r };
       }
@@ -1713,18 +2109,25 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getLeaves': {
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped && data.empId && !scope.allowedIds.has(String(data.empId).trim().toUpperCase())) {
+        return { success: false, message: 'Forbidden: You can only view leaves for your assigned team members.' };
+      }
       const myLeaves = leaves.filter(l => l.empId === data.empId);
       return { success: true, data: myLeaves };
     }
 
     case 'getAllLeaves': {
+      const scope = resolveCallerTeamScope(data, employees);
       const empMap = {};
       employees.forEach(e => { empMap[e.id] = e.name; });
-      const enriched = leaves.map(l => ({
-        ...l,
-        employeeName: l.employeeName || empMap[l.empId] || l.name || l.empId,
-        name: l.name || empMap[l.empId] || l.employeeName || l.empId
-      }));
+      const enriched = leaves
+        .filter(l => !scope.isScoped || scope.allowedIds.has(String(l.empId || '').trim().toUpperCase()))
+        .map(l => ({
+          ...l,
+          employeeName: l.employeeName || empMap[l.empId] || l.name || l.empId,
+          name: l.name || empMap[l.empId] || l.employeeName || l.empId
+        }));
       return { success: true, data: enriched };
     }
 
@@ -1732,6 +2135,16 @@ function handleLocalDemoCall(action, data) {
       const reqId = data.requestId || data.leaveId;
       const l = leaves.find(x => x.requestId === reqId);
       if (l) {
+        const scope = resolveCallerTeamScope(data, employees);
+        if (scope.isScoped) {
+          const targetUpper = String(l.empId || '').trim().toUpperCase();
+          if (!scope.allowedIds.has(targetUpper)) {
+            return { success: false, message: 'Forbidden: You can only review leave requests for your assigned team members.' };
+          }
+          if (targetUpper === String(scope.callerId || '').trim().toUpperCase()) {
+            return { success: false, message: 'Forbidden: You cannot approve or reject your own leave request.' };
+          }
+        }
         l.status = data.status;
         l.adminNotes = data.adminNotes !== undefined ? data.adminNotes : (data.notes || '');
         localStorage.setItem('techy_leaves', JSON.stringify(leaves));
@@ -1815,6 +2228,16 @@ function handleLocalDemoCall(action, data) {
 
     case 'getAssets': {
       const assets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped) {
+        const asgns = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+        const allowedAssetIds = new Set(
+          asgns
+            .filter(a => a.status === 'active' && scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
+            .map(a => String(a.assetId))
+        );
+        return { success: true, data: assets.filter(a => allowedAssetIds.has(String(a.assetId))) };
+      }
       return { success: true, data: assets };
     }
 
@@ -1878,6 +2301,13 @@ function handleLocalDemoCall(action, data) {
 
     case 'getAssetAssignments': {
       const assignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped) {
+        return {
+          success: true,
+          data: assignments.filter(a => scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
+        };
+      }
       return { success: true, data: assignments };
     }
 
@@ -1929,6 +2359,13 @@ function handleLocalDemoCall(action, data) {
     // ── Tasks Mock Handlers ──
     case 'getTasks': {
       const tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped) {
+        return {
+          success: true,
+          data: tasks.filter(t => scope.allowedIds.has(String(t.assignedTo || '').trim().toUpperCase()))
+        };
+      }
       return { success: true, data: tasks };
     }
 
@@ -1940,6 +2377,14 @@ function handleLocalDemoCall(action, data) {
         : (data.assignedTo ? [String(data.assignedTo).trim()] : []);
       if (assignees.length === 0) {
         return { success: false, message: 'At least one assigned employee is required.' };
+      }
+
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped) {
+        const unauthorized = assignees.find(id => !scope.allowedIds.has(String(id).trim().toUpperCase()));
+        if (unauthorized) {
+          return { success: false, message: 'Forbidden: You can only assign tasks to members of your own team.' };
+        }
       }
 
       let maxNum = tasks.reduce((mx, t) => {
@@ -1987,6 +2432,10 @@ function handleLocalDemoCall(action, data) {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
       const task = tasks.find(t => t.taskId === data.taskId);
       if (!task) return { success: false, message: 'Task not found.' };
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped && !scope.allowedIds.has(String(task.assignedTo || '').trim().toUpperCase())) {
+        return { success: false, message: 'Forbidden: You can only update tasks belonging to your assigned team.' };
+      }
       if (data.status) task.status = data.status;
       if (data.progress !== undefined) task.progress = Number(data.progress);
       if (data.completionNotes !== undefined) task.completionNotes = data.completionNotes;
@@ -2000,6 +2449,14 @@ function handleLocalDemoCall(action, data) {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
       const idx = tasks.findIndex(t => t.taskId === data.taskId);
       if (idx === -1) return { success: false, message: 'Task not found.' };
+      const scope = resolveCallerTeamScope(data, employees);
+      if (scope.isScoped) {
+        const curTarget = String(tasks[idx].assignedTo || '').trim().toUpperCase();
+        const nextTarget = String(data.assignedTo || tasks[idx].assignedTo || '').trim().toUpperCase();
+        if (!scope.allowedIds.has(curTarget) || !scope.allowedIds.has(nextTarget)) {
+          return { success: false, message: 'Forbidden: You can only edit tasks for members of your own team.' };
+        }
+      }
       tasks[idx] = { ...tasks[idx], ...data, updatedAt: new Date().toISOString().split('T')[0] };
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
       return { success: true, message: 'Task updated successfully.', data: tasks[idx] };
@@ -2007,9 +2464,24 @@ function handleLocalDemoCall(action, data) {
 
     case 'deleteTask': {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
+      const existing = tasks.find(t => t.taskId === data.taskId);
+      const scope = resolveCallerTeamScope(data, employees);
+      if (existing && scope.isScoped && !scope.allowedIds.has(String(existing.assignedTo || '').trim().toUpperCase())) {
+        return { success: false, message: 'Forbidden: You can only delete tasks assigned to your team.' };
+      }
       tasks = tasks.filter(t => t.taskId !== data.taskId);
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
       return { success: true, message: 'Task deleted successfully.' };
+    }
+
+    case 'getAuditLogs': {
+      const merged = mergeAndNormalizeAuditLogs([]);
+      return { success: true, data: merged };
+    }
+
+    case 'logAuditEvent': {
+      const entry = saveLocalAuditLog(data);
+      return { success: true, data: entry };
     }
 
     default:
@@ -2418,15 +2890,25 @@ async function getRoles() {
   return apiCall('getRoles');
 }
 
-async function updateRolePermissions(roleId, permissions) {
+async function updateRolePermissions(roleId, permissions, dataScope) {
   if (typeof syncRolePermissionsToLocal === 'function') {
-    syncRolePermissionsToLocal(roleId, permissions);
+    syncRolePermissionsToLocal(roleId, permissions, dataScope);
   }
-  const res = await apiCall('updateRolePermissions', { roleId, permissions });
+  const payload = { roleId, permissions };
+  if (dataScope !== undefined) payload.dataScope = dataScope;
+  const res = await apiCall('updateRolePermissions', payload);
   if (res && res.success && typeof syncRolePermissionsToLocal === 'function') {
-    syncRolePermissionsToLocal(roleId, permissions);
+    syncRolePermissionsToLocal(roleId, permissions, dataScope);
   }
   return res;
+}
+
+async function assignTeamMembers(leaderId, addMemberIds, removeMemberIds) {
+  return apiCall('assignTeamMembers', {
+    leaderId: leaderId || '',
+    addMemberIds: Array.isArray(addMemberIds) ? addMemberIds : [],
+    removeMemberIds: Array.isArray(removeMemberIds) ? removeMemberIds : []
+  });
 }
 
 async function assignUserRole(userId, roleId) {
@@ -2608,6 +3090,889 @@ async function deleteTask(taskId) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Audit Trail Engine (Automatic Activity Logging & Retrieval)
+// ─────────────────────────────────────────────────────────────
+const AUDIT_LOGS_STORAGE_KEY = 'techy_audit_logs';
+const AUDIT_LOGS_MAX_ENTRIES = 1000;
+
+const AUDITABLE_ACTIONS = new Set([
+  'addEmployee', 'updateEmployee', 'deleteEmployee', 'assignUserRole', 'assignTeamMembers',
+  'createTask', 'updateTask', 'updateTaskStatus', 'deleteTask',
+  'createRole', 'updateRole', 'updateRolePermissions', 'deleteRole',
+  'addBranch', 'updateBranchStatus', 'deleteBranch',
+  'addAssetCategory', 'updateAssetCategory', 'deleteAssetCategory',
+  'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset',
+  'updateLeave', 'updateSettings'
+]);
+
+function readLocalJsonSafe(key, fallback) {
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function resolveEmployeeLabel(empId, fallbackName) {
+  if (!empId) return fallbackName || 'Unknown User';
+  const emps = readLocalJsonSafe('techy_employees', []);
+  const found = Array.isArray(emps)
+    ? emps.find(e => String(e.id || '').toUpperCase() === String(empId).toUpperCase())
+    : null;
+  if (found && found.name) return found.name;
+  return fallbackName || empId;
+}
+
+function getCurrentAuditActor(enrichedData) {
+  const session = (typeof getSession === 'function') ? getSession() : null;
+  const actorId = (session && session.userId) || (enrichedData && enrichedData.callerId) || 'SYSTEM';
+  const actorName = (session && session.userName) || resolveEmployeeLabel(actorId, 'Administrator');
+  const actorRole = (session && session.userRole) || (enrichedData && enrichedData.callerRole) || 'Admin';
+  return { actorId, actorName, actorRole };
+}
+
+function captureAuditSnapshot(action, enrichedData) {
+  if (!AUDITABLE_ACTIONS.has(action)) return null;
+  try {
+    const d = enrichedData || {};
+    if (action === 'updateEmployee' || action === 'deleteEmployee' || action === 'assignUserRole') {
+      const targetId = d.id || d.userId || d.empId;
+      const emps = readLocalJsonSafe('techy_employees', []);
+      return emps.find(e => String(e.id) === String(targetId)) || null;
+    }
+    if (action === 'updateTask' || action === 'updateTaskStatus' || action === 'deleteTask') {
+      const tasks = readLocalJsonSafe('techy_tasks', []);
+      return tasks.find(t => String(t.taskId) === String(d.taskId)) || null;
+    }
+    if (action === 'updateRole' || action === 'updateRolePermissions' || action === 'deleteRole') {
+      const roles = readLocalJsonSafe('techy_roles', []);
+      const clean = String(d.roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
+      return roles.find(r => String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '') === clean) || null;
+    }
+    if (action === 'updateBranchStatus' || action === 'deleteBranch') {
+      const branches = readLocalJsonSafe('techy_branches', []);
+      return branches.find(b => String(b.branchId) === String(d.branchId)) || null;
+    }
+    if (action === 'updateAsset' || action === 'deleteAsset' || action === 'assignAsset') {
+      const assets = readLocalJsonSafe('techy_assets', []);
+      return assets.find(a => String(a.assetId) === String(d.assetId)) || null;
+    }
+    if (action === 'returnAsset') {
+      const asgns = readLocalJsonSafe('techy_asset_assignments', []);
+      return asgns.find(a => String(a.assignmentId) === String(d.assignmentId)) || null;
+    }
+    if (action === 'updateAssetCategory' || action === 'deleteAssetCategory') {
+      const cats = readLocalJsonSafe('techy_asset_categories', []);
+      return cats.find(c => String(c.categoryId) === String(d.categoryId)) || null;
+    }
+    if (action === 'updateLeave') {
+      const leaves = readLocalJsonSafe('techy_leaves', []);
+      const reqId = d.requestId || d.leaveId;
+      return leaves.find(l => String(l.requestId || l.leaveId || l.id) === String(reqId)) || null;
+    }
+    if (action === 'updateSettings') {
+      return readLocalJsonSafe('techy_settings', {});
+    }
+  } catch (_) {}
+  return null;
+}
+
+function generateAuditLogId() {
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `AUD-${Date.now().toString(36).toUpperCase()}-${rand}`;
+}
+
+function normalizeAuditEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  let parsedDetails = raw.details || {};
+  if (typeof parsedDetails === 'string') {
+    try {
+      parsedDetails = JSON.parse(parsedDetails);
+    } catch (_) {
+      parsedDetails = { note: parsedDetails };
+    }
+  }
+  return {
+    logId: String(raw.logId || generateAuditLogId()),
+    timestamp: raw.timestamp || new Date().toISOString(),
+    actorId: String(raw.actorId || 'SYSTEM'),
+    actorName: String(raw.actorName || resolveEmployeeLabel(raw.actorId, 'Administrator')),
+    actorRole: String(raw.actorRole || 'Admin'),
+    module: String(raw.module || 'System'),
+    action: String(raw.action || 'SYSTEM_EVENT'),
+    actionLabel: String(raw.actionLabel || raw.action || 'Activity'),
+    severity: String(raw.severity || 'info'),
+    targetType: String(raw.targetType || 'Record'),
+    targetId: String(raw.targetId || ''),
+    targetName: String(raw.targetName || ''),
+    summary: String(raw.summary || ''),
+    details: parsedDetails,
+    historical: Boolean(raw.historical)
+  };
+}
+
+function saveLocalAuditLog(entry) {
+  const normalized = normalizeAuditEntry(entry);
+  if (!normalized || typeof localStorage === 'undefined') return normalized;
+  try {
+    const existing = readLocalJsonSafe(AUDIT_LOGS_STORAGE_KEY, []);
+    const list = Array.isArray(existing) ? existing : [];
+    const existsIdx = list.findIndex(item => item && item.logId === normalized.logId);
+    if (existsIdx !== -1) {
+      list[existsIdx] = normalized;
+    } else {
+      list.unshift(normalized);
+    }
+    localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(list.slice(0, AUDIT_LOGS_MAX_ENTRIES)));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('techy_audit_updated', { detail: normalized }));
+    }
+  } catch (e) {
+    console.warn('[AuditTrail] Could not persist audit log locally:', e);
+  }
+  return normalized;
+}
+
+function buildHistoricalAuditEntries(existingLogs) {
+  const derived = [];
+  const loggedTaskIds = new Set();
+  const loggedAsgnIds = new Set();
+
+  existingLogs.forEach(l => {
+    if (l.action === 'TASK_ASSIGNED' && l.targetId) loggedTaskIds.add(String(l.targetId));
+    if (l.action === 'ASSET_ASSIGNED' && l.targetId) loggedAsgnIds.add(String(l.targetId));
+    if (l.details && l.details.assignmentId) loggedAsgnIds.add(String(l.details.assignmentId));
+  });
+
+  // Derive genuine historical Task assignment entries from existing Tasks data
+  const tasks = readLocalJsonSafe('techy_tasks', []);
+  if (Array.isArray(tasks)) {
+    tasks.forEach(t => {
+      if (!t || !t.taskId || loggedTaskIds.has(String(t.taskId))) return;
+      const actorId = t.assignedBy || 'EMP001';
+      const actorName = t.assignedByName || resolveEmployeeLabel(actorId, 'Administrator');
+      const assigneeName = t.assignedToName || resolveEmployeeLabel(t.assignedTo, t.assignedTo || 'Employee');
+      const rawDate = t.createdAt || t.updatedAt || new Date().toISOString().split('T')[0];
+      const ts = String(rawDate).includes('T') ? rawDate : `${rawDate}T09:00:00.000Z`;
+      derived.push(normalizeAuditEntry({
+        logId: `AUD-HIST-TASK-${t.taskId}`,
+        timestamp: ts,
+        actorId,
+        actorName,
+        actorRole: actorId === 'EMP001' ? 'Super Admin' : 'Supervisor',
+        module: 'Tasks',
+        action: 'TASK_ASSIGNED',
+        actionLabel: 'Assigned Task',
+        severity: 'success',
+        targetType: 'Task',
+        targetId: t.taskId,
+        targetName: t.title || t.taskId,
+        summary: `Assigned task "${t.title || t.taskId}" to ${assigneeName} (${t.assignedTo || '—'})${t.priority ? ` · Priority: ${String(t.priority).toUpperCase()}` : ''}`,
+        details: {
+          taskId: t.taskId,
+          title: t.title || '',
+          assignedTo: t.assignedTo || '',
+          assignedToName: assigneeName,
+          department: t.department || 'General',
+          priority: t.priority || 'medium',
+          dueDate: t.dueDate || '',
+          status: t.status || 'pending'
+        },
+        historical: true
+      }));
+    });
+  }
+
+  // Derive genuine historical Asset assignment entries from existing AssetAssignments data
+  const asgns = readLocalJsonSafe('techy_asset_assignments', []);
+  if (Array.isArray(asgns)) {
+    asgns.forEach(a => {
+      if (!a || !a.assignmentId || loggedAsgnIds.has(String(a.assignmentId))) return;
+      const actorId = a.assignedBy || 'EMP001';
+      const actorName = resolveEmployeeLabel(actorId, 'Administrator');
+      const empName = a.employeeName || resolveEmployeeLabel(a.employeeId, a.employeeId || 'Employee');
+      const rawDate = a.assignedDate || new Date().toISOString().split('T')[0];
+      const ts = String(rawDate).includes('T') ? rawDate : `${rawDate}T09:00:00.000Z`;
+      derived.push(normalizeAuditEntry({
+        logId: `AUD-HIST-ASGN-${a.assignmentId}`,
+        timestamp: ts,
+        actorId,
+        actorName,
+        actorRole: actorId === 'EMP001' ? 'Super Admin' : 'Admin',
+        module: 'Assets',
+        action: 'ASSET_ASSIGNED',
+        actionLabel: 'Assigned Asset',
+        severity: 'success',
+        targetType: 'Asset',
+        targetId: a.assetId || a.assignmentId,
+        targetName: a.assetName || a.assetId || 'Asset',
+        summary: `Assigned asset "${a.assetName || a.assetId}" to ${empName} (${a.employeeId || '—'})`,
+        details: {
+          assignmentId: a.assignmentId,
+          assetId: a.assetId || '',
+          assetName: a.assetName || '',
+          employeeId: a.employeeId || '',
+          employeeName: empName,
+          assignedDate: a.assignedDate || '',
+          status: a.status || 'active'
+        },
+        historical: true
+      }));
+    });
+  }
+
+  return derived.filter(Boolean);
+}
+
+function mergeAndNormalizeAuditLogs(remoteLogs) {
+  const localLogs = readLocalJsonSafe(AUDIT_LOGS_STORAGE_KEY, []);
+  const byId = new Map();
+
+  if (Array.isArray(remoteLogs)) {
+    remoteLogs.forEach(item => {
+      const n = normalizeAuditEntry(item);
+      if (n) byId.set(n.logId, n);
+    });
+  }
+
+  if (Array.isArray(localLogs)) {
+    localLogs.forEach(item => {
+      const n = normalizeAuditEntry(item);
+      if (n && !byId.has(n.logId)) {
+        byId.set(n.logId, n);
+      }
+    });
+  }
+
+  const persistedLogs = Array.from(byId.values());
+  if (typeof localStorage !== 'undefined' && Array.isArray(remoteLogs) && remoteLogs.length > 0) {
+    try {
+      const sortedPersisted = [...persistedLogs].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(sortedPersisted.slice(0, AUDIT_LOGS_MAX_ENTRIES)));
+    } catch (_) {}
+  }
+
+  const historical = buildHistoricalAuditEntries(persistedLogs);
+  historical.forEach(h => {
+    if (h && !byId.has(h.logId)) {
+      byId.set(h.logId, h);
+    }
+  });
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime() || 0;
+    const tb = new Date(b.timestamp).getTime() || 0;
+    return tb - ta;
+  });
+}
+
+function buildAuditEventsForAction(action, d, result, prev) {
+  const actor = getCurrentAuditActor(d);
+  const now = new Date().toISOString();
+  const base = {
+    timestamp: now,
+    actorId: actor.actorId,
+    actorName: actor.actorName,
+    actorRole: actor.actorRole
+  };
+
+  switch (action) {
+    case 'addEmployee': {
+      const created = (result && result.data) || d || {};
+      const targetId = created.id || d.id || '';
+      const targetName = created.name || d.name || targetId || 'New User';
+      const role = created.role || d.role || 'trainee';
+      const dept = created.department || d.department || 'General';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Users',
+        action: 'USER_CREATED',
+        actionLabel: 'Created User',
+        severity: 'success',
+        targetType: 'User',
+        targetId,
+        targetName,
+        summary: `Created user ${targetName}${targetId ? ` (${targetId})` : ''} with role ${role} in ${dept}`,
+        details: { userId: targetId, name: targetName, email: created.email || d.email || '', role, department: dept, branch: d.branch || created.branch || '', workMode: d.workMode || created.workMode || 'onsite' }
+      }];
+    }
+
+    case 'updateEmployee': {
+      const targetId = d.id || (prev && prev.id) || '';
+      const targetName = d.name || (prev && prev.name) || resolveEmployeeLabel(targetId, targetId);
+      const prevStatus = String((prev && prev.status) || '').toLowerCase();
+      const nextStatus = d.status !== undefined ? String(d.status).toLowerCase() : '';
+      const isDeactivating = nextStatus && ['inactive', 'deactivated', 'suspended'].includes(nextStatus) && prevStatus !== nextStatus;
+      const isActivating = nextStatus === 'active' && prevStatus && prevStatus !== 'active';
+
+      if (isDeactivating) {
+        return [{
+          ...base,
+          logId: generateAuditLogId(),
+          module: 'Users',
+          action: 'USER_DEACTIVATED',
+          actionLabel: 'Deactivated User',
+          severity: 'warning',
+          targetType: 'User',
+          targetId,
+          targetName,
+          summary: `Deactivated user ${targetName}${targetId ? ` (${targetId})` : ''}`,
+          details: { userId: targetId, name: targetName, previousStatus: prevStatus || 'active', newStatus: nextStatus, department: (prev && prev.department) || d.department || '' }
+        }];
+      }
+      if (isActivating) {
+        return [{
+          ...base,
+          logId: generateAuditLogId(),
+          module: 'Users',
+          action: 'USER_ACTIVATED',
+          actionLabel: 'Activated User',
+          severity: 'success',
+          targetType: 'User',
+          targetId,
+          targetName,
+          summary: `Reactivated user ${targetName}${targetId ? ` (${targetId})` : ''}`,
+          details: { userId: targetId, name: targetName, previousStatus: prevStatus, newStatus: 'active', department: (prev && prev.department) || d.department || '' }
+        }];
+      }
+
+      const ignoredKeys = new Set(['id', 'callerId', 'callerRole', 'password', 'token']);
+      const changedFields = Object.keys(d || {}).filter(k => !ignoredKeys.has(k) && d[k] !== undefined);
+      const fieldText = changedFields.length > 0 ? ` (${changedFields.slice(0, 4).join(', ')})` : '';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Users',
+        action: 'USER_UPDATED',
+        actionLabel: 'Updated User',
+        severity: 'info',
+        targetType: 'User',
+        targetId,
+        targetName,
+        summary: `Updated profile details for ${targetName}${targetId ? ` (${targetId})` : ''}${fieldText}`,
+        details: {
+          userId: targetId,
+          name: targetName,
+          changedFields,
+          previousRole: prev && prev.role ? prev.role : undefined,
+          newRole: d.role || undefined,
+          department: d.department || (prev && prev.department) || ''
+        }
+      }];
+    }
+
+    case 'deleteEmployee': {
+      const targetId = d.id || (prev && prev.id) || '';
+      const targetName = (prev && prev.name) || resolveEmployeeLabel(targetId, targetId);
+      const role = (prev && prev.role) || '';
+      const dept = (prev && prev.department) || '';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Users',
+        action: 'USER_DELETED',
+        actionLabel: 'Deleted User',
+        severity: 'danger',
+        targetType: 'User',
+        targetId,
+        targetName,
+        summary: `Permanently deleted user ${targetName}${targetId ? ` (${targetId})` : ''}${role ? ` · Role: ${role}` : ''}`,
+        details: { userId: targetId, name: targetName, email: (prev && prev.email) || '', role, department: dept }
+      }];
+    }
+
+    case 'assignUserRole': {
+      const targetId = d.userId || '';
+      const targetName = (prev && prev.name) || resolveEmployeeLabel(targetId, targetId);
+      const prevRole = (prev && prev.role) || 'unknown';
+      const nextRole = d.roleId || '';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Roles',
+        action: 'ROLE_ASSIGNED',
+        actionLabel: 'Changed User Role',
+        severity: 'info',
+        targetType: 'User',
+        targetId,
+        targetName,
+        summary: `Changed role of ${targetName}${targetId ? ` (${targetId})` : ''} from ${prevRole} to ${nextRole}`,
+        details: { userId: targetId, name: targetName, previousRole: prevRole, newRole: nextRole }
+      }];
+    }
+
+    case 'assignTeamMembers': {
+      const leaderId = d.leaderId || '';
+      const leaderName = leaderId ? resolveEmployeeLabel(leaderId, leaderId) : 'Unassigned';
+      const addIds = Array.isArray(d.addMemberIds) ? d.addMemberIds : [];
+      const removeIds = Array.isArray(d.removeMemberIds) ? d.removeMemberIds : [];
+      const parts = [];
+      if (addIds.length > 0) parts.push(`assigned ${addIds.length} member${addIds.length === 1 ? '' : 's'}`);
+      if (removeIds.length > 0) parts.push(`removed ${removeIds.length} member${removeIds.length === 1 ? '' : 's'}`);
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Users',
+        action: 'TEAM_UPDATED',
+        actionLabel: 'Updated Team Roster',
+        severity: 'info',
+        targetType: 'Team',
+        targetId: leaderId || 'UNASSIGNED',
+        targetName: leaderName,
+        summary: `Updated team for ${leaderName}${leaderId ? ` (${leaderId})` : ''}: ${parts.join(' and ') || 'roster updated'}`,
+        details: {
+          leaderId,
+          leaderName,
+          addedMembers: addIds.map(id => `${resolveEmployeeLabel(id, id)} (${id})`),
+          removedMembers: removeIds.map(id => `${resolveEmployeeLabel(id, id)} (${id})`)
+        }
+      }];
+    }
+
+    case 'createTask': {
+      const createdList = Array.isArray(result && result.data)
+        ? result.data
+        : [(result && result.data) || d];
+      return createdList.map(t => {
+        const taskId = (t && t.taskId) || d.taskId || '';
+        const title = (t && t.title) || d.title || 'Untitled Task';
+        const empId = (t && t.assignedTo) || (Array.isArray(d.assignedTo) ? d.assignedTo[0] : d.assignedTo) || '';
+        const empName = (t && t.assignedToName) || resolveEmployeeLabel(empId, empId || 'Employee');
+        const priority = String((t && t.priority) || d.priority || 'medium').toUpperCase();
+        const dueDate = (t && t.dueDate) || d.dueDate || '';
+        return {
+          ...base,
+          logId: generateAuditLogId(),
+          module: 'Tasks',
+          action: 'TASK_ASSIGNED',
+          actionLabel: 'Assigned Task',
+          severity: 'success',
+          targetType: 'Task',
+          targetId: taskId,
+          targetName: title,
+          summary: `Assigned task "${title}"${taskId ? ` (${taskId})` : ''} to ${empName}${empId ? ` (${empId})` : ''} · Priority: ${priority}${dueDate ? ` · Due: ${dueDate}` : ''}`,
+          details: { taskId, title, assignedTo: empId, assignedToName: empName, department: (t && t.department) || d.department || 'General', priority, dueDate }
+        };
+      });
+    }
+
+    case 'updateTask': {
+      const taskId = d.taskId || (prev && prev.taskId) || '';
+      const title = d.title || (prev && prev.title) || taskId;
+      const empId = d.assignedTo || (prev && prev.assignedTo) || '';
+      const empName = resolveEmployeeLabel(empId, (prev && prev.assignedToName) || empId);
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Tasks',
+        action: 'TASK_UPDATED',
+        actionLabel: 'Updated Task',
+        severity: 'info',
+        targetType: 'Task',
+        targetId: taskId,
+        targetName: title,
+        summary: `Updated task "${title}"${taskId ? ` (${taskId})` : ''}${empName ? ` assigned to ${empName}` : ''}`,
+        details: { taskId, title, assignedTo: empId, assignedToName: empName, priority: d.priority || (prev && prev.priority) || '', dueDate: d.dueDate || (prev && prev.dueDate) || '' }
+      }];
+    }
+
+    case 'updateTaskStatus': {
+      const taskId = d.taskId || (prev && prev.taskId) || '';
+      const title = (prev && prev.title) || taskId;
+      const status = d.status || (prev && prev.status) || 'updated';
+      const progress = d.progress !== undefined ? `${d.progress}%` : '';
+      const replyNote = d.adminReply ? ` · Reply: "${d.adminReply}"` : '';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Tasks',
+        action: 'TASK_STATUS_UPDATED',
+        actionLabel: 'Updated Task Status',
+        severity: status === 'completed' ? 'success' : 'info',
+        targetType: 'Task',
+        targetId: taskId,
+        targetName: title,
+        summary: `Updated task "${title}" (${taskId}) to ${String(status).replace('_', ' ')}${progress ? ` (${progress})` : ''}${replyNote}`,
+        details: { taskId, title, previousStatus: prev && prev.status, newStatus: status, progress: d.progress, completionNotes: d.completionNotes || '', adminReply: d.adminReply || '' }
+      }];
+    }
+
+    case 'deleteTask': {
+      const taskId = d.taskId || (prev && prev.taskId) || '';
+      const title = (prev && prev.title) || taskId;
+      const empId = (prev && prev.assignedTo) || '';
+      const empName = (prev && prev.assignedToName) || resolveEmployeeLabel(empId, empId);
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Tasks',
+        action: 'TASK_DELETED',
+        actionLabel: 'Deleted Task',
+        severity: 'danger',
+        targetType: 'Task',
+        targetId: taskId,
+        targetName: title,
+        summary: `Deleted task "${title}" (${taskId})${empName ? ` previously assigned to ${empName}` : ''}`,
+        details: { taskId, title, assignedTo: empId, assignedToName: empName, department: (prev && prev.department) || '' }
+      }];
+    }
+
+    case 'createRole': {
+      const roleId = d.roleId || (result && result.data && result.data.roleId) || '';
+      const roleName = d.roleName || roleId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Roles',
+        action: 'ROLE_CREATED',
+        actionLabel: 'Created Role',
+        severity: 'success',
+        targetType: 'Role',
+        targetId: roleId,
+        targetName: roleName,
+        summary: `Created role "${roleName}" (Tier ${d.hierarchy || '—'})`,
+        details: { roleId, roleName, hierarchy: d.hierarchy, permissions: d.permissions || [] }
+      }];
+    }
+
+    case 'updateRole': {
+      const roleId = d.roleId || (prev && prev.roleId) || '';
+      const roleName = d.roleName || (prev && prev.roleName) || roleId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Roles',
+        action: 'ROLE_UPDATED',
+        actionLabel: 'Updated Role',
+        severity: 'info',
+        targetType: 'Role',
+        targetId: roleId,
+        targetName: roleName,
+        summary: `Updated role "${roleName}" configuration`,
+        details: { roleId, roleName, hierarchy: d.hierarchy }
+      }];
+    }
+
+    case 'updateRolePermissions': {
+      const roleId = d.roleId || '';
+      const roleName = (prev && prev.roleName) || roleId;
+      const perms = Array.isArray(d.permissions) ? d.permissions : [];
+      const scopeSuffix = d.dataScope ? ` · Scope: ${d.dataScope === 'team' ? 'Assigned Team Only' : 'Company-Wide'}` : '';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Roles',
+        action: 'ROLE_PERMISSIONS_UPDATED',
+        actionLabel: 'Updated Permissions',
+        severity: 'warning',
+        targetType: 'Role',
+        targetId: roleId,
+        targetName: roleName,
+        summary: `Updated permissions for role "${roleName}" (${perms.length} active modules)${scopeSuffix}`,
+        details: { roleId, roleName, previousPermissions: (prev && prev.permissions) || [], newPermissions: perms, dataScope: d.dataScope || (prev && prev.dataScope) || 'all' }
+      }];
+    }
+
+    case 'deleteRole': {
+      const roleId = d.roleId || '';
+      const roleName = (prev && prev.roleName) || roleId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Roles',
+        action: 'ROLE_DELETED',
+        actionLabel: 'Deleted Role',
+        severity: 'danger',
+        targetType: 'Role',
+        targetId: roleId,
+        targetName: roleName,
+        summary: `Deleted role "${roleName}" (${roleId})`,
+        details: { roleId, roleName }
+      }];
+    }
+
+    case 'addBranch': {
+      const created = (result && result.data) || d || {};
+      const branchId = created.branchId || d.branchId || '';
+      const branchName = created.branchName || d.branchName || branchId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Branches',
+        action: 'BRANCH_CREATED',
+        actionLabel: 'Created Branch',
+        severity: 'success',
+        targetType: 'Branch',
+        targetId: branchId,
+        targetName: branchName,
+        summary: `Created branch "${branchName}"${created.branchCode || d.branchCode ? ` (${created.branchCode || d.branchCode})` : ''}`,
+        details: { branchId, branchName, branchCode: created.branchCode || d.branchCode || '' }
+      }];
+    }
+
+    case 'updateBranchStatus': {
+      const branchId = d.branchId || '';
+      const branchName = (prev && prev.branchName) || branchId;
+      const isDeact = String(d.status || '').toLowerCase() !== 'active';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Branches',
+        action: 'BRANCH_STATUS_UPDATED',
+        actionLabel: isDeact ? 'Deactivated Branch' : 'Activated Branch',
+        severity: isDeact ? 'warning' : 'success',
+        targetType: 'Branch',
+        targetId: branchId,
+        targetName: branchName,
+        summary: `${isDeact ? 'Deactivated' : 'Activated'} branch "${branchName}" (${branchId})`,
+        details: { branchId, branchName, previousStatus: prev && prev.status, newStatus: d.status }
+      }];
+    }
+
+    case 'deleteBranch': {
+      const branchId = d.branchId || '';
+      const branchName = (prev && prev.branchName) || branchId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Branches',
+        action: 'BRANCH_DELETED',
+        actionLabel: 'Deleted Branch',
+        severity: 'danger',
+        targetType: 'Branch',
+        targetId: branchId,
+        targetName: branchName,
+        summary: `Deleted branch "${branchName}" (${branchId})`,
+        details: { branchId, branchName }
+      }];
+    }
+
+    case 'addAsset': {
+      const created = (result && result.data) || d || {};
+      const assetId = created.assetId || d.assetId || '';
+      const assetName = created.name || d.name || assetId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: 'ASSET_ADDED',
+        actionLabel: 'Added Asset',
+        severity: 'success',
+        targetType: 'Asset',
+        targetId: assetId,
+        targetName: assetName,
+        summary: `Added asset "${assetName}" (${assetId})${d.category ? ` in ${d.category}` : ''}`,
+        details: { assetId, name: assetName, category: d.category || '', serialNumber: d.serialNumber || '' }
+      }];
+    }
+
+    case 'updateAsset': {
+      const assetId = d.assetId || '';
+      const assetName = d.name || (prev && prev.name) || assetId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: 'ASSET_UPDATED',
+        actionLabel: 'Updated Asset',
+        severity: 'info',
+        targetType: 'Asset',
+        targetId: assetId,
+        targetName: assetName,
+        summary: `Updated asset "${assetName}" (${assetId})`,
+        details: { assetId, name: assetName, status: d.status || (prev && prev.status) || '' }
+      }];
+    }
+
+    case 'deleteAsset': {
+      const assetId = d.assetId || '';
+      const assetName = (prev && prev.name) || assetId;
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: 'ASSET_DELETED',
+        actionLabel: 'Deleted Asset',
+        severity: 'danger',
+        targetType: 'Asset',
+        targetId: assetId,
+        targetName: assetName,
+        summary: `Deleted asset "${assetName}" (${assetId})`,
+        details: { assetId, name: assetName, serialNumber: (prev && prev.serialNumber) || '' }
+      }];
+    }
+
+    case 'assignAsset': {
+      const assetId = d.assetId || '';
+      const assetName = d.assetName || (prev && prev.name) || assetId;
+      const empId = d.employeeId || '';
+      const empName = d.employeeName || resolveEmployeeLabel(empId, empId);
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: 'ASSET_ASSIGNED',
+        actionLabel: 'Assigned Asset',
+        severity: 'success',
+        targetType: 'Asset',
+        targetId: assetId,
+        targetName: assetName,
+        summary: `Assigned asset "${assetName}" (${assetId}) to ${empName}${empId ? ` (${empId})` : ''}`,
+        details: { assignmentId: d.assignmentId || '', assetId, assetName, employeeId: empId, employeeName: empName, assignedDate: d.assignedDate || '' }
+      }];
+    }
+
+    case 'returnAsset': {
+      const assetId = d.assetId || (prev && prev.assetId) || '';
+      const assetName = (prev && prev.assetName) || assetId;
+      const empName = (prev && prev.employeeName) || resolveEmployeeLabel(prev && prev.employeeId, '');
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: 'ASSET_RETURNED',
+        actionLabel: 'Returned Asset',
+        severity: 'warning',
+        targetType: 'Asset',
+        targetId: assetId,
+        targetName: assetName,
+        summary: `Marked asset "${assetName}" (${assetId}) as returned${empName ? ` from ${empName}` : ''}`,
+        details: { assignmentId: d.assignmentId || '', assetId, assetName, employeeName: empName, returnDate: d.returnDate || '' }
+      }];
+    }
+
+    case 'addAssetCategory':
+    case 'updateAssetCategory':
+    case 'deleteAssetCategory': {
+      const catId = d.categoryId || (result && result.data && result.data.categoryId) || '';
+      const catName = d.name || (prev && prev.name) || catId;
+      const verb = action === 'addAssetCategory' ? 'Created' : (action === 'deleteAssetCategory' ? 'Deleted' : 'Updated');
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Assets',
+        action: action === 'addAssetCategory' ? 'ASSET_CATEGORY_CREATED' : (action === 'deleteAssetCategory' ? 'ASSET_CATEGORY_DELETED' : 'ASSET_CATEGORY_UPDATED'),
+        actionLabel: `${verb} Asset Category`,
+        severity: action === 'deleteAssetCategory' ? 'danger' : (action === 'addAssetCategory' ? 'success' : 'info'),
+        targetType: 'Asset Category',
+        targetId: catId,
+        targetName: catName,
+        summary: `${verb} asset category "${catName}"`,
+        details: { categoryId: catId, name: catName }
+      }];
+    }
+
+    case 'updateLeave': {
+      const reqId = d.requestId || d.leaveId || '';
+      const empName = (prev && (prev.employeeName || prev.name)) || resolveEmployeeLabel(prev && prev.empId, reqId);
+      const status = String(d.status || '').toLowerCase();
+      const isApproved = status === 'approved';
+      const isRejected = status === 'rejected';
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Leaves',
+        action: isApproved ? 'LEAVE_APPROVED' : (isRejected ? 'LEAVE_REJECTED' : 'LEAVE_UPDATED'),
+        actionLabel: isApproved ? 'Approved Leave' : (isRejected ? 'Rejected Leave' : 'Updated Leave'),
+        severity: isApproved ? 'success' : (isRejected ? 'warning' : 'info'),
+        targetType: 'Leave Request',
+        targetId: reqId,
+        targetName: empName,
+        summary: `${isApproved ? 'Approved' : (isRejected ? 'Rejected' : 'Updated')} leave request (${reqId}) for ${empName}${d.notes ? ` · Note: "${d.notes}"` : ''}`,
+        details: { requestId: reqId, employeeName: empName, leaveDate: (prev && prev.date) || '', status: d.status, notes: d.notes || '' }
+      }];
+    }
+
+    case 'updateSettings': {
+      const changedKeys = Object.keys(d || {}).filter(k => !['callerId', 'callerRole', 'token'].includes(k));
+      return [{
+        ...base,
+        logId: generateAuditLogId(),
+        module: 'Settings',
+        action: 'SETTINGS_UPDATED',
+        actionLabel: 'Updated Settings',
+        severity: 'warning',
+        targetType: 'Settings',
+        targetId: 'SYSTEM_SETTINGS',
+        targetName: 'Company Settings',
+        summary: `Updated company/system settings${changedKeys.length ? ` (${changedKeys.slice(0, 4).join(', ')})` : ''}`,
+        details: { changedKeys }
+      }];
+    }
+
+    default:
+      return [];
+  }
+}
+
+function sendRemoteAuditLogAsync(entry) {
+  try {
+    const session = (typeof getSession === 'function') ? getSession() : null;
+    const token = (session && session.userToken) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
+    if (!token || String(token).startsWith('demo-token-')) return;
+    if (!API_URL || API_URL === 'YOUR_GOOGLE_APPS_SCRIPT_URL' || API_URL.startsWith('YOUR_')) return;
+
+    const directUrl = getActiveDirectUrl();
+    const useDirectOverride = (typeof localStorage !== 'undefined' && localStorage.getItem('techy_backend_mode') === 'direct' && directUrl);
+    const targetUrl = useDirectOverride ? directUrl : API_URL;
+
+    fetch(targetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'logAuditEvent',
+        token,
+        data: entry,
+        ...entry
+      })
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+function recordAuditForMutation(action, enrichedData, result, prevSnapshot, shouldSyncRemote) {
+  if (!AUDITABLE_ACTIONS.has(action)) return;
+  try {
+    const events = buildAuditEventsForAction(action, enrichedData, result, prevSnapshot);
+    events.forEach(ev => {
+      const saved = saveLocalAuditLog(ev);
+      if (shouldSyncRemote && saved) {
+        sendRemoteAuditLogAsync(saved);
+      }
+    });
+  } catch (e) {
+    console.warn('[AuditTrail] Error recording audit event:', e);
+  }
+}
+
+function recordManualAuditEvent(eventPartial) {
+  const actor = getCurrentAuditActor({});
+  const entry = saveLocalAuditLog({
+    logId: generateAuditLogId(),
+    timestamp: new Date().toISOString(),
+    actorId: actor.actorId,
+    actorName: actor.actorName,
+    actorRole: actor.actorRole,
+    ...eventPartial
+  });
+  if (entry) sendRemoteAuditLogAsync(entry);
+  return entry;
+}
+
+async function getAuditLogs(filters = {}) {
+  return apiCall('getAuditLogs', filters || {});
+}
+
+async function logAuditEvent(entry) {
+  const saved = saveLocalAuditLog(entry);
+  sendRemoteAuditLogAsync(saved);
+  return { success: true, data: saved };
+}
+
+// ─────────────────────────────────────────────────────────────
 // Super Admin Dynamic Backend Configuration
 // ─────────────────────────────────────────────────────────────
 function getBackendConfigEndpoint() {
@@ -2763,6 +4128,19 @@ async function saveBackendConfigRemote(rawUrlOrId, label = '', force = false) {
       // Clear static override when running on server.py proxy so proxy controls routing
       localStorage.removeItem('techy_backend_mode');
       localStorage.removeItem('techy_custom_backend_url');
+      if (json && json.success) {
+        recordManualAuditEvent({
+          module: 'Backend',
+          action: 'BACKEND_UPDATED',
+          actionLabel: 'Switched Backend',
+          severity: 'warning',
+          targetType: 'Backend',
+          targetId: norm.deploymentId || 'BACKEND_API',
+          targetName: label || 'Google Apps Script Deployment',
+          summary: `Switched backend API deployment to "${label || norm.deploymentId || 'Custom URL'}"`,
+          details: { label: label || '', deploymentId: norm.deploymentId || '', url: norm.url }
+        });
+      }
       return json;
     }
     if (res.status === 400 || res.status === 403) {
@@ -2809,6 +4187,18 @@ async function saveBackendConfigRemote(rawUrlOrId, label = '', force = false) {
     localStorage.setItem('techy_backend_label', label || 'Custom Apps Script Deployment');
     localStorage.setItem('techy_backend_updated_at', nowIso);
 
+    recordManualAuditEvent({
+      module: 'Backend',
+      action: 'BACKEND_UPDATED',
+      actionLabel: 'Switched Backend',
+      severity: 'warning',
+      targetType: 'Backend',
+      targetId: norm.deploymentId || 'BACKEND_API',
+      targetName: label || 'Google Apps Script Deployment',
+      summary: `Switched backend API deployment to "${label || norm.deploymentId || 'Custom URL'}"`,
+      details: { label: label || '', deploymentId: norm.deploymentId || '', url: norm.url }
+    });
+
     return {
       success: true,
       message: 'Backend switched successfully! Active API updated to new deployment.',
@@ -2829,6 +4219,19 @@ async function resetBackendConfigRemote() {
       const json = await res.json();
       localStorage.removeItem('techy_backend_mode');
       localStorage.removeItem('techy_custom_backend_url');
+      if (json && json.success) {
+        recordManualAuditEvent({
+          module: 'Backend',
+          action: 'BACKEND_UPDATED',
+          actionLabel: 'Reset Backend',
+          severity: 'warning',
+          targetType: 'Backend',
+          targetId: 'BACKEND_API',
+          targetName: 'Default Built-in Backend',
+          summary: 'Restored backend API deployment to default built-in configuration',
+          details: { action: 'reset' }
+        });
+      }
       return json;
     }
     if (res.status === 403) {
@@ -2855,6 +4258,18 @@ async function resetBackendConfigRemote() {
   localStorage.removeItem('techy_custom_backend_url');
   localStorage.setItem('techy_backend_label', 'Default Built-in Backend');
   localStorage.setItem('techy_backend_updated_at', nowIso);
+
+  recordManualAuditEvent({
+    module: 'Backend',
+    action: 'BACKEND_UPDATED',
+    actionLabel: 'Reset Backend',
+    severity: 'warning',
+    targetType: 'Backend',
+    targetId: 'BACKEND_API',
+    targetName: 'Default Built-in Backend',
+    summary: 'Restored backend API deployment to default built-in configuration',
+    details: { action: 'reset' }
+  });
 
   return {
     success: true,

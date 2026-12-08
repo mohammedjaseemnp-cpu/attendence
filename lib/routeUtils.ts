@@ -12,20 +12,24 @@ export type AdminPageKey =
   | 'leaves'
   | 'profile'
   | 'users'
+  | 'teams'
   | 'roles'
   | 'branches'
   | 'assets'
   | 'tasks'
+  | 'audit-trail'
   | 'backend'
   | 'ratios'
   | 'settings';
 
 const MANAGEMENT_PAGES: ReadonlySet<string> = new Set([
   'users',
+  'teams',
   'roles',
   'branches',
   'assets',
   'tasks',
+  'audit-trail',
   'backend',
 ]);
 
@@ -140,6 +144,8 @@ export function getAdminPageKeyFromPath(pathname: string): AdminPageKey {
     case 'employees':
     case 'departments':
       return 'users';
+    case 'teams':
+      return 'teams';
     case 'roles':
       return 'roles';
     case 'branches':
@@ -148,6 +154,9 @@ export function getAdminPageKeyFromPath(pathname: string): AdminPageKey {
       return 'assets';
     case 'tasks':
       return 'tasks';
+    case 'audit-trail':
+    case 'audit':
+      return 'audit-trail';
     case 'backend':
       return 'backend';
     case 'ratios':
@@ -175,16 +184,20 @@ export function getAdminPageTitle(pathname: string, search: string = ''): string
       return 'Personal Profile';
     case 'users':
       return 'User Management';
+    case 'teams':
+      return 'Team Management';
     case 'roles':
       return 'Role Management';
     case 'branches':
       return 'Branch Management';
     case 'assets':
-      return '📦 Asset Management';
+      return 'Asset Management';
     case 'tasks':
-      return '🎯 Employee Task Management & Tracking';
+      return 'Employee Task Management & Tracking';
+    case 'audit-trail':
+      return 'Audit Trail & Activity Logs';
     case 'backend':
-      return '🔌 Backend API Configuration';
+      return 'Backend API Configuration';
     case 'ratios':
       return 'Attendance Ratio Analytics';
     case 'settings':
