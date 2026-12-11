@@ -838,13 +838,34 @@ async function apiCall(action, data = {}) {
 
   // Client-Side RBAC Guard for System Configuration Actions
   if (['updateRolePermissions', 'createRole', 'updateRole', 'deleteRole'].includes(action)) {
-    const isSuperAdmin = (callerId === 'EMP001') || (callerRole === 'superadmin');
+    const isSuperAdmin = (callerId === 'EMP001') || (cleanRoleId(callerRole) === 'superadmin');
     if (!isSuperAdmin) {
       const perms = (typeof getCurrentUserPermissions === 'function') ? getCurrentUserPermissions() : [];
-      if (!perms.includes('system_configuration')) {
+      const hasSysConfig = perms.includes('system_configuration');
+      let isCalendarOnlyDelegation = false;
+
+      if (!hasSysConfig && action === 'updateRolePermissions' && data.dataScope === undefined) {
+        const callerClean = cleanRoleId(callerRole);
+        const callerTier = getRoleTier(callerRole);
+        const targetTier = getRoleTier(data.roleId);
+        const isAdminDelegator = (callerClean === 'admin' || callerTier === 2) && perms.includes('calendar_management');
+        if (isAdminDelegator && targetTier > callerTier) {
+          try {
+            const cachedRoles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
+            const targetRoleDef = cachedRoles.find(r => cleanRoleId(r.roleId) === cleanRoleId(data.roleId));
+            if (targetRoleDef && Array.isArray(targetRoleDef.permissions) && Array.isArray(data.permissions)) {
+              const prevWithoutCal = targetRoleDef.permissions.filter(p => p !== 'calendar_management').sort().join(',');
+              const nextWithoutCal = data.permissions.filter(p => p !== 'calendar_management').sort().join(',');
+              isCalendarOnlyDelegation = (prevWithoutCal === nextWithoutCal);
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!hasSysConfig && !isCalendarOnlyDelegation) {
         return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to manage roles or permissions.' };
       }
-      if (action === 'updateRolePermissions') {
+      if (action === 'updateRolePermissions' && !isCalendarOnlyDelegation) {
         for (const p of (data.permissions || [])) {
           if (!perms.includes(p)) {
             return { success: false, message: `Permission ceiling violation: You cannot grant "${p}" because your own role does not have this permission.` };
@@ -2053,22 +2074,35 @@ function handleLocalDemoCall(action, data) {
 
       const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
 
+      const targetRoleObj = roles.find(x => x.roleId === data.roleId);
       if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => r.roleId === callerRole);
+        const callerRoleDef = roles.find(r => cleanRoleId(r.roleId) === cleanRoleId(callerRole));
         const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
-        if (!callerPerms.includes('system_configuration')) {
+        const hasSysConfig = callerPerms.includes('system_configuration');
+        const isAdminDelegator = (cleanRoleId(callerRole) === 'admin' || callerTier === 2) && callerPerms.includes('calendar_management');
+        let isCalendarOnlyDelegation = false;
+
+        if (!hasSysConfig && isAdminDelegator && data.dataScope === undefined && targetRoleObj && Array.isArray(targetRoleObj.permissions) && Array.isArray(data.permissions)) {
+          const prevWithoutCal = targetRoleObj.permissions.filter(p => p !== 'calendar_management').sort().join(',');
+          const nextWithoutCal = data.permissions.filter(p => p !== 'calendar_management').sort().join(',');
+          isCalendarOnlyDelegation = (prevWithoutCal === nextWithoutCal);
+        }
+
+        if (!hasSysConfig && !isCalendarOnlyDelegation) {
           return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to modify permissions.' };
         }
 
         // Ceiling rule: Caller cannot grant permissions they do not have themselves
-        for (const p of (data.permissions || [])) {
-          if (!callerPerms.includes(p)) {
-            return { success: false, message: `Permission ceiling violation: You cannot grant "${p}" because your own role does not have this permission.` };
+        if (!isCalendarOnlyDelegation) {
+          for (const p of (data.permissions || [])) {
+            if (!callerPerms.includes(p)) {
+              return { success: false, message: `Permission ceiling violation: You cannot grant "${p}" because your own role does not have this permission.` };
+            }
           }
         }
       }
 
-      const r = roles.find(x => x.roleId === data.roleId);
+      const r = targetRoleObj;
       if (r) {
         r.permissions = data.permissions;
         if (data.dataScope !== undefined) {
@@ -2728,6 +2762,9 @@ function handleLocalDemoCall(action, data) {
       return { success: true, data: cfg, message: 'Weekly off schedule saved.' };
     }
 
+    case 'logout':
+      return { success: true, data: null, message: 'Logged out successfully.' };
+
     default:
       return { success: false, message: 'Action not supported: ' + action };
   }
@@ -3135,9 +3172,6 @@ async function getRoles() {
 }
 
 async function updateRolePermissions(roleId, permissions, dataScope) {
-  if (typeof syncRolePermissionsToLocal === 'function') {
-    syncRolePermissionsToLocal(roleId, permissions, dataScope);
-  }
   const payload = { roleId, permissions };
   if (dataScope !== undefined) payload.dataScope = dataScope;
   const res = await apiCall('updateRolePermissions', payload);
@@ -4662,6 +4696,25 @@ async function getCalendarEvents(year, month) {
 async function saveCalendarEvent(payload) {
   const res = await apiCall('saveCalendarEvent', payload);
   if (res && res.success) {
+    try {
+      const record = (res.data && res.data.date) ? res.data : {
+        id: 'CAL_' + String(payload.date || '').replace(/-/g, '_'),
+        date: String(payload.date || '').slice(0, 10),
+        type: String(payload.type || 'holiday').toLowerCase(),
+        title: String(payload.title || '').trim(),
+        notes: String(payload.notes || '').trim(),
+        updatedAt: new Date().toISOString()
+      };
+      if (record.date) {
+        const existing = getCachedCalendarEvents().filter(e => String(e.date || '').slice(0, 10) !== String(record.date).slice(0, 10));
+        existing.push(record);
+        existing.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        localStorage.setItem('techy_calendar_events', JSON.stringify(existing));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { events: existing } }));
+        }
+      }
+    } catch (_) {}
     if (typeof recordManualAuditEvent === 'function') {
       recordManualAuditEvent({
         module: 'Calendar',
@@ -4682,6 +4735,22 @@ async function saveCalendarEvent(payload) {
 async function saveCalendarBatch(payload) {
   const res = await apiCall('saveCalendarBatch', payload);
   if (res && res.success) {
+    try {
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        const byDate = {};
+        getCachedCalendarEvents().forEach(ev => {
+          if (ev && ev.date) byDate[String(ev.date).slice(0, 10)] = ev;
+        });
+        res.data.forEach(ev => {
+          if (ev && ev.date) byDate[String(ev.date).slice(0, 10)] = ev;
+        });
+        const merged = Object.values(byDate).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        localStorage.setItem('techy_calendar_events', JSON.stringify(merged));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { events: merged } }));
+        }
+      }
+    } catch (_) {}
     if (typeof recordManualAuditEvent === 'function') {
       recordManualAuditEvent({
         module: 'Calendar',
@@ -4705,6 +4774,16 @@ async function deleteCalendarEvent(dateOrId) {
     : { id: dateOrId };
   const res = await apiCall('deleteCalendarEvent', payload);
   if (res && res.success) {
+    try {
+      const target = String(dateOrId || '').trim();
+      const filtered = getCachedCalendarEvents().filter(e =>
+        String(e.date || '').slice(0, 10) !== target && String(e.id || '') !== target
+      );
+      localStorage.setItem('techy_calendar_events', JSON.stringify(filtered));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { events: filtered } }));
+      }
+    } catch (_) {}
     if (typeof recordManualAuditEvent === 'function') {
       recordManualAuditEvent({
         module: 'Calendar',
@@ -4734,6 +4813,9 @@ async function saveCalendarConfig(payload) {
   const res = await apiCall('saveCalendarConfig', payload);
   if (res && res.success && res.data) {
     localStorage.setItem('techy_calendar_config', JSON.stringify(res.data));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { config: res.data } }));
+    }
   }
   return res;
 }

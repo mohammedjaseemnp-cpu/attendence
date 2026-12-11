@@ -1,0 +1,6 @@
+{
+  "/api/backend-config/route": "app/api/backend-config/route.js",
+  "/page": "app/page.js",
+  "/admin/dashboard/page": "app/admin/dashboard/page.js",
+  "/admin/calendar/page": "app/admin/calendar/page.js"
+}

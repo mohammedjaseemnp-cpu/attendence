@@ -126,7 +126,7 @@ function doPost(e) {
       'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset'
     ];
     if (assetMgmtActions.indexOf(action) !== -1) {
-      var assetCallerScope = resolveTeamScopeServer(authPayload);
+      var assetCallerScope = resolveTeamScopeServer(auth);
       if (assetCallerScope.isScoped || (!isAdmin && !callerHasPerm('asset_management'))) {
         return jsonResponse(false, null, 'Forbidden: Company-wide Asset Management privileges required.');
       }
@@ -522,6 +522,9 @@ function setupSheets() {
   ];
   createSheetIfMissing(ss, 'LeaveRequests', leaveHeaders);
 
+  // ── CompanyCalendar ──
+  createSheetIfMissing(ss, 'CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+
   // ── Settings ──
   var settingsHeaders = ['key', 'value'];
   var settingsSheet = createSheetIfMissing(ss, 'Settings', settingsHeaders);
@@ -552,6 +555,19 @@ function setupSheets() {
     settingsSheet.appendRow(['officeRadiusMeters', '0']);
     settingsSheet.appendRow(['geofenceMode', 'flag']);
     settingsSheet.appendRow(['maxJumpSpeedKmh', '150']);
+    settingsSheet.appendRow(['calendarWeekendDays', '[0,6]']);
+  } else if (settingsSheet && settingsSheet.getLastRow() > 1) {
+    var existingSettings = settingsSheet.getDataRange().getValues();
+    var hasCalWeekend = false;
+    for (var sIdx = 1; sIdx < existingSettings.length; sIdx++) {
+      if (String(existingSettings[sIdx][0]) === 'calendarWeekendDays') {
+        hasCalWeekend = true;
+        break;
+      }
+    }
+    if (!hasCalWeekend) {
+      settingsSheet.appendRow(['calendarWeekendDays', '[0,6]']);
+    }
   }
 
   // Seed default Super Admin if Employees sheet is empty
@@ -570,7 +586,8 @@ function setupSheets() {
       '',                              // profilePhotoUrl
       'Main Campus - Calicut',         // branch
       'onsite',                        // workMode
-      true                             // allowMultipleLogin
+      true,                            // allowMultipleLogin
+      ''                               // leaderId
     ]);
   }
 
@@ -1205,7 +1222,17 @@ function handleGetProfile(data) {
 
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i].id || '').trim() === empId) {
-      return jsonResponse(true, stripPassword(rows[i]), 'Profile retrieved.');
+      var prof = stripPassword(rows[i]);
+      if (prof.leaderId) {
+        var lidUpper = String(prof.leaderId).trim().toUpperCase();
+        for (var j = 0; j < rows.length; j++) {
+          if (String(rows[j].id || '').trim().toUpperCase() === lidUpper) {
+            prof.leaderName = rows[j].name || prof.leaderId;
+            break;
+          }
+        }
+      }
+      return jsonResponse(true, prof, 'Profile retrieved.');
     }
   }
 
@@ -1897,7 +1924,8 @@ function handleGetDashboardStats(data) {
     return true;
   }).length;
 
-  var absent = totalEmployees - presentCount - lateCount - onLeave;
+  var todayCalInfo = getCompanyDayStatusServer(today);
+  var absent = todayCalInfo.isWorkingDay ? (totalEmployees - presentCount - lateCount - onLeave) : 0;
   if (absent < 0) absent = 0;
 
   var stats = {
@@ -1907,7 +1935,9 @@ function handleGetDashboardStats(data) {
     absent: absent,
     onLeave: onLeave,
     todayRecords: todayRecords,
-    isTeamScoped: scope.isScoped
+    isTeamScoped: scope.isScoped,
+    isWorkingDay: todayCalInfo.isWorkingDay,
+    todayCalendarEvent: todayCalInfo.event
   };
 
   return jsonResponse(true, stats, 'Dashboard stats retrieved.');
@@ -2112,17 +2142,18 @@ function handleUpdateSettings(data) {
   keys = keys.filter(function (k) { return ignoreKeys.indexOf(k) === -1; });
 
   keys.forEach(function (key) {
+    var safeVal = sanitizeSheetCell(data[key]);
     var found = false;
     for (var r = 1; r < allData.length; r++) {
       if (allData[r][0] === key) {
-        sheet.getRange(r + 1, 2).setValue(data[key]); // 1-based row
+        sheet.getRange(r + 1, 2).setValue(safeVal); // 1-based row
         found = true;
         break;
       }
     }
     // If the key doesn't exist yet, append it
     if (!found) {
-      sheet.appendRow([key, data[key]]);
+      sheet.appendRow(sanitizeSheetRow([key, data[key]]));
     }
   });
 
@@ -2398,10 +2429,9 @@ function calculateTotalHours(startTime, endTime) {
 }
 
 /**
- * Count working days in a given month, accounting for CompanyCalendar
- * marked holidays (excluded) and working-day overrides (included).
+ * Read CompanyCalendar event map + configured weekly off days from the target spreadsheet.
  */
-function countWorkingDays(year, month) {
+function getCompanyCalendarLookupServer() {
   var weekendDays = [0, 6];
   try {
     var settingsObj = getSettingsObject();
@@ -2413,15 +2443,55 @@ function countWorkingDays(year, month) {
 
   var calMap = {};
   try {
-    var calSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CompanyCalendar');
+    var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    var calSheet = ss.getSheetByName('CompanyCalendar');
     if (calSheet && calSheet.getLastRow() > 1) {
       var calRows = sheetDataToObjects(calSheet);
       calRows.forEach(function (ev) {
         var dStr = normalizeDateString(ev.date);
-        if (dStr) calMap[dStr] = String(ev.type || '').toLowerCase();
+        if (dStr) {
+          calMap[dStr] = {
+            id: String(ev.id || ''),
+            date: dStr,
+            type: String(ev.type || '').toLowerCase(),
+            title: String(ev.title || ''),
+            notes: String(ev.notes || '')
+          };
+        }
       });
     }
   } catch (e) {}
+
+  return { weekendDays: weekendDays, calMap: calMap };
+}
+
+/**
+ * Determine if a given YYYY-MM-DD date is a required company working day.
+ */
+function getCompanyDayStatusServer(dateStr) {
+  var norm = normalizeDateString(dateStr);
+  var lookup = getCompanyCalendarLookupServer();
+  var ev = lookup.calMap[norm] || null;
+  if (ev) {
+    if (ev.type === 'holiday') return { isWorkingDay: false, event: ev };
+    if (ev.type === 'working' || ev.type === 'half_day') return { isWorkingDay: true, event: ev };
+  }
+  var parts = String(norm).split('-').map(Number);
+  if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+    var dow = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+    return { isWorkingDay: lookup.weekendDays.indexOf(dow) === -1, event: ev };
+  }
+  return { isWorkingDay: true, event: ev };
+}
+
+/**
+ * Count working days in a given month, accounting for CompanyCalendar
+ * marked holidays (excluded) and working-day overrides (included).
+ */
+function countWorkingDays(year, month) {
+  var lookup = getCompanyCalendarLookupServer();
+  var weekendDays = lookup.weekendDays;
+  var calMap = lookup.calMap;
 
   var count = 0;
   var daysInMonth = new Date(year, month, 0).getDate(); // month is 1-based here
@@ -2429,7 +2499,8 @@ function countWorkingDays(year, month) {
   for (var d = 1; d <= daysInMonth; d++) {
     var dPad = String(d).length < 2 ? '0' + d : String(d);
     var dateStr = year + '-' + moPad + '-' + dPad;
-    var markType = calMap[dateStr];
+    var mark = calMap[dateStr];
+    var markType = mark ? mark.type : '';
     if (markType === 'holiday') continue;
     if (markType === 'working' || markType === 'half_day') {
       count++;
@@ -2871,35 +2942,6 @@ function handleUpdateRolePermissions(data) {
   var callerRole = callerAuth.role || data.callerRole || '';
   var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
 
-  if (callerRole && !callerIsSuperAdmin) {
-    var callerTier = getRoleTier(callerRole);
-    var targetTier = getRoleTier(data.roleId);
-    if (callerTier && targetTier <= callerTier) {
-      return jsonResponse(false, null, 'Hierarchy violation: You cannot modify permissions for roles at or above your level.');
-    }
-
-    var sheetRoles = getSheet('Roles');
-    var callerRow = findRowIndex(sheetRoles, 1, callerRole);
-    if (callerRow !== -1) {
-      var rHeaders = sheetRoles.getRange(1, 1, 1, sheetRoles.getLastColumn()).getValues()[0];
-      var rPermCol = rHeaders.indexOf('permissions') + 1;
-      var rawPerms = sheetRoles.getRange(callerRow, rPermCol).getValue();
-      try {
-        var callerPerms = JSON.parse(rawPerms);
-        if (Array.isArray(callerPerms)) {
-          if (callerPerms.indexOf('system_configuration') === -1) {
-            return jsonResponse(false, null, 'Access Denied: Your role does not have System Configuration permission.');
-          }
-          for (var i = 0; i < data.permissions.length; i++) {
-            if (callerPerms.indexOf(data.permissions[i]) === -1) {
-              return jsonResponse(false, null, 'Permission ceiling violation: You cannot grant "' + data.permissions[i] + '" because your own role does not have this permission.');
-            }
-          }
-        }
-      } catch (e) {}
-    }
-  }
-
   var sheet = getSheet('Roles');
   ensureRoleColumns(sheet);
   var rowIdx = findRowIndex(sheet, 1, data.roleId); // col 1 = roleId
@@ -2910,6 +2952,52 @@ function handleUpdateRolePermissions(data) {
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var permCol = headers.indexOf('permissions') + 1;
   var scopeCol = headers.indexOf('dataScope') + 1;
+
+  if (callerRole && !callerIsSuperAdmin) {
+    var callerTier = getRoleTier(callerRole);
+    var targetTier = getRoleTier(data.roleId);
+    if (callerTier && targetTier <= callerTier) {
+      return jsonResponse(false, null, 'Hierarchy violation: You cannot modify permissions for roles at or above your level.');
+    }
+
+    var callerRow = findRowIndex(sheet, 1, callerRole);
+    if (callerRow !== -1) {
+      var rawPerms = sheet.getRange(callerRow, permCol).getValue();
+      try {
+        var callerPerms = JSON.parse(rawPerms);
+        if (Array.isArray(callerPerms)) {
+          var hasSysConfig = callerPerms.indexOf('system_configuration') !== -1;
+          var callerClean = String(callerRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+          var isAdminDelegator = (callerClean === 'admin' || callerTier === 2) && callerPerms.indexOf('calendar_management') !== -1;
+
+          // Check whether the only change is toggling calendar_management (allowed for Admin delegators)
+          var isCalendarOnlyToggle = false;
+          if (!hasSysConfig && isAdminDelegator && data.dataScope === undefined) {
+            var existingTargetPerms = [];
+            try {
+              var parsedTarget = JSON.parse(sheet.getRange(rowIdx, permCol).getValue());
+              if (Array.isArray(parsedTarget)) existingTargetPerms = parsedTarget;
+            } catch (te) {}
+            var prevWithoutCal = existingTargetPerms.filter(function (p) { return p !== 'calendar_management'; }).sort().join(',');
+            var nextWithoutCal = data.permissions.filter(function (p) { return p !== 'calendar_management'; }).sort().join(',');
+            isCalendarOnlyToggle = (prevWithoutCal === nextWithoutCal);
+          }
+
+          if (!hasSysConfig && !isCalendarOnlyToggle) {
+            return jsonResponse(false, null, 'Access Denied: Your role does not have System Configuration permission.');
+          }
+          if (!isCalendarOnlyToggle) {
+            for (var i = 0; i < data.permissions.length; i++) {
+              if (callerPerms.indexOf(data.permissions[i]) === -1) {
+                return jsonResponse(false, null, 'Permission ceiling violation: You cannot grant "' + data.permissions[i] + '" because your own role does not have this permission.');
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
   sheet.getRange(rowIdx, permCol).setValue(JSON.stringify(data.permissions));
 
   var resolvedScope = data.dataScope !== undefined
@@ -3372,7 +3460,7 @@ function handleGetTasks(data) {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
   var allTasks = sheetDataToObjects(sheet);
@@ -3509,9 +3597,14 @@ function handleCreateTask(data) {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt', 'adminReply'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
+  var actualHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (actualHeaders.indexOf('adminReply') === -1) {
+    sheet.getRange(1, actualHeaders.length + 1).setValue('adminReply').setFontWeight('bold');
+    actualHeaders.push('adminReply');
+  }
 
   // Determine next sequential TSK number
   var existingTasks = sheetDataToObjects(sheet);
@@ -3541,22 +3634,25 @@ function handleCreateTask(data) {
       ? data.department
       : (targetEmp.department || 'General');
 
-    var newRow = [
-      taskId,
-      data.title,
-      data.description || '',
-      empId,
-      userId,
-      dept,
-      priority,
-      dueDate,
-      'pending',
-      0,
-      '',
-      now,
-      now,
-      ''
-    ];
+    var taskRecord = {
+      taskId: taskId,
+      title: data.title,
+      description: data.description || '',
+      assignedTo: empId,
+      assignedBy: userId,
+      department: dept,
+      priority: priority,
+      dueDate: dueDate,
+      status: 'pending',
+      progress: 0,
+      completionNotes: '',
+      adminReply: '',
+      createdAt: now,
+      updatedAt: now
+    };
+    var newRow = actualHeaders.map(function (h) {
+      return taskRecord[h] !== undefined ? taskRecord[h] : '';
+    });
     sheet.appendRow(sanitizeSheetRow(newRow));
 
     createdTasks.push({
@@ -3573,6 +3669,7 @@ function handleCreateTask(data) {
       status: 'pending',
       progress: 0,
       completionNotes: '',
+      adminReply: '',
       createdAt: now,
       updatedAt: now
     });
@@ -3935,7 +4032,7 @@ function upsertCalendarEventRow(sheet, record) {
       break;
     }
   }
-  var row = [
+  var row = sanitizeSheetRow([
     record.id,
     record.date,
     record.type,
@@ -3944,7 +4041,7 @@ function upsertCalendarEventRow(sheet, record) {
     record.updatedBy,
     record.updatedByRole,
     record.updatedAt
-  ];
+  ]);
   if (existingRowIdx > 0) {
     sheet.getRange(existingRowIdx, 1, 1, row.length).setValues([row]);
   } else {

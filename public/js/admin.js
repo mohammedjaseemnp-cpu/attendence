@@ -2675,7 +2675,7 @@ async function initSettingsPage() {
     const isSuperAdmin = (session.userId === 'EMP001') || (session.userRole || '').toLowerCase() === 'superadmin';
     const renameNoticeEl = document.getElementById('superAdminRenameNotice');
     if (renameNoticeEl && isSuperAdmin) {
-      renameNoticeEl.innerHTML = `<span style="display:inline-flex;align-items:center;color:#7C3AED;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 16) : ''}</span> <span>You are the Super Administrator with master privileges to edit any member names in <strong><a href="users.html" style="color:#7C3AED; text-decoration:underline;">User Management</a></strong>.</span>`;
+      renameNoticeEl.innerHTML = `<span style="display:inline-flex;align-items:center;color:#7C3AED;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 16) : ''}</span> <span>You are the Super Administrator with master privileges to edit any member names in <strong><a href="/admin/users" style="color:#7C3AED; text-decoration:underline;">User Management</a></strong>.</span>`;
     }
   }
 
@@ -3945,7 +3945,7 @@ async function initRolesManagementPage() {
           <p style="color: #6B7280; font-size: 0.85rem; margin-bottom: 1.75rem;">
             Please contact your Super Administrator to request permission.
           </p>
-          <a href="dashboard.html" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px;">
+          <a href="/admin/dashboard" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px;">
             Return to Dashboard
           </a>
         </div>

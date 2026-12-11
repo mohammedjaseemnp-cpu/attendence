@@ -1214,16 +1214,62 @@ async function initProfilePage() {
     const profNameEl = document.getElementById('profName');
     const profEmailEl = document.getElementById('profEmail');
     const profDeptEl = document.getElementById('profDept') || document.getElementById('profDeptBadge');
+    const profRoleBadgeEl = document.getElementById('profRoleBadge');
     const profIdEl = document.getElementById('profId');
+    const profDesignationEl = document.getElementById('profDesignation');
+    const profReportingToEl = document.getElementById('profReportingTo');
+    const profBranchEl = document.getElementById('profBranch');
+    const profEmpTypeEl = document.getElementById('profEmploymentType');
+    const profWorkModeEl = document.getElementById('profWorkMode');
+    const profStatusEl = document.getElementById('profStatus');
     const profPhoneEl = document.getElementById('profPhone');
     const profJoiningEl = document.getElementById('profJoining');
 
+    const rawRole = String(profile.role || session.userRole || 'trainee').trim();
+    const formattedRole = rawRole.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const rawWorkMode = String(profile.workMode || 'onsite').toLowerCase();
+    const workModeLabels = {
+      onsite: 'On-Site',
+      remote: 'Remote',
+      hybrid: 'Hybrid',
+      intern: 'Intern / Trainee'
+    };
+    const formattedWorkMode = workModeLabels[rawWorkMode] || (rawWorkMode.charAt(0).toUpperCase() + rawWorkMode.slice(1));
+    const empTypeLabel = rawWorkMode === 'intern' || rawRole.toLowerCase().includes('trainee') || rawRole.toLowerCase().includes('student')
+      ? 'Trainee / Intern'
+      : 'Full-Time';
+
+    let reportingLeaderLabel = 'Direct / Academy Admin';
+    if (profile.leaderName) {
+      reportingLeaderLabel = profile.leaderName;
+    } else if (profile.leaderId) {
+      try {
+        const cachedEmps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+        const leaderMatch = cachedEmps.find(e => String(e.id || '').trim().toUpperCase() === String(profile.leaderId).trim().toUpperCase());
+        reportingLeaderLabel = leaderMatch ? `${leaderMatch.name} (${leaderMatch.id})` : profile.leaderId;
+      } catch (_) {
+        reportingLeaderLabel = profile.leaderId;
+      }
+    }
+
+    const isAccountActive = String(profile.status || 'active').toLowerCase() === 'active';
+
     if (profNameEl) profNameEl.textContent = profile.name || session.userName;
     if (profEmailEl) profEmailEl.textContent = profile.email || session.userEmail;
-    if (profDeptEl) profDeptEl.textContent = profile.department || session.userDept || 'Intern';
+    if (profDeptEl) profDeptEl.textContent = profile.department || session.userDept || 'General';
+    if (profRoleBadgeEl) profRoleBadgeEl.textContent = formattedRole;
     if (profIdEl) profIdEl.textContent = profile.id || session.userId;
-    if (profPhoneEl) profPhoneEl.textContent = profile.phone || '-';
-    if (profJoiningEl) profJoiningEl.textContent = formatDate(profile.joiningDate) || '-';
+    if (profDesignationEl) profDesignationEl.textContent = profile.designation || formattedRole;
+    if (profReportingToEl) profReportingToEl.textContent = reportingLeaderLabel;
+    if (profBranchEl) profBranchEl.textContent = profile.branch || 'Main Campus';
+    if (profEmpTypeEl) profEmpTypeEl.textContent = profile.employmentType || empTypeLabel;
+    if (profWorkModeEl) profWorkModeEl.textContent = formattedWorkMode;
+    if (profStatusEl) {
+      profStatusEl.textContent = isAccountActive ? 'Active' : 'Inactive';
+      profStatusEl.style.color = isAccountActive ? '#059669' : '#DC2626';
+    }
+    if (profPhoneEl) profPhoneEl.textContent = profile.phone || '—';
+    if (profJoiningEl) profJoiningEl.textContent = formatDate(profile.joiningDate) || '—';
 
     // Initials avatar
     const avatar = document.getElementById('profileAvatar');

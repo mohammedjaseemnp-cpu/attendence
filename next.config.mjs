@@ -1,6 +1,6 @@
 /** @type {(phase: string) => import('next').NextConfig} */
 const nextConfig = (phase) => ({
-  distDir: phase === 'phase-development-server' ? '.next/cache-dev' : '.next',
+  distDir: phase === 'phase-development-server' ? '.next-dev' : '.next',
   output: 'standalone',
   reactStrictMode: false,
   allowedDevOrigins: [
