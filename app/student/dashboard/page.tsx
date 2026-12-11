@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { MapPin } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
+import UpcomingCalendarCard from '@/components/UpcomingCalendarCard';
 
 const STUDENT_SCRIPTS = [
   '/js/device-lock.js',
@@ -235,6 +236,8 @@ export default function StudentDashboardPage() {
               </div>
             </div>
           </div>
+
+          <UpcomingCalendarCard portal="student" />
 
           <div className="card">
             <div className="card-header">

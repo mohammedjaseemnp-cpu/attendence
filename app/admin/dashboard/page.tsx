@@ -12,6 +12,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import ScriptRunner from '@/components/ScriptRunner';
+import UpcomingCalendarCard from '@/components/UpcomingCalendarCard';
 
 const ADMIN_DASHBOARD_SCRIPTS = [
   '/js/device-lock.js',
@@ -388,6 +389,8 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           </div>
+
+          <UpcomingCalendarCard portal="admin" />
 
           <div className="card" style={{ marginBottom: '1.5rem', borderLeft: '4px solid #D97706' }}>
             <div className="card-header">

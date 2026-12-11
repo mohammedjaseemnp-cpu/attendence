@@ -345,6 +345,7 @@ function getCurrentUserPermissions() {
       'dashboard',
       'user_management',
       'team_management',
+      'calendar_management',
       'attendance_logs',
       'attendance_ratios',
       'leave_applications',
@@ -361,9 +362,9 @@ function getCurrentUserPermissions() {
   // Lookup in localStorage techy_roles
   try {
     const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-    const cleanRole = (session.userRole || '').toLowerCase().replace(/[\s_-]/g, '');
+    const cleanRole = (session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
     const found = roles.find(r => {
-      const rId = (r.roleId || '').toLowerCase().replace(/[\s_-]/g, '');
+      const rId = (r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
       return rId === cleanRole ||
              (cleanRole === 'student' && rId === 'trainee') ||
              (cleanRole === 'trainee' && rId === 'student') ||
@@ -375,6 +376,9 @@ function getCurrentUserPermissions() {
       if (!perms.includes('task_management')) perms.push('task_management');
       if ((cleanRole === 'admin' || cleanRole === 'administrator') && !perms.includes('audit_trail')) {
         perms.push('audit_trail');
+      }
+      if ((cleanRole === 'admin' || cleanRole === 'administrator') && !perms.includes('calendar_management')) {
+        perms.push('calendar_management');
       }
       if ((cleanRole === 'admin' || cleanRole === 'administrator' || perms.includes('user_management')) && !perms.includes('team_management')) {
         perms.push('team_management');
@@ -395,8 +399,8 @@ function getCurrentUserPermissions() {
   // Default permissions if not found in cache - fallback by hierarchy tier
   const tier = (typeof getHierarchyForRole === 'function') ? getHierarchyForRole(session.userRole) : 8;
   const tierPerms = {
-    1: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'],
-    2: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
+    1: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'],
+    2: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
     3: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
     4: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
     5: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'],
@@ -410,7 +414,7 @@ function getCurrentUserPermissions() {
   }
 
   const defaultRolePerms = {
-    admin: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
+    admin: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'],
     teamhead: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'],
     teammanager: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'],
     branchhead: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'],
@@ -429,10 +433,48 @@ function hasPermission(moduleKey) {
   return perms.includes(moduleKey);
 }
 
+function canManageCalendar() {
+  const session = getSession();
+  if (!session) return false;
+  const cleanRole = String(session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const tier = typeof getHierarchyForRole === 'function' ? getHierarchyForRole(session.userRole) : 99;
+  if (
+    String(session.userId || '').trim().toUpperCase() === 'EMP001' ||
+    cleanRole === 'superadmin' ||
+    cleanRole === 'admin' ||
+    cleanRole === 'administrator' ||
+    tier <= 2
+  ) {
+    return true;
+  }
+  return hasPermission('calendar_management');
+}
+
+function canDelegateCalendarAccess() {
+  const session = getSession();
+  if (!session) return false;
+  const cleanRole = String(session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const tier = typeof getHierarchyForRole === 'function' ? getHierarchyForRole(session.userRole) : 99;
+  return (
+    String(session.userId || '').trim().toUpperCase() === 'EMP001' ||
+    cleanRole === 'superadmin' ||
+    cleanRole === 'admin' ||
+    cleanRole === 'administrator' ||
+    tier <= 2
+  );
+}
+
 function canAccessPage(pageName) {
-  // Main Menu personal modules (Dashboard, Attendance, Leaves, Profile/Settings)
-  // are accessible to all authenticated users for managing their own personal records.
-  if (pageName === 'dashboard' || pageName === 'attendance' || pageName === 'leaves' || pageName === 'settings' || pageName === 'profile') {
+  // Main Menu personal & company-wide modules (Dashboard, Attendance, Calendar, Leaves, Profile/Settings)
+  // are accessible to all authenticated users.
+  if (
+    pageName === 'dashboard' ||
+    pageName === 'attendance' ||
+    pageName === 'calendar' ||
+    pageName === 'leaves' ||
+    pageName === 'settings' ||
+    pageName === 'profile'
+  ) {
     return true;
   }
   const moduleKey = PAGE_MODULE_MAP[pageName];
@@ -512,4 +554,6 @@ if (typeof window !== 'undefined') {
   window.isTeamScopedUser = isTeamScopedUser;
   window.getScopedEmployeeIdsForUser = getScopedEmployeeIdsForUser;
   window.renderTeamScopeBanner = renderTeamScopeBanner;
+  window.canManageCalendar = canManageCalendar;
+  window.canDelegateCalendarAccess = canDelegateCalendarAccess;
 }

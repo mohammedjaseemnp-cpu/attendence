@@ -163,8 +163,21 @@ export default function AdminUsersPage() {
           padding: '1rem',
         }}
       >
-        <div className="card" style={{ width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto' }}>
-          <div className="asset-modal-header" style={{ paddingBottom: '0.75rem', borderBottom: '1px solid #EDE9FE' }}>
+        <div
+          className="card modal-inner-scroll-card"
+          style={{
+            width: '100%',
+            maxWidth: '560px',
+            maxHeight: '90vh',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            className="asset-modal-header"
+            style={{ paddingBottom: '0.75rem', borderBottom: '1px solid #EDE9FE', flexShrink: 0 }}
+          >
             <div className="asset-modal-icon-box" aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="10" cy="8" r="4" />
@@ -191,7 +204,7 @@ export default function AdminUsersPage() {
               &times;
             </button>
           </div>
-          <div className="card-body">
+          <div className="card-body modal-inner-scroll-body">
             <form
               onSubmit={(e) => {
                 e.preventDefault();

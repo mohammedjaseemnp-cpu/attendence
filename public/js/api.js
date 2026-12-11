@@ -488,8 +488,8 @@ function initDemoDB() {
     }));
 
     const defaultRoles = [
-      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
-      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
+      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
+      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
       { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Supervises department heads and operational teams' },
       { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, dataScope: 'all', permissions: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'], description: 'Manages team assignments, schedules, and leaves' },
       { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, dataScope: 'all', permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'], description: 'Oversees campus branch operations' },
@@ -512,8 +512,8 @@ function initDemoDB() {
   // Ensure roles and branches exist even if initialized before
   if (!localStorage.getItem('techy_roles')) {
     const defaultRoles = [
-      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
-      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
+      { roleId: 'superadmin', roleName: 'Super Admin', hierarchy: 1, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration'], description: 'Master administrator with full permissions' },
+      { roleId: 'admin', roleName: 'Admin', hierarchy: 2, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings'], description: 'Platform admin managing users, logs, and settings' },
       { roleId: 'teamhead', roleName: 'Team Head', hierarchy: 3, dataScope: 'all', permissions: ['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management'], description: 'Supervises department heads and operational teams' },
       { roleId: 'teammanager', roleName: 'Team Manager', hierarchy: 4, dataScope: 'all', permissions: ['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management'], description: 'Manages team assignments, schedules, and leaves' },
       { roleId: 'branchhead', roleName: 'Branch Head', hierarchy: 5, dataScope: 'all', permissions: ['dashboard', 'attendance_logs', 'leave_applications', 'branches_classes', 'task_management'], description: 'Oversees campus branch operations' },
@@ -522,6 +522,61 @@ function initDemoDB() {
       { roleId: 'trainee', roleName: 'Trainee', hierarchy: 8, dataScope: 'all', permissions: ['dashboard', 'task_management'], description: 'Standard student / trainee with personal dashboard' }
     ];
     localStorage.setItem('techy_roles', JSON.stringify(defaultRoles));
+  }
+
+  // Ensure Company Calendar storage exists with sensible initial entries
+  if (!localStorage.getItem('techy_calendar_config')) {
+    localStorage.setItem('techy_calendar_config', JSON.stringify({
+      defaultWeekendDays: [0, 6],
+      updatedBy: 'System',
+      updatedAt: new Date().toISOString()
+    }));
+  }
+  if (!localStorage.getItem('techy_calendar_events')) {
+    const now = new Date();
+    const yr = now.getFullYear();
+    const mo = String(now.getMonth() + 1).padStart(2, '0');
+    const nextMoDate = new Date(yr, now.getMonth() + 1, 1);
+    const nextYr = nextMoDate.getFullYear();
+    const nextMo = String(nextMoDate.getMonth() + 1).padStart(2, '0');
+    // Pick a Saturday in the current month for a sample Working Day override
+    let sampleSatDay = 12;
+    for (let d = 10; d <= 20; d++) {
+      if (new Date(yr, now.getMonth(), d).getDay() === 6) { sampleSatDay = d; break; }
+    }
+    const sampleEvents = [
+      {
+        id: `CAL_${yr}_${mo}_25`,
+        date: `${yr}-${mo}-25`,
+        type: 'holiday',
+        title: 'Company Holiday',
+        notes: 'All offices and campuses closed. Excluded from attendance absence counts.',
+        updatedBy: 'Super Admin',
+        updatedByRole: 'superadmin',
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: `CAL_${yr}_${mo}_${String(sampleSatDay).padStart(2, '0')}`,
+        date: `${yr}-${mo}-${String(sampleSatDay).padStart(2, '0')}`,
+        type: 'working',
+        title: 'Special Working Saturday',
+        notes: 'Project review & sprint showcase day — standard office hours apply.',
+        updatedBy: 'Super Admin',
+        updatedByRole: 'superadmin',
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: `CAL_${nextYr}_${nextMo}_01`,
+        date: `${nextYr}-${nextMo}-01`,
+        type: 'event',
+        title: 'Monthly All-Hands Townhall',
+        notes: 'Academy roadmap & team milestones briefing at 10:30 AM.',
+        updatedBy: 'Admin',
+        updatedByRole: 'admin',
+        updatedAt: new Date().toISOString()
+      }
+    ];
+    localStorage.setItem('techy_calendar_events', JSON.stringify(sampleEvents));
   }
   if (!localStorage.getItem('techy_branches')) {
     const defaultBranches = [
@@ -706,7 +761,8 @@ initDemoDB();
 const _READ_CACHE_ACTIONS = new Set([
   'getEmployees', 'getRoles', 'getBranches', 'getSettings',
   'getAssetCategories', 'getAssets', 'getAssetAssignments',
-  'getTasks', 'getDashboardStats', 'getAllLeaves'
+  'getTasks', 'getDashboardStats', 'getAllLeaves',
+  'getCalendarEvents', 'getCalendarConfig'
 ]);
 const _READ_CACHE_TTL_MS = 8000;
 const _readResponseCache = new Map();
@@ -743,7 +799,11 @@ function invalidateApiReadCache(action = '') {
     updateAsset: ['getAssets'],
     deleteAsset: ['getAssets'],
     assignAsset: ['getAssets', 'getAssetAssignments'],
-    returnAsset: ['getAssets', 'getAssetAssignments']
+    returnAsset: ['getAssets', 'getAssetAssignments'],
+    saveCalendarEvent: ['getCalendarEvents', 'getAttendanceRatios', 'getDashboardStats'],
+    saveCalendarBatch: ['getCalendarEvents', 'getAttendanceRatios', 'getDashboardStats'],
+    deleteCalendarEvent: ['getCalendarEvents', 'getAttendanceRatios', 'getDashboardStats'],
+    saveCalendarConfig: ['getCalendarConfig', 'getCalendarEvents', 'getAttendanceRatios']
   };
   const keys = map[action];
   if (!keys) {
@@ -1560,27 +1620,45 @@ function handleLocalDemoCall(action, data) {
 
     case 'getAttendanceRatios': {
       const scope = resolveCallerTeamScope(data, employees);
+      const nowD = new Date();
+      const targetYear = parseInt(data.year, 10) || nowD.getFullYear();
+      const targetMonth = parseInt(data.month, 10) || (nowD.getMonth() + 1);
+      const calMetrics = getCalendarWorkingDayMetrics(targetYear, targetMonth);
+      const workingDays = calMetrics.totalWorkingDays || 22;
+      const leavesAll = JSON.parse(localStorage.getItem('techy_leaves') || '[]');
+
       const activeEmps = employees.filter(e =>
         e.status !== 'inactive' &&
         (!scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase()))
       );
       const ratios = activeEmps.map(emp => {
-        const empAtt = attendance.filter(a => a.empId === emp.id);
+        const empAtt = attendance.filter(a => {
+          if (a.empId !== emp.id || !a.date) return false;
+          const parts = String(a.date).split('-');
+          return parts.length >= 2 && parseInt(parts[0], 10) === targetYear && parseInt(parts[1], 10) === targetMonth;
+        });
+        const empLeaves = leavesAll.filter(l => {
+          if (l.empId !== emp.id || String(l.status || '').toLowerCase() !== 'approved' || !l.date) return false;
+          const parts = String(l.date).split('-');
+          return parts.length >= 2 && parseInt(parts[0], 10) === targetYear && parseInt(parts[1], 10) === targetMonth;
+        }).length;
         const present = empAtt.filter(a => (a.status || '').toLowerCase() === 'present').length;
         const late = empAtt.filter(a => (a.status || '').toLowerCase() === 'late').length;
-        const workingDays = 22;
         const total = present + late;
-        const ratio = Math.min(100, Math.round((total / workingDays) * 100));
+        const absent = Math.max(0, workingDays - total - empLeaves);
+        const ratio = workingDays > 0 ? Math.min(100, Math.round(((total + empLeaves) / workingDays) * 100)) : 0;
 
         return {
           empId: emp.id,
           name: emp.name,
           department: emp.department,
           workingDays: workingDays,
+          holidays: calMetrics.holidayCount,
           present: present,
           late: late,
-          leaves: 0,
-          ratio: ratio || 88
+          absent: absent,
+          leaves: empLeaves,
+          ratio: ratio
         };
       });
       return { success: true, data: ratios };
@@ -2482,6 +2560,172 @@ function handleLocalDemoCall(action, data) {
     case 'logAuditEvent': {
       const entry = saveLocalAuditLog(data);
       return { success: true, data: entry };
+    }
+
+    case 'getCalendarEvents': {
+      let events = [];
+      try {
+        events = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]');
+      } catch (_) { events = []; }
+      if (data && data.year) {
+        const yr = String(data.year);
+        const mo = data.month ? String(data.month).padStart(2, '0') : '';
+        events = events.filter(ev => {
+          const d = String(ev.date || '');
+          if (mo) return d.startsWith(`${yr}-${mo}-`);
+          return d.startsWith(`${yr}-`);
+        });
+      }
+      events.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      return { success: true, data: events };
+    }
+
+    case 'saveCalendarEvent': {
+      if (typeof canManageCalendar === 'function' && !canManageCalendar()) {
+        return { success: false, message: 'Forbidden: Your role does not have permission to edit the Company Calendar.' };
+      }
+      const dateStr = String(data.date || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return { success: false, message: 'Please provide a valid date (YYYY-MM-DD).' };
+      }
+      const validTypes = ['holiday', 'working', 'half_day', 'event'];
+      const type = validTypes.includes(String(data.type || '').toLowerCase()) ? String(data.type).toLowerCase() : 'holiday';
+      const title = String(data.title || '').trim() || (
+        type === 'holiday' ? 'Company Holiday' :
+        type === 'working' ? 'Special Working Day' :
+        type === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
+      );
+      const notes = String(data.notes || '').trim();
+      let events = [];
+      try { events = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]'); } catch (_) { events = []; }
+      const id = `CAL_${dateStr.replace(/-/g, '_')}`;
+      const session = (typeof getSession === 'function') ? getSession() : null;
+      const record = {
+        id,
+        date: dateStr,
+        type,
+        title,
+        notes,
+        updatedBy: data.updatedBy || (session && session.userName) || 'Admin',
+        updatedByRole: data.callerRole || (session && session.userRole) || 'admin',
+        updatedAt: new Date().toISOString()
+      };
+      const idx = events.findIndex(e => String(e.date || '').slice(0, 10) === dateStr);
+      if (idx !== -1) events[idx] = record;
+      else events.push(record);
+      events.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      localStorage.setItem('techy_calendar_events', JSON.stringify(events));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { date: dateStr, record } }));
+      }
+      return { success: true, data: record, message: `Marked ${dateStr} as ${title}.` };
+    }
+
+    case 'saveCalendarBatch': {
+      if (typeof canManageCalendar === 'function' && !canManageCalendar()) {
+        return { success: false, message: 'Forbidden: Your role does not have permission to edit the Company Calendar.' };
+      }
+      const startStr = String(data.startDate || '').trim().slice(0, 10);
+      const endStr = String(data.endDate || startStr).trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
+        return { success: false, message: 'Please provide valid start and end dates.' };
+      }
+      const startD = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      if (endD < startD) {
+        return { success: false, message: 'End date must be on or after the start date.' };
+      }
+      const diffDays = Math.round((endD - startD) / 86400000) + 1;
+      if (diffDays > 31) {
+        return { success: false, message: 'You can mark up to 31 consecutive days at once.' };
+      }
+      const validTypes = ['holiday', 'working', 'half_day', 'event'];
+      const type = validTypes.includes(String(data.type || '').toLowerCase()) ? String(data.type).toLowerCase() : 'holiday';
+      const title = String(data.title || '').trim() || (
+        type === 'holiday' ? 'Company Holiday' :
+        type === 'working' ? 'Special Working Day' :
+        type === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
+      );
+      const notes = String(data.notes || '').trim();
+      const session = (typeof getSession === 'function') ? getSession() : null;
+      let events = [];
+      try { events = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]'); } catch (_) { events = []; }
+
+      const saved = [];
+      for (let i = 0; i < diffDays; i++) {
+        const cur = new Date(startD.getTime());
+        cur.setDate(startD.getDate() + i);
+        const curStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+        const record = {
+          id: `CAL_${curStr.replace(/-/g, '_')}`,
+          date: curStr,
+          type,
+          title,
+          notes,
+          updatedBy: data.updatedBy || (session && session.userName) || 'Admin',
+          updatedByRole: data.callerRole || (session && session.userRole) || 'admin',
+          updatedAt: new Date().toISOString()
+        };
+        const idx = events.findIndex(e => String(e.date || '').slice(0, 10) === curStr);
+        if (idx !== -1) events[idx] = record;
+        else events.push(record);
+        saved.push(record);
+      }
+      events.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      localStorage.setItem('techy_calendar_events', JSON.stringify(events));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { count: saved.length } }));
+      }
+      return { success: true, data: saved, message: `Updated ${saved.length} calendar day${saved.length === 1 ? '' : 's'}.` };
+    }
+
+    case 'deleteCalendarEvent': {
+      if (typeof canManageCalendar === 'function' && !canManageCalendar()) {
+        return { success: false, message: 'Forbidden: Your role does not have permission to edit the Company Calendar.' };
+      }
+      const targetDate = String(data.date || '').trim().slice(0, 10);
+      const targetId = String(data.id || '').trim();
+      let events = [];
+      try { events = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]'); } catch (_) { events = []; }
+      const next = events.filter(e => {
+        if (targetDate && String(e.date || '').slice(0, 10) === targetDate) return false;
+        if (targetId && e.id === targetId) return false;
+        return true;
+      });
+      localStorage.setItem('techy_calendar_events', JSON.stringify(next));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { deleted: targetDate || targetId } }));
+      }
+      return { success: true, message: 'Calendar day reset to default schedule.' };
+    }
+
+    case 'getCalendarConfig': {
+      let cfg = { defaultWeekendDays: [0, 6] };
+      try {
+        const stored = JSON.parse(localStorage.getItem('techy_calendar_config') || 'null');
+        if (stored && Array.isArray(stored.defaultWeekendDays)) cfg = stored;
+      } catch (_) {}
+      return { success: true, data: cfg };
+    }
+
+    case 'saveCalendarConfig': {
+      if (typeof canManageCalendar === 'function' && !canManageCalendar()) {
+        return { success: false, message: 'Forbidden: Your role does not have permission to update calendar settings.' };
+      }
+      const days = Array.isArray(data.defaultWeekendDays)
+        ? data.defaultWeekendDays.map(n => parseInt(n, 10)).filter(n => !isNaN(n) && n >= 0 && n <= 6)
+        : [0, 6];
+      const session = (typeof getSession === 'function') ? getSession() : null;
+      const cfg = {
+        defaultWeekendDays: [...new Set(days)],
+        updatedBy: (session && session.userName) || 'Admin',
+        updatedAt: new Date().toISOString()
+      };
+      localStorage.setItem('techy_calendar_config', JSON.stringify(cfg));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('techy_calendar_updated', { detail: { config: cfg } }));
+      }
+      return { success: true, data: cfg, message: 'Weekly off schedule saved.' };
     }
 
     default:
@@ -4277,3 +4521,235 @@ async function resetBackendConfigRemote() {
     data: { activeUrl: DEFAULT_APPS_SCRIPT_URL, isCustom: false }
   };
 }
+
+// ─────────────────────────────────────────────────────────────
+// Company Calendar API Wrappers & Synchronous Schedule Helpers
+// ─────────────────────────────────────────────────────────────
+
+function getCachedCalendarEvents() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function getCachedCalendarConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('techy_calendar_config') || 'null');
+    if (raw && Array.isArray(raw.defaultWeekendDays)) return raw;
+  } catch (_) {}
+  return { defaultWeekendDays: [0, 6] };
+}
+
+function getCalendarDayMap(eventsOverride) {
+  const list = Array.isArray(eventsOverride) ? eventsOverride : getCachedCalendarEvents();
+  const map = {};
+  list.forEach(ev => {
+    if (ev && ev.date) {
+      map[String(ev.date).slice(0, 10)] = ev;
+    }
+  });
+  return map;
+}
+
+/**
+ * Determine whether a YYYY-MM-DD date is a required company working day.
+ * - Marked 'holiday' => NOT a working day (excluded from absences)
+ * - Marked 'working' or 'half_day' => IS a working day (even on a weekend!)
+ * - Marked 'event' => follows default weekday/weekend rule
+ * - Unmarked => working day if day-of-week is not in defaultWeekendDays
+ */
+function isCompanyWorkingDay(dateStr, dayMapOverride, configOverride) {
+  const clean = String(dateStr || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return true;
+  const map = dayMapOverride || getCalendarDayMap();
+  const mark = map[clean];
+  if (mark) {
+    const t = String(mark.type || '').toLowerCase();
+    if (t === 'holiday') return false;
+    if (t === 'working' || t === 'half_day') return true;
+  }
+  const cfg = configOverride || getCachedCalendarConfig();
+  const weekendDays = Array.isArray(cfg.defaultWeekendDays) ? cfg.defaultWeekendDays : [0, 6];
+  const parts = clean.split('-').map(Number);
+  const dow = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+  return !weekendDays.includes(dow);
+}
+
+/**
+ * Compute working-day & holiday counts for a given year and 1-based month.
+ * Optionally pass `upToDate` (Date) to also compute elapsed working days strictly before today (or <= today).
+ */
+function getCalendarWorkingDayMetrics(year, month, upToDate, inclusiveUpTo = false) {
+  const map = getCalendarDayMap();
+  const cfg = getCachedCalendarConfig();
+  const daysInMonth = new Date(year, month, 0).getDate();
+  let totalWorkingDays = 0;
+  let elapsedWorkingDays = 0;
+  let holidayCount = 0;
+  let workingOverrideCount = 0;
+  let halfDayCount = 0;
+  let eventCount = 0;
+  const weekendDays = Array.isArray(cfg.defaultWeekendDays) ? cfg.defaultWeekendDays : [0, 6];
+
+  const cutoff = upToDate ? new Date(upToDate.getFullYear(), upToDate.getMonth(), upToDate.getDate()) : null;
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateObj = new Date(year, month - 1, d);
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const mark = map[dateStr];
+    const isDefaultWeekend = weekendDays.includes(dateObj.getDay());
+
+    if (mark) {
+      if (mark.type === 'holiday') holidayCount++;
+      else if (mark.type === 'half_day') halfDayCount++;
+      else if (mark.type === 'event') eventCount++;
+      else if (mark.type === 'working' && isDefaultWeekend) workingOverrideCount++;
+    }
+
+    const isWorking = isCompanyWorkingDay(dateStr, map, cfg);
+    if (isWorking) {
+      totalWorkingDays++;
+      if (cutoff) {
+        const isElapsed = inclusiveUpTo ? dateObj <= cutoff : dateObj < cutoff;
+        if (isElapsed) elapsedWorkingDays++;
+      }
+    }
+  }
+
+  return {
+    totalWorkingDays,
+    elapsedWorkingDays,
+    holidayCount,
+    workingOverrideCount,
+    halfDayCount,
+    eventCount,
+    dayMap: map,
+    config: cfg
+  };
+}
+
+function getUpcomingCalendarEvents(limit = 6) {
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const events = getCachedCalendarEvents();
+  return events
+    .filter(ev => ev && ev.date && String(ev.date).slice(0, 10) >= todayStr)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .slice(0, limit);
+}
+
+async function getCalendarEvents(year, month) {
+  const res = await apiCall('getCalendarEvents', { year, month });
+  if (res && res.success && Array.isArray(res.data)) {
+    if (!year && !month) {
+      localStorage.setItem('techy_calendar_events', JSON.stringify(res.data));
+    } else {
+      // Merge fetched month/year entries into local cache so synchronous helpers stay fresh
+      const existing = getCachedCalendarEvents();
+      const byDate = {};
+      existing.forEach(ev => { if (ev && ev.date) byDate[String(ev.date).slice(0, 10)] = ev; });
+      res.data.forEach(ev => { if (ev && ev.date) byDate[String(ev.date).slice(0, 10)] = ev; });
+      const merged = Object.values(byDate).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      localStorage.setItem('techy_calendar_events', JSON.stringify(merged));
+    }
+  }
+  return res;
+}
+
+async function saveCalendarEvent(payload) {
+  const res = await apiCall('saveCalendarEvent', payload);
+  if (res && res.success) {
+    if (typeof recordManualAuditEvent === 'function') {
+      recordManualAuditEvent({
+        module: 'Calendar',
+        action: 'CALENDAR_UPDATED',
+        actionLabel: 'Marked Calendar Day',
+        severity: 'info',
+        targetType: 'Calendar',
+        targetId: payload.date || 'CAL',
+        targetName: payload.title || payload.type || 'Calendar Day',
+        summary: `Marked ${payload.date} as ${payload.type} (${payload.title || ''})`,
+        details: { date: payload.date, type: payload.type, title: payload.title }
+      });
+    }
+  }
+  return res;
+}
+
+async function saveCalendarBatch(payload) {
+  const res = await apiCall('saveCalendarBatch', payload);
+  if (res && res.success) {
+    if (typeof recordManualAuditEvent === 'function') {
+      recordManualAuditEvent({
+        module: 'Calendar',
+        action: 'CALENDAR_UPDATED',
+        actionLabel: 'Marked Calendar Range',
+        severity: 'info',
+        targetType: 'Calendar',
+        targetId: `${payload.startDate}_to_${payload.endDate}`,
+        targetName: payload.title || payload.type || 'Calendar Range',
+        summary: `Marked ${payload.startDate} to ${payload.endDate} as ${payload.type} (${payload.title || ''})`,
+        details: { startDate: payload.startDate, endDate: payload.endDate, type: payload.type, title: payload.title }
+      });
+    }
+  }
+  return res;
+}
+
+async function deleteCalendarEvent(dateOrId) {
+  const payload = /^\d{4}-\d{2}-\d{2}$/.test(String(dateOrId || ''))
+    ? { date: dateOrId }
+    : { id: dateOrId };
+  const res = await apiCall('deleteCalendarEvent', payload);
+  if (res && res.success) {
+    if (typeof recordManualAuditEvent === 'function') {
+      recordManualAuditEvent({
+        module: 'Calendar',
+        action: 'CALENDAR_CLEARED',
+        actionLabel: 'Reset Calendar Day',
+        severity: 'info',
+        targetType: 'Calendar',
+        targetId: String(dateOrId || ''),
+        targetName: String(dateOrId || ''),
+        summary: `Reset calendar day ${dateOrId} back to default schedule`,
+        details: payload
+      });
+    }
+  }
+  return res;
+}
+
+async function getCalendarConfig() {
+  const res = await apiCall('getCalendarConfig');
+  if (res && res.success && res.data) {
+    localStorage.setItem('techy_calendar_config', JSON.stringify(res.data));
+  }
+  return res;
+}
+
+async function saveCalendarConfig(payload) {
+  const res = await apiCall('saveCalendarConfig', payload);
+  if (res && res.success && res.data) {
+    localStorage.setItem('techy_calendar_config', JSON.stringify(res.data));
+  }
+  return res;
+}
+
+if (typeof window !== 'undefined') {
+  window.getCachedCalendarEvents = getCachedCalendarEvents;
+  window.getCachedCalendarConfig = getCachedCalendarConfig;
+  window.getCalendarDayMap = getCalendarDayMap;
+  window.isCompanyWorkingDay = isCompanyWorkingDay;
+  window.getCalendarWorkingDayMetrics = getCalendarWorkingDayMetrics;
+  window.getUpcomingCalendarEvents = getUpcomingCalendarEvents;
+  window.getCalendarEvents = getCalendarEvents;
+  window.saveCalendarEvent = saveCalendarEvent;
+  window.saveCalendarBatch = saveCalendarBatch;
+  window.deleteCalendarEvent = deleteCalendarEvent;
+  window.getCalendarConfig = getCalendarConfig;
+  window.saveCalendarConfig = saveCalendarConfig;
+}
+

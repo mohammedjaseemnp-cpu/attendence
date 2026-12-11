@@ -508,12 +508,13 @@ export default function StudentTasksPage() {
           </div>
 
       <div className="modal-overlay" id="studentTaskModal" style={{ display: 'none' }}>
-        <div className="modal-content">
-          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+        <div className="modal-content modal-inner-scroll-card">
+          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
             <Rocket size={20} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
             Update Task Progress &amp; Deliverables
           </h2>
 
+          <div className="modal-inner-scroll-body">
           <div
             style={{
               background: '#F9FAFB',
@@ -633,8 +634,9 @@ export default function StudentTasksPage() {
               placeholder="Write what you accomplished today, links to your work, or any blockers..."
             ></textarea>
           </div>
+          </div>
 
-          <div className="modal-actions">
+          <div className="modal-actions" style={{ flexShrink: 0 }}>
             <button type="button" className="btn btn-secondary" onClick={() => (window as any).closeStudentTaskModal?.()}>
               Cancel
             </button>

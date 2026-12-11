@@ -17,6 +17,7 @@ import StudentLayout from '@/components/StudentLayout';
 import LoginPage from '@/app/page';
 import AdminDashboardPage from '@/app/admin/dashboard/page';
 import AdminAttendancePage from '@/app/admin/attendance/page';
+import AdminCalendarPage from '@/app/admin/calendar/page';
 import AdminLeavesPage from '@/app/admin/leaves/page';
 import AdminProfilePage from '@/app/admin/profile/page';
 import AdminUsersPage from '@/app/admin/users/page';
@@ -32,6 +33,7 @@ import AdminSettingsPage from '@/app/admin/settings/page';
 
 import StudentDashboardPage from '@/app/student/dashboard/page';
 import StudentAttendancePage from '@/app/student/attendance/page';
+import StudentCalendarPage from '@/app/student/calendar/page';
 import StudentTasksPage from '@/app/student/tasks/page';
 import StudentLeavePage from '@/app/student/leave/page';
 import StudentProfilePage from '@/app/student/profile/page';
@@ -155,6 +157,7 @@ export default function AppRouter() {
           <Route index element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="dashboard" element={<AdminDashboardPage />} />
           <Route path="attendance" element={<AdminAttendancePage />} />
+          <Route path="calendar" element={<AdminCalendarPage />} />
           <Route path="leaves" element={<AdminLeavesPage />} />
           <Route path="profile" element={<AdminProfilePage />} />
           <Route path="users" element={<AdminUsersPage />} />
@@ -176,6 +179,7 @@ export default function AppRouter() {
           <Route index element={<Navigate to="/student/dashboard" replace />} />
           <Route path="dashboard" element={<StudentDashboardPage />} />
           <Route path="attendance" element={<StudentAttendancePage />} />
+          <Route path="calendar" element={<StudentCalendarPage />} />
           <Route path="tasks" element={<StudentTasksPage />} />
           <Route path="leave" element={<StudentLeavePage />} />
           <Route path="profile" element={<StudentProfilePage />} />

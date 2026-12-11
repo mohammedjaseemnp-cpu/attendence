@@ -140,6 +140,11 @@ function doPost(e) {
       return jsonResponse(false, null, 'Forbidden: Audit Trail privileges required.');
     }
 
+    var calendarWriteActions = ['saveCalendarEvent', 'saveCalendarBatch', 'deleteCalendarEvent', 'saveCalendarConfig'];
+    if (calendarWriteActions.indexOf(action) !== -1 && !isAdmin && !callerHasPerm('calendar_management')) {
+      return jsonResponse(false, null, 'Forbidden: Calendar Management privileges required to modify company working or leave days.');
+    }
+
     // B. Leave Review & Approval Operations (Supervisors, Staff Leaders with team scope, Admins, or leave_applications permission)
     if (action === 'updateLeave' && !isSupervisor && !isStaffMember && !callerHasPerm('leave_applications')) {
       return jsonResponse(false, null, 'Forbidden: Supervisory permissions required to review or update leave requests.');
@@ -254,6 +259,14 @@ function doPost(e) {
       case 'getAuditLogs':         return handleGetAuditLogs(data);
       case 'logAuditEvent':        return handleLogAuditEvent(data);
 
+      // ── Company Calendar ──
+      case 'getCalendarEvents':    return handleGetCalendarEvents(data);
+      case 'saveCalendarEvent':    return handleSaveCalendarEvent(data);
+      case 'saveCalendarBatch':    return handleSaveCalendarBatch(data);
+      case 'deleteCalendarEvent':  return handleDeleteCalendarEvent(data);
+      case 'getCalendarConfig':    return handleGetCalendarConfig();
+      case 'saveCalendarConfig':   return handleSaveCalendarConfig(data);
+
       // ── Settings ──
       case 'getSettings':          return handleGetSettings();
       case 'updateSettings':       return handleUpdateSettings(data);
@@ -348,8 +361,8 @@ function setupSheets() {
   }
   if (rolesSheet && rolesSheet.getLastRow() <= 1) {
     var defaultRoles = [
-      ['superadmin', 'Super Admin', 1, JSON.stringify(['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration']), 'Unrestricted master access to all platform features.', 'crown', '#6D28D9', 'all'],
-      ['admin', 'Admin', 2, JSON.stringify(['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings']), 'Administrative access across users, logs, and settings.', 'shield', '#6D28D9', 'all'],
+      ['superadmin', 'Super Admin', 1, JSON.stringify(['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings', 'system_configuration']), 'Unrestricted master access to all platform features.', 'crown', '#6D28D9', 'all'],
+      ['admin', 'Admin', 2, JSON.stringify(['dashboard', 'user_management', 'team_management', 'calendar_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management', 'audit_trail', 'branches_classes', 'settings']), 'Administrative access across users, logs, and settings.', 'shield', '#6D28D9', 'all'],
       ['teamhead', 'Team Head', 3, JSON.stringify(['dashboard', 'user_management', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'asset_management', 'task_management']), 'Supervises department heads and operational teams.', 'users', '#6D28D9', 'all'],
       ['teammanager', 'Team Manager', 4, JSON.stringify(['dashboard', 'team_management', 'attendance_logs', 'attendance_ratios', 'leave_applications', 'task_management']), 'Supervises daily operations and leave requests.', 'bar-chart', '#6D28D9', 'all'],
       ['branchhead', 'Branch Head', 5, JSON.stringify(['dashboard', 'attendance_logs', 'leave_applications', 'task_management', 'branches_classes']), 'Head of branch operations and branch classes.', 'building', '#6D28D9', 'all'],
@@ -384,6 +397,10 @@ function setupSheets() {
             }
             if ((rId === 'superadmin' || rId === 'admin') && curPerms.indexOf('audit_trail') === -1) {
               curPerms.push('audit_trail');
+              changed = true;
+            }
+            if ((rId === 'superadmin' || rId === 'admin') && curPerms.indexOf('calendar_management') === -1) {
+              curPerms.push('calendar_management');
               changed = true;
             }
             if ((rId === 'superadmin' || rId === 'admin' || rId === 'teamhead' || rId === 'teammanager') && curPerms.indexOf('team_management') === -1) {
@@ -2381,14 +2398,45 @@ function calculateTotalHours(startTime, endTime) {
 }
 
 /**
- * Count working days (Monday–Friday) in a given month.
+ * Count working days in a given month, accounting for CompanyCalendar
+ * marked holidays (excluded) and working-day overrides (included).
  */
 function countWorkingDays(year, month) {
+  var weekendDays = [0, 6];
+  try {
+    var settingsObj = getSettingsObject();
+    if (settingsObj && settingsObj.calendarWeekendDays) {
+      var parsed = JSON.parse(settingsObj.calendarWeekendDays);
+      if (Array.isArray(parsed)) weekendDays = parsed;
+    }
+  } catch (e) {}
+
+  var calMap = {};
+  try {
+    var calSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CompanyCalendar');
+    if (calSheet && calSheet.getLastRow() > 1) {
+      var calRows = sheetDataToObjects(calSheet);
+      calRows.forEach(function (ev) {
+        var dStr = normalizeDateString(ev.date);
+        if (dStr) calMap[dStr] = String(ev.type || '').toLowerCase();
+      });
+    }
+  } catch (e) {}
+
   var count = 0;
   var daysInMonth = new Date(year, month, 0).getDate(); // month is 1-based here
+  var moPad = String(month).length < 2 ? '0' + month : String(month);
   for (var d = 1; d <= daysInMonth; d++) {
-    var day = new Date(year, month - 1, d).getDay(); // 0=Sun, 6=Sat
-    if (day !== 0 && day !== 6) count++;
+    var dPad = String(d).length < 2 ? '0' + d : String(d);
+    var dateStr = year + '-' + moPad + '-' + dPad;
+    var markType = calMap[dateStr];
+    if (markType === 'holiday') continue;
+    if (markType === 'working' || markType === 'half_day') {
+      count++;
+      continue;
+    }
+    var dow = new Date(year, month - 1, d).getDay();
+    if (weekendDays.indexOf(dow) === -1) count++;
   }
   return count;
 }
@@ -3836,3 +3884,211 @@ function handleGetAuditLogs(data) {
   var limit = (data && Number(data.limit) > 0) ? Math.min(1000, Number(data.limit)) : 500;
   return jsonResponse(true, logs.slice(0, limit));
 }
+
+// ============================================================
+// COMPANY CALENDAR MANAGEMENT (Super Admin, Admin & Delegated Roles)
+// ============================================================
+
+var COMPANY_CALENDAR_HEADERS = [
+  'id', 'date', 'type', 'title', 'notes', 'updatedBy', 'updatedByRole', 'updatedAt'
+];
+
+function handleGetCalendarEvents(data) {
+  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+  var rows = sheetDataToObjects(sheet);
+  var yearFilter = data && data.year ? String(data.year) : '';
+  var monthFilter = data && data.month ? String(data.month).padStart(2, '0') : '';
+
+  var events = rows.map(function (r) {
+    return {
+      id: String(r.id || ''),
+      date: normalizeDateString(r.date),
+      type: String(r.type || 'holiday').toLowerCase(),
+      title: String(r.title || ''),
+      notes: String(r.notes || ''),
+      updatedBy: String(r.updatedBy || ''),
+      updatedByRole: String(r.updatedByRole || ''),
+      updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : String(r.updatedAt || '')
+    };
+  }).filter(function (ev) {
+    if (!ev.date) return false;
+    if (yearFilter && monthFilter) return ev.date.indexOf(yearFilter + '-' + monthFilter + '-') === 0;
+    if (yearFilter) return ev.date.indexOf(yearFilter + '-') === 0;
+    return true;
+  });
+
+  events.sort(function (a, b) {
+    return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0);
+  });
+
+  return jsonResponse(true, events);
+}
+
+function upsertCalendarEventRow(sheet, record) {
+  var values = sheet.getDataRange().getValues();
+  var headers = values[0];
+  var dateCol = headers.indexOf('date');
+  var existingRowIdx = -1;
+  for (var i = 1; i < values.length; i++) {
+    if (normalizeDateString(values[i][dateCol]) === record.date) {
+      existingRowIdx = i + 1;
+      break;
+    }
+  }
+  var row = [
+    record.id,
+    record.date,
+    record.type,
+    record.title,
+    record.notes,
+    record.updatedBy,
+    record.updatedByRole,
+    record.updatedAt
+  ];
+  if (existingRowIdx > 0) {
+    sheet.getRange(existingRowIdx, 1, 1, row.length).setValues([row]);
+  } else {
+    sheet.appendRow(row);
+  }
+}
+
+function handleSaveCalendarEvent(data) {
+  var dateStr = normalizeDateString(data.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return jsonResponse(false, null, 'Valid date (YYYY-MM-DD) is required.');
+  }
+  var validTypes = ['holiday', 'working', 'half_day', 'event'];
+  var type = String(data.type || 'holiday').toLowerCase();
+  if (validTypes.indexOf(type) === -1) type = 'holiday';
+  var title = String(data.title || '').trim() || (
+    type === 'holiday' ? 'Company Holiday' :
+    type === 'working' ? 'Special Working Day' :
+    type === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
+  );
+  var notes = String(data.notes || '').trim();
+  var auth = data._auth || {};
+  var record = {
+    id: 'CAL_' + dateStr.replace(/-/g, '_'),
+    date: dateStr,
+    type: type,
+    title: title,
+    notes: notes,
+    updatedBy: String(data.updatedBy || auth.name || 'Admin'),
+    updatedByRole: String(auth.role || data.callerRole || 'admin'),
+    updatedAt: new Date().toISOString()
+  };
+
+  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+  upsertCalendarEventRow(sheet, record);
+  return jsonResponse(true, record, 'Calendar day updated.');
+}
+
+function handleSaveCalendarBatch(data) {
+  var startStr = normalizeDateString(data.startDate);
+  var endStr = normalizeDateString(data.endDate || data.startDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
+    return jsonResponse(false, null, 'Valid startDate and endDate (YYYY-MM-DD) are required.');
+  }
+  var startParts = startStr.split('-').map(Number);
+  var endParts = endStr.split('-').map(Number);
+  var startD = new Date(startParts[0], startParts[1] - 1, startParts[2]);
+  var endD = new Date(endParts[0], endParts[1] - 1, endParts[2]);
+  if (endD < startD) {
+    return jsonResponse(false, null, 'End date must be on or after start date.');
+  }
+  var diffDays = Math.round((endD.getTime() - startD.getTime()) / 86400000) + 1;
+  if (diffDays > 31) {
+    return jsonResponse(false, null, 'You can update up to 31 days in a single batch.');
+  }
+  var validTypes = ['holiday', 'working', 'half_day', 'event'];
+  var type = String(data.type || 'holiday').toLowerCase();
+  if (validTypes.indexOf(type) === -1) type = 'holiday';
+  var title = String(data.title || '').trim() || (
+    type === 'holiday' ? 'Company Holiday' :
+    type === 'working' ? 'Special Working Day' :
+    type === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
+  );
+  var notes = String(data.notes || '').trim();
+  var auth = data._auth || {};
+  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+  var saved = [];
+
+  for (var i = 0; i < diffDays; i++) {
+    var cur = new Date(startD.getTime());
+    cur.setDate(startD.getDate() + i);
+    var yr = cur.getFullYear();
+    var mo = String(cur.getMonth() + 1);
+    if (mo.length < 2) mo = '0' + mo;
+    var dy = String(cur.getDate());
+    if (dy.length < 2) dy = '0' + dy;
+    var curStr = yr + '-' + mo + '-' + dy;
+    var record = {
+      id: 'CAL_' + curStr.replace(/-/g, '_'),
+      date: curStr,
+      type: type,
+      title: title,
+      notes: notes,
+      updatedBy: String(data.updatedBy || auth.name || 'Admin'),
+      updatedByRole: String(auth.role || data.callerRole || 'admin'),
+      updatedAt: new Date().toISOString()
+    };
+    upsertCalendarEventRow(sheet, record);
+    saved.push(record);
+  }
+
+  return jsonResponse(true, saved, 'Updated ' + saved.length + ' calendar day(s).');
+}
+
+function handleDeleteCalendarEvent(data) {
+  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+  var targetDate = normalizeDateString(data.date || '');
+  var targetId = String(data.id || '').trim();
+  var values = sheet.getDataRange().getValues();
+  var headers = values[0];
+  var idCol = headers.indexOf('id');
+  var dateCol = headers.indexOf('date');
+
+  for (var i = values.length - 1; i >= 1; i--) {
+    var rowDate = normalizeDateString(values[i][dateCol]);
+    var rowId = String(values[i][idCol] || '').trim();
+    if ((targetDate && rowDate === targetDate) || (targetId && rowId === targetId)) {
+      sheet.deleteRow(i + 1);
+    }
+  }
+  return jsonResponse(true, null, 'Calendar day reset to default schedule.');
+}
+
+function handleGetCalendarConfig() {
+  var weekendDays = [0, 6];
+  try {
+    var settingsObj = getSettingsObject();
+    if (settingsObj && settingsObj.calendarWeekendDays) {
+      var parsed = JSON.parse(settingsObj.calendarWeekendDays);
+      if (Array.isArray(parsed)) weekendDays = parsed;
+    }
+  } catch (e) {}
+  return jsonResponse(true, { defaultWeekendDays: weekendDays });
+}
+
+function handleSaveCalendarConfig(data) {
+  var days = Array.isArray(data.defaultWeekendDays)
+    ? data.defaultWeekendDays.map(function (n) { return parseInt(n, 10); }).filter(function (n) { return !isNaN(n) && n >= 0 && n <= 6; })
+    : [0, 6];
+  var sheet = getSheet('Settings');
+  var values = sheet.getDataRange().getValues();
+  var foundRow = -1;
+  for (var r = 1; r < values.length; r++) {
+    if (String(values[r][0]) === 'calendarWeekendDays') {
+      foundRow = r + 1;
+      break;
+    }
+  }
+  var serialized = JSON.stringify(days);
+  if (foundRow > 0) {
+    sheet.getRange(foundRow, 2).setValue(serialized);
+  } else {
+    sheet.appendRow(['calendarWeekendDays', serialized]);
+  }
+  return jsonResponse(true, { defaultWeekendDays: days }, 'Weekly off schedule saved.');
+}
+

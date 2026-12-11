@@ -9,6 +9,7 @@
 export type AdminPageKey =
   | 'dashboard'
   | 'attendance'
+  | 'calendar'
   | 'leaves'
   | 'profile'
   | 'users'
@@ -136,6 +137,8 @@ export function getAdminPageKeyFromPath(pathname: string): AdminPageKey {
   switch (segment) {
     case 'attendance':
       return 'attendance';
+    case 'calendar':
+      return 'calendar';
     case 'leaves':
       return 'leaves';
     case 'profile':
@@ -176,6 +179,8 @@ export function getAdminPageTitle(pathname: string, search: string = ''): string
       return 'Executive Control Centre';
     case 'attendance':
       return 'Attendance Logs & Proofs';
+    case 'calendar':
+      return 'Company Calendar';
     case 'leaves':
       return search.includes('tab=review')
         ? 'Review Staff Leave Applications'
@@ -214,6 +219,8 @@ export function getStudentPageTitle(pathname: string): string {
   switch (segment) {
     case 'attendance':
       return 'My Attendance History';
+    case 'calendar':
+      return 'Company Calendar';
     case 'tasks':
       return '🎯 My Assigned Tasks';
     case 'leave':

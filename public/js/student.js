@@ -364,7 +364,7 @@ async function loadDashboardStats(userId) {
 
     const leaves = approvedLeaves.length;
 
-    // Count elapsed working days in month
+    // Count elapsed working days in month (excluding Company Calendar holidays)
     const totalDaysInMonth = new Date(currentYear, currentMonth, 0).getDate();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -372,7 +372,11 @@ async function loadDashboardStats(userId) {
     for (let day = 1; day <= totalDaysInMonth; day++) {
       const d = new Date(currentYear, currentMonth - 1, day);
       d.setHours(0, 0, 0, 0);
-      if (d.getDay() !== 0 && d.getDay() !== 6 && d <= today) {
+      const dStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isWorking = typeof isCompanyWorkingDay === 'function'
+        ? isCompanyWorkingDay(dStr)
+        : (d.getDay() !== 0 && d.getDay() !== 6);
+      if (isWorking && d <= today) {
         workingDaysElapsed++;
       }
     }
@@ -762,10 +766,12 @@ async function loadAttendanceHistory() {
     for (let day = 1; day <= totalDaysInMonth; day++) {
       const d = new Date(year, month - 1, day);
       d.setHours(0, 0, 0, 0);
-      const isWeekend = (d.getDay() === 0 || d.getDay() === 6);
-      if (!isWeekend) {
+      const dFormatted = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isWorking = typeof isCompanyWorkingDay === 'function'
+        ? isCompanyWorkingDay(dFormatted)
+        : (d.getDay() !== 0 && d.getDay() !== 6);
+      if (isWorking) {
         workingDaysTotal++;
-        const dFormatted = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const hasCheckIn = !!recordMap[dFormatted];
         const hasLeave = !!leaveMap[dFormatted];
 

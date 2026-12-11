@@ -393,12 +393,13 @@ export default function AdminTasksPage() {
       </div>
 
       <div className="modal-overlay" id="trackTaskModal" style={{ display: 'none' }}>
-        <div className="modal-content">
-          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+        <div className="modal-content modal-inner-scroll-card">
+          <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
             <Eye size={20} strokeWidth={2.2} style={{ color: 'var(--primary)' }} aria-hidden="true" />
             Track Employee Task Progress
           </h2>
 
+          <div className="modal-inner-scroll-body">
           <div className="detail-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
               <span className="detail-label" id="trackTaskIdDisplay">TSK0001</span>
@@ -614,8 +615,9 @@ export default function AdminTasksPage() {
             </div>
             <div id="trackAdminReplyReadOnlyText" style={{ fontSize: '0.88rem', color: '#1E1B4B', fontWeight: 600 }}>—</div>
           </div>
+          </div>
 
-          <div className="modal-actions">
+          <div className="modal-actions" style={{ flexShrink: 0 }}>
             <button
               type="button"
               className="btn btn-secondary"

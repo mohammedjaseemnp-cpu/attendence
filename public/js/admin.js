@@ -1468,10 +1468,12 @@ async function loadMyStaffAttendance() {
     for (let day = 1; day <= totalDaysInMonth; day++) {
       const d = new Date(year, month - 1, day);
       d.setHours(0, 0, 0, 0);
-      const isWeekend = (d.getDay() === 0 || d.getDay() === 6);
-      if (!isWeekend) {
+      const dFormatted = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isWorking = typeof isCompanyWorkingDay === 'function'
+        ? isCompanyWorkingDay(dFormatted)
+        : (d.getDay() !== 0 && d.getDay() !== 6);
+      if (isWorking) {
         workingDaysTotal++;
-        const dFormatted = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const hasCheckIn = !!recordMap[dFormatted];
         const hasLeave = !!leaveMap[dFormatted];
 
@@ -3828,6 +3830,7 @@ const PERMISSION_MODULES = [
   { id: 'dashboard', name: 'Dashboard', desc: 'View high-level attendance metrics, alerts, and quick actions' },
   { id: 'user_management', name: 'User Management', desc: 'View, create, and manage non-administrative & administrative users' },
   { id: 'team_management', name: 'Team Management', desc: 'Organize 5–15 employees under Team Leaders and Instructors and manage team rosters' },
+  { id: 'calendar_management', name: 'Company Calendar Management', desc: 'Mark company holidays/leave days, working-day overrides, half-days, and events on the Main Menu calendar' },
   { id: 'attendance_logs', name: 'Attendance Logs', desc: 'View daily employee check-in/out records, selfie photos, and GPS maps' },
   { id: 'attendance_ratios', name: 'Attendance Ratios', desc: 'Monitor employee monthly attendance percentages and ratios' },
   { id: 'leave_applications', name: 'Leave Applications', desc: 'Review, approve, or reject employee leave requests with remarks' },
