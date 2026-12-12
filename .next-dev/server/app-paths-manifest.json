@@ -1,6 +1,7 @@
 {
+  "/api/route": "app/api/route.js",
   "/api/backend-config/route": "app/api/backend-config/route.js",
-  "/page": "app/page.js",
-  "/admin/dashboard/page": "app/admin/dashboard/page.js",
-  "/admin/calendar/page": "app/admin/calendar/page.js"
+  "/api/maps-config/route": "app/api/maps-config/route.js",
+  "/api/attendance/check-in/route": "app/api/attendance/check-in/route.js",
+  "/api/reverse-geocode/route": "app/api/reverse-geocode/route.js"
 }

@@ -7,10 +7,33 @@ import {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const lat = searchParams.get('lat');
-  const lng = searchParams.get('lng') || searchParams.get('lon');
+  const rawLat = searchParams.get('lat');
+  const rawLng = searchParams.get('lng') || searchParams.get('lon');
   let address: string | null = null;
   let provider = 'none';
+
+  if (rawLat !== null || rawLng !== null) {
+    const latNum = Number(rawLat);
+    const lngNum = Number(rawLng);
+    if (
+      !rawLat ||
+      !rawLng ||
+      !Number.isFinite(latNum) ||
+      !Number.isFinite(lngNum) ||
+      latNum < -90 ||
+      latNum > 90 ||
+      lngNum < -180 ||
+      lngNum > 180
+    ) {
+      return NextResponse.json(
+        { success: false, statusCode: 400, message: 'Invalid latitude or longitude coordinates.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  const lat = rawLat;
+  const lng = rawLng;
 
   if (lat && lng) {
     const gmapsKey = getGoogleMapsApiKey();

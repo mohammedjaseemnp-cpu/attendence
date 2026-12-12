@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  decodeTokenClaims,
+  extractRequestToken,
   fetchJsonWithTimeout,
   getActiveAppsScriptUrl,
+  resolveHttpStatusFromBackendPayload,
 } from '@/lib/backend';
 import {
   AttendanceSubmissionSchema,
@@ -14,16 +17,13 @@ import {
  * Check-Out Backend Route Handler
  * POST /api/attendance/check-out
  * ============================================================
- * 1. Validates request body with Zod (AttendanceSubmissionSchema),
- *    requiring actual coordinates (latitude, longitude, accuracy, timestamp)
- *    from the browser's native Geolocation API.
- * 2. No IP geolocation fallback or office IP verification.
- * 3. Forwards the check-out record and browser geolocation details
- *    to the existing Google Apps Script backend and Google Sheets.
+ * 1. Validates request body with Zod (AttendanceSubmissionSchema).
+ * 2. Requires a session token and blocks non-admin empId spoofing.
+ * 3. Forwards the check-out record to Google Apps Script and maps
+ *    authoritative HTTP 401/403/404/200 status codes back to client.
  */
 
 export async function POST(req: NextRequest) {
-
   let rawBody: unknown;
   try {
     rawBody = await req.json();
@@ -48,6 +48,66 @@ export async function POST(req: NextRequest) {
   }
 
   const input = parsed.data;
+  const token = extractRequestToken(req.headers.get('authorization'), input.token);
+  if (!token) {
+    return NextResponse.json(
+      {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: 'Unauthorized: Session token is required to check out.',
+      },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (token.startsWith('demo-token-')) {
+    return NextResponse.json(
+      {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: 'Unauthorized: Demo tokens cannot submit server attendance check-outs.',
+      },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const [tokenUid, tokenRole] = decodeTokenClaims(token);
+  if (!tokenUid) {
+    return NextResponse.json(
+      {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: 'Unauthorized: Invalid session token format.',
+      },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+  const cleanRole = String(tokenRole || '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+  const isTokenAdmin =
+    tokenUid.toUpperCase() === 'EMP001' ||
+    ['superadmin', 'admin', 'administrator'].includes(cleanRole);
+  if (
+    !isTokenAdmin &&
+    input.empId &&
+    String(input.empId).trim().toUpperCase() !== tokenUid.toUpperCase()
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        statusCode: 403,
+        errorCode: 'FORBIDDEN',
+        message: 'Forbidden: You can only check out for your own account.',
+      },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const authoritativeEmpId = isTokenAdmin && input.empId ? input.empId : tokenUid;
   const serverNow = new Date();
   const serverTimeIso = serverNow.toISOString();
   const locationTimestampIso = normalizeLocationTimestamp(input.timestamp);
@@ -72,8 +132,8 @@ export async function POST(req: NextRequest) {
 
   const appsScriptPayload = {
     action: 'checkOut',
-    token: input.token,
-    empId: input.empId,
+    token,
+    empId: authoritativeEmpId,
     photoBase64: input.photoBase64,
     lat: input.latitude,
     lng: input.longitude,
@@ -86,7 +146,7 @@ export async function POST(req: NextRequest) {
     source: 'browser_geolocation',
     statusLabel,
     data: {
-      empId: input.empId,
+      empId: authoritativeEmpId,
       photoBase64: input.photoBase64,
       lat: input.latitude,
       lng: input.longitude,
@@ -122,6 +182,19 @@ export async function POST(req: NextRequest) {
     } catch (_) {}
 
     if (remoteResult && typeof remoteResult === 'object') {
+      const httpStatus = resolveHttpStatusFromBackendPayload(remoteResult);
+      if (!remoteResult.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            statusCode: httpStatus,
+            errorCode: remoteResult.errorCode,
+            message: remoteResult.message || 'Check-out rejected by server.',
+          },
+          { status: httpStatus, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
       return NextResponse.json(
         {
           ...remoteResult,
@@ -148,28 +221,9 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json(
     {
-      success: true,
-      fallbackLocal: true,
-      message: 'Check-out recorded with browser geolocation.',
-      locationVerification: locationRecord,
-      data: {
-        empId: input.empId,
-        date: serverTimeIso.split('T')[0],
-        checkOutTime: serverNow.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        checkOutLat: input.latitude,
-        checkOutLng: input.longitude,
-        checkOutAccuracy: input.accuracy,
-        checkOutGpsTimestamp: locationTimestampIso,
-        checkOutAddress: resolvedAddress,
-        checkOutClassification: classification,
-        checkOutStatusLabel: statusLabel,
-        checkOutSource: 'browser_geolocation',
-        ...locationRecord,
-      },
+      success: false,
+      message: 'Attendance service temporarily unreachable. Please try again.',
     },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    { status: 502, headers: { 'Cache-Control': 'no-store' } }
   );
 }

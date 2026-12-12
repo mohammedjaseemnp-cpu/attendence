@@ -49,10 +49,17 @@ async function loadCodeGsSource() {
   const badge = document.getElementById('codeGsLineCountBadge');
   const textarea = document.getElementById('codeGsTextarea');
   try {
+    const session = (typeof getSession === 'function') ? getSession() : null;
+    const token = (session && session.userToken) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
     const res = await fetch('/api/backend-config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'getCodeGs' })
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ action: 'getCodeGs', token })
     });
     const json = await res.json();
     if (json && json.success && json.data && json.data.code) {

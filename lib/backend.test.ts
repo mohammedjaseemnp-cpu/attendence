@@ -274,11 +274,32 @@ test('Multiple Daily Logins: blocks second check-in when disabled and allows mul
   vm.runInNewContext(code, sandbox);
   const apiMod = sandbox;
 
+  // Seed EMP901 and authenticate as EMP901 before calling attendance actions
+  apiMod.initDemoDB();
+  const emps = JSON.parse(mockStorage.getItem('techy_employees') || '[]');
+  emps.push({
+    id: 'EMP901',
+    name: 'Test Multi User',
+    email: 'emp901@techythrone.com',
+    password: 'pass901',
+    department: 'Engineering',
+    role: 'student',
+    status: 'active'
+  });
+  mockStorage.setItem('techy_employees', JSON.stringify(emps));
+  const loginRes = apiMod.handleLocalDemoCall('login', {
+    email: 'emp901@techythrone.com',
+    password: 'pass901'
+  });
+  assert.equal(loginRes.success, true);
+  const empToken = loginRes.data.token;
+
   // Default: multi-login is disabled for EMP901
   assert.equal(apiMod.isUserMultiLoginAllowed('EMP901'), false);
 
   // First check-in succeeds
   const ci1 = apiMod.handleLocalDemoCall('checkIn', {
+    token: empToken,
     empId: 'EMP901',
     lat: 11.2588,
     lng: 75.7804,
@@ -291,6 +312,7 @@ test('Multiple Daily Logins: blocks second check-in when disabled and allows mul
 
   // Check-out for session 1 succeeds
   const co1 = apiMod.handleLocalDemoCall('checkOut', {
+    token: empToken,
     empId: 'EMP901',
     lat: 11.2588,
     lng: 75.7804,
@@ -302,6 +324,7 @@ test('Multiple Daily Logins: blocks second check-in when disabled and allows mul
 
   // Second check-in while allowMultipleLogin is disabled should be blocked
   const ciBlocked = apiMod.handleLocalDemoCall('checkIn', {
+    token: empToken,
     empId: 'EMP901',
     lat: 11.2588,
     lng: 75.7804,
@@ -318,6 +341,7 @@ test('Multiple Daily Logins: blocks second check-in when disabled and allows mul
 
   // Second check-in now succeeds as Session #2
   const ci2 = apiMod.handleLocalDemoCall('checkIn', {
+    token: empToken,
     empId: 'EMP901',
     lat: 11.2588,
     lng: 75.7804,
@@ -329,13 +353,14 @@ test('Multiple Daily Logins: blocks second check-in when disabled and allows mul
   assert.equal(ci2.data.sessionNumber, 2);
 
   // getTodayAttendance returns latest open session #2
-  const todayOpen = apiMod.handleLocalDemoCall('getTodayAttendance', { empId: 'EMP901' });
+  const todayOpen = apiMod.handleLocalDemoCall('getTodayAttendance', { token: empToken, empId: 'EMP901' });
   assert.equal(todayOpen.success, true);
   assert.equal(todayOpen.data.sessionCount, 2);
   assert.equal(todayOpen.data.checkOutTime, '');
 
   // Second check-out closes session #2
   const co2 = apiMod.handleLocalDemoCall('checkOut', {
+    token: empToken,
     empId: 'EMP901',
     lat: 11.2588,
     lng: 75.7804,
@@ -376,12 +401,21 @@ test('Role Deletion: deletes editable roles, reassigns members to trainee, filte
   vm.runInNewContext(code, sandbox);
   const apiMod = sandbox;
 
+  // Authenticate as Super Admin (EMP001) before role management calls
+  const adminLogin = apiMod.handleLocalDemoCall('login', {
+    email: 'admin@techythrone.com',
+    password: 'admin123'
+  });
+  assert.equal(adminLogin.success, true);
+  const adminToken = adminLogin.data.token;
+
   // Super Admin (Tier 1 Fixed) cannot be deleted
-  const delSuper = apiMod.handleLocalDemoCall('deleteRole', { roleId: 'superadmin' });
+  const delSuper = apiMod.handleLocalDemoCall('deleteRole', { token: adminToken, roleId: 'superadmin' });
   assert.equal(delSuper.success, false);
 
   // Create an employee with 'instructor' role
   apiMod.handleLocalDemoCall('addEmployee', {
+    token: adminToken,
     empId: 'EMP777',
     name: 'Test Instructor',
     email: 'instructor@techythrone.com',
@@ -390,22 +424,23 @@ test('Role Deletion: deletes editable roles, reassigns members to trainee, filte
   });
 
   // Delete the editable 'instructor' role
-  const delInst = apiMod.handleLocalDemoCall('deleteRole', { roleId: 'instructor' });
+  const delInst = apiMod.handleLocalDemoCall('deleteRole', { token: adminToken, roleId: 'instructor' });
   assert.equal(delInst.success, true);
 
   // Verify 'instructor' is removed from roles list and marked deleted locally
-  const rolesAfter = apiMod.handleLocalDemoCall('getRoles', {});
+  const rolesAfter = apiMod.handleLocalDemoCall('getRoles', { token: adminToken });
   assert.equal(rolesAfter.success, true);
   assert.equal(rolesAfter.data.some((r: any) => r.roleId === 'instructor'), false);
   assert.equal(apiMod.getDeletedRoleIds().includes('instructor'), true);
 
   // Verify employee was reassigned to 'trainee'
-  const empsAfter = apiMod.handleLocalDemoCall('getEmployees', {});
+  const empsAfter = apiMod.handleLocalDemoCall('getEmployees', { token: adminToken });
   const emp777 = empsAfter.data.find((e: any) => e.email === 'instructor@techythrone.com');
   assert.equal(emp777.role, 'trainee');
 
   // Re-creating the role unmarks it from deleted roles
   const recreated = apiMod.handleLocalDemoCall('createRole', {
+    token: adminToken,
     roleName: 'Instructor',
     tier: 7,
     icon: '👨‍🏫',

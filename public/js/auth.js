@@ -226,38 +226,46 @@ const MODULE_PAGE_MAP = {
 
 function getDefaultRoleDataScope(roleId) {
   const clean = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
-  if (!clean || clean === 'superadmin' || clean === 'admin' || clean === 'administrator') {
+  if (clean === 'superadmin' || clean === 'admin' || clean === 'administrator') {
     return 'all';
   }
-  if (clean === 'teamlead' || clean === 'instructor') {
+  if (!clean || clean === 'trainee' || clean === 'student') {
+    return 'self';
+  }
+  if (typeof getHierarchyForRole === 'function') {
+    const tier = getHierarchyForRole(roleId);
+    if (tier <= 2) return 'all';
+    if (tier >= 8) return 'self';
     return 'team';
   }
-  return 'all';
+  return 'team';
 }
 
 function getRoleDataScope(roleId) {
   const clean = String(roleId || '').toLowerCase().replace(/[\s_-]+/g, '');
-  if (clean === 'superadmin') return 'all';
-  try {
-    const scopeMap = JSON.parse(localStorage.getItem('techy_role_scopes') || '{}');
-    if (scopeMap && scopeMap[clean]) {
-      return scopeMap[clean] === 'team' ? 'team' : 'all';
-    }
-    const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-    const found = roles.find(r => String(r.roleId || '').toLowerCase().replace(/[\s_-]+/g, '') === clean);
-    if (found && (found.dataScope === 'team' || found.dataScope === 'all')) {
-      return found.dataScope;
-    }
-  } catch (_) {}
+  if (clean === 'superadmin' || clean === 'admin' || clean === 'administrator') return 'all';
+  if (!clean || clean === 'trainee' || clean === 'student') return 'self';
+  if (typeof getHierarchyForRole === 'function') {
+    const tier = getHierarchyForRole(roleId);
+    if (tier <= 2) return 'all';
+    if (tier >= 8) return 'self';
+    return 'team';
+  }
   return getDefaultRoleDataScope(clean);
 }
 
 function getCurrentUserDataScope() {
   const session = getSession();
-  if (!session) return 'all';
+  if (!session) return 'self';
   const cleanRole = String(session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
   const tier = typeof getHierarchyForRole === 'function' ? getHierarchyForRole(session.userRole) : 99;
-  if (String(session.userId || '').trim().toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1) {
+  if (
+    String(session.userId || '').trim().toUpperCase() === 'EMP001' ||
+    cleanRole === 'superadmin' ||
+    cleanRole === 'admin' ||
+    cleanRole === 'administrator' ||
+    tier <= 2
+  ) {
     return 'all';
   }
   return getRoleDataScope(session.userRole);

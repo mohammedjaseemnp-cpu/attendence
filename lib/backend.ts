@@ -301,28 +301,139 @@ export async function testAppsScriptUrl(
   }
 }
 
-export async function verifySuperAdminToken(
+export function resolveHttpStatusFromBackendPayload(parsed: any): number {
+  if (!parsed || typeof parsed !== 'object') return 502;
+  if (parsed.success === true) return 200;
+
+  const explicitCode = Number(parsed.statusCode);
+  if (explicitCode >= 400 && explicitCode <= 599) {
+    return explicitCode;
+  }
+
+  const errCode = String(parsed.errorCode || '').toUpperCase();
+  if (errCode === 'UNAUTHORIZED') return 401;
+  if (errCode === 'FORBIDDEN') return 403;
+  if (errCode === 'NOT_FOUND') return 404;
+
+  const msg = String(parsed.message || '').toLowerCase();
+  if (
+    msg.includes('unauthorized') ||
+    msg.includes('invalid or expired session') ||
+    msg.includes('missing session token') ||
+    msg.includes('invalid, expired, or inactive session')
+  ) {
+    return 401;
+  }
+  if (
+    msg.includes('forbidden') ||
+    msg.includes('access denied') ||
+    msg.includes('hierarchy violation') ||
+    msg.includes('security violation') ||
+    msg.includes('permission ceiling') ||
+    msg.includes('privileges required')
+  ) {
+    return 403;
+  }
+  if (msg.includes('not found')) {
+    return 404;
+  }
+  return 400;
+}
+
+export function stripSpoofableClientFields(obj: Record<string, any> | null | undefined): Record<string, any> {
+  const clean: Record<string, any> = {};
+  if (!obj || typeof obj !== 'object') return clean;
+  const blocked = new Set(['_auth', 'callerId', 'callerRole', 'allowMultipleLogin']);
+  for (const [k, v] of Object.entries(obj)) {
+    if (!blocked.has(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+export function extractRequestToken(
+  authHeader: string | null | undefined,
+  bodyToken?: unknown
+): string {
+  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
+    const headerTok = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (headerTok) return headerTok;
+  }
+  if (typeof bodyToken === 'string' && bodyToken.trim()) {
+    return bodyToken.trim();
+  }
+  return '';
+}
+
+export interface VerifiedAdminResult {
+  ok: boolean;
+  status: 200 | 401 | 403;
+  message: string;
+  actor?: {
+    id: string;
+    name: string;
+    role: string;
+  };
+}
+
+/**
+ * Cryptographically verify a session token against the authoritative Apps Script backend.
+ * Never trusts demo-token prefixes, unsigned base64 claims, or client-supplied empId hints.
+ */
+export async function verifyAdminSessionToken(
   token: string,
-  candidateUrl: string | null = null,
-  empIdHint: string | null = null
-): Promise<[boolean, string]> {
-  if (!token) {
-    return [false, 'Missing session token. Please log out and log back in.'];
+  requireSuperAdmin = false,
+  candidateUrl: string | null = null
+): Promise<VerifiedAdminResult> {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Unauthorized: Missing session token. Please log in.',
+    };
   }
-  if (String(token).startsWith('demo-token-')) {
-    return [true, 'Demo Super Admin'];
+  if (cleanToken.startsWith('demo-token-')) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Unauthorized: Local demo tokens are not valid for server administrative APIs.',
+    };
   }
 
-  const [tokenUid, tokenRole] = decodeTokenClaims(token);
-  const queryEmpId = tokenUid || empIdHint || 'EMP001';
+  const [tokenUid, tokenRole] = decodeTokenClaims(cleanToken);
+  if (!tokenUid) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Unauthorized: Malformed session token.',
+    };
+  }
 
-  if (tokenUid) {
-    const tUidClean = tokenUid.toUpperCase();
-    const tRoleClean = String(tokenRole || '')
-      .toLowerCase()
-      .replace(/[\s_-]+/g, '');
+  // Fast-reject obviously non-privileged roles before remote call (still verified remotely below)
+  const tUidClean = tokenUid.toUpperCase();
+  const tRoleClean = String(tokenRole || '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+  if (requireSuperAdmin) {
     if (tUidClean !== 'EMP001' && tRoleClean !== 'superadmin') {
-      return [false, 'Forbidden: Only Master Super Admin can access Backend Config.'];
+      return {
+        ok: false,
+        status: 403,
+        message: 'Forbidden: Only Master Super Admin can access this resource.',
+      };
+    }
+  } else {
+    if (
+      tUidClean !== 'EMP001' &&
+      !['superadmin', 'admin', 'administrator'].includes(tRoleClean)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        message: 'Forbidden: Administrator privileges required.',
+      };
     }
   }
 
@@ -334,7 +445,8 @@ export async function verifySuperAdminToken(
     urlsToTry.push(DEFAULT_APPS_SCRIPT_URL);
   }
 
-  const payload = JSON.stringify({ action: 'getProfile', token, empId: queryEmpId });
+  // Never send client-supplied empId — Apps Script resolves self identity strictly from the verified token
+  const payload = JSON.stringify({ action: 'getProfile', token: cleanToken });
   for (const u of urlsToTry) {
     try {
       const { ok, text } = await fetchJsonWithTimeout(
@@ -359,18 +471,72 @@ export async function verifySuperAdminToken(
           const roleClean = String(emp.role || '')
             .toLowerCase()
             .replace(/[\s_-]+/g, '');
-          if (empId === 'EMP001' || roleClean === 'superadmin') {
-            return [true, emp.name || empId];
+          const statusClean = String(emp.status || 'active')
+            .toLowerCase()
+            .trim();
+
+          if (statusClean !== 'active') {
+            return {
+              ok: false,
+              status: 401,
+              message: 'Unauthorized: Account is inactive.',
+            };
           }
-          return [
-            false,
-            'Forbidden: Only Master Super Admin can modify backend configuration.',
-          ];
+
+          // Ensure verified backend profile matches token subject
+          if (empId !== tUidClean) {
+            return {
+              ok: false,
+              status: 401,
+              message: 'Unauthorized: Session identity mismatch.',
+            };
+          }
+
+          const isSuper = empId === 'EMP001' || roleClean === 'superadmin';
+          const isAdmin = isSuper || roleClean === 'admin' || roleClean === 'administrator';
+
+          if (requireSuperAdmin && !isSuper) {
+            return {
+              ok: false,
+              status: 403,
+              message: 'Forbidden: Only Master Super Admin can modify backend configuration.',
+            };
+          }
+          if (!requireSuperAdmin && !isAdmin) {
+            return {
+              ok: false,
+              status: 403,
+              message: 'Forbidden: Administrator privileges required.',
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            message: emp.name || empId,
+            actor: {
+              id: empId,
+              name: String(emp.name || empId),
+              role: roleClean,
+            },
+          };
         }
       }
     } catch (_) {}
   }
-  return [false, 'Unauthorized: Could not verify Super Admin session. Please log in again.'];
+
+  return {
+    ok: false,
+    status: 401,
+    message: 'Unauthorized: Could not verify session token. Please log in again.',
+  };
+}
+
+export async function verifySuperAdminToken(
+  token: string,
+  candidateUrl: string | null = null
+): Promise<[boolean, string, 200 | 401 | 403]> {
+  const res = await verifyAdminSessionToken(token, true, candidateUrl);
+  return [res.ok, res.message, res.status];
 }
 
 export function isAllowedOrigin(origin?: string | null): boolean {

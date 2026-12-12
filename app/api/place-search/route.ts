@@ -6,6 +6,13 @@ export async function GET(req: NextRequest) {
   const query = (searchParams.get('q') || '').trim();
   const results: Array<{ address: string; lat: number; lng: number }> = [];
 
+  if (query.length > 200) {
+    return NextResponse.json(
+      { success: false, statusCode: 400, message: 'Search query must be 200 characters or fewer.' },
+      { status: 400 }
+    );
+  }
+
   if (query) {
     const gmapsKey = getGoogleMapsApiKey();
     if (gmapsKey) {

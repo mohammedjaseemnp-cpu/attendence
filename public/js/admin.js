@@ -305,12 +305,33 @@ async function reloadDashboardLiveStats() {
     todayApprovedLeaves.forEach(l => { leaveMap[l.empId] = l; });
 
     const todayRecords = (data.todayRecords && Array.isArray(data.todayRecords)) ? data.todayRecords : [];
+    const todayGroupedMap = (typeof groupAttendanceSessions === 'function')
+      ? groupAttendanceSessions(todayRecords, 'byEmployee')
+      : {};
     const checkInMap = {};
-    todayRecords.forEach(r => { checkInMap[r.empId] = r; });
+    if (Object.keys(todayGroupedMap).length > 0) {
+      Object.keys(todayGroupedMap).forEach(eid => {
+        checkInMap[eid] = todayGroupedMap[eid];
+      });
+    } else {
+      todayRecords.forEach(r => {
+        if (!checkInMap[r.empId]) {
+          checkInMap[r.empId] = {
+            ...r,
+            sessions: [r],
+            checkInCount: 1,
+            checkOutCount: r.checkOutTime ? 1 : 0,
+            firstSession: r,
+            latestSession: r,
+            status: r.status || 'Present'
+          };
+        }
+      });
+    }
 
     let present = 0, late = 0;
-    Object.values(checkInMap).forEach(r => {
-      const st = (r.status || '').toLowerCase();
+    Object.values(checkInMap).forEach(grp => {
+      const st = (grp.status || '').toLowerCase();
       if (st === 'late') late++;
       else present++;
     });
@@ -410,18 +431,27 @@ async function reloadDashboardLiveStats() {
         todayTableBody.innerHTML = '<tr><td colspan="5" class="text-center text-muted" style="padding:1.5rem;">No employees found.</td></tr>';
       } else {
         const fullStaffToday = allEmps.map(emp => {
-          const rec = checkInMap[emp.id];
+          const grp = checkInMap[emp.id];
           const leave = leaveMap[emp.id];
 
-          if (rec) {
+          if (grp) {
+            const firstRec = grp.firstSession || grp;
+            const latestRec = grp.latestSession || grp;
+            const inCnt = grp.checkInCount || (grp.sessions ? grp.sessions.length : 1);
+            const outCnt = grp.checkOutCount !== undefined ? grp.checkOutCount : (latestRec.checkOutTime ? 1 : 0);
+            const multiSuffix = inCnt > 1
+              ? `<div style="font-size:0.73rem; color:#6D28D9; font-weight:600; margin-top:2px; font-variant-numeric:tabular-nums;">${inCnt} In · ${outCnt} Out</div>`
+              : '';
             return {
               empId: emp.id,
-              name: emp.name || rec.name || emp.id,
-              department: emp.department || rec.department || 'General',
-              status: rec.status || 'Present',
-              checkIn: formatTime(rec.checkInTime),
-              checkOut: rec.checkOutTime ? formatTime(rec.checkOutTime) : '--:--',
-              badgeClass: getStatusBadgeClass(rec.status)
+              name: emp.name || grp.name || emp.id,
+              department: emp.department || grp.department || 'General',
+              status: grp.status || 'Present',
+              checkIn: `<div style="font-variant-numeric:tabular-nums;">${formatTime(firstRec.checkInTime)}</div>${multiSuffix}`,
+              checkOut: latestRec.checkOutTime
+                ? `<div style="font-variant-numeric:tabular-nums;">${formatTime(latestRec.checkOutTime)}</div>`
+                : (inCnt > 1 ? '<span style="color:#059669; font-weight:600; font-size:0.8rem;">Session #' + inCnt + ' active</span>' : '--:--'),
+              badgeClass: getStatusBadgeClass(grp.status)
             };
           } else if (leave) {
             return {
@@ -461,10 +491,12 @@ async function reloadDashboardLiveStats() {
       }
     }
 
-    // Render Late Arrivals Alert List
+    // Render Late Arrivals Alert List (deduplicated per employee using first session)
     const lateContainer = document.getElementById('lateArrivalsList');
     if (lateContainer) {
-      const lateList = todayRecords.filter(r => (r.status || '').toLowerCase() === 'late');
+      const lateList = Object.values(checkInMap)
+        .filter(grp => (grp.status || '').toLowerCase() === 'late')
+        .map(grp => grp.firstSession || grp);
       if (lateList.length === 0) {
         lateContainer.innerHTML = `<div class="text-muted ui-icon-inline" style="font-size:0.9rem;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 16) : ''} No late arrivals today! Everyone is on time.</div>`;
       } else {
@@ -590,7 +622,9 @@ async function refreshStaffAttendanceStatus(userId) {
     } else if (att.checkInTime && !att.checkOutTime) {
       // Checked in, not checked out yet
       const isLate = (att.status || '').toLowerCase() === 'late';
-      const sessionSuffix = (att.sessionCount && att.sessionCount > 1) ? ` • Session #${att.sessionCount}` : '';
+      const inCnt = att.checkInCount || att.sessionCount || 1;
+      const outCnt = att.checkOutCount !== undefined ? att.checkOutCount : Math.max(0, inCnt - 1);
+      const sessionSuffix = inCnt > 1 ? ` · Session #${inCnt} (${inCnt} In / ${outCnt} Out)` : '';
       if (statusBadge) {
         statusBadge.style.background = isLate ? '#FEF3C7' : '#D1FAE5';
         statusBadge.style.color = isLate ? '#D97706' : '#059669';
@@ -632,7 +666,9 @@ async function refreshStaffAttendanceStatus(userId) {
         checkOutBtn.style.display = 'inline-flex';
         checkOutBtn.disabled = false;
       }
-      if (msgEl) msgEl.textContent = 'Checked in successfully. Click Check Out when leaving.';
+      if (msgEl) msgEl.textContent = inCnt > 1
+        ? `Active Session #${inCnt} today (${inCnt} Check-Ins · ${outCnt} Check-Outs). Click Check Out when leaving.`
+        : 'Checked in successfully. Click Check Out when leaving.';
     } else {
       // Checked out (completed)
       if (window.__staffWorkTimer) {
@@ -640,13 +676,14 @@ async function refreshStaffAttendanceStatus(userId) {
         window.__staffWorkTimer = null;
       }
       const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
-      const sessionNum = att.sessionCount || 1;
+      const sessionNum = att.checkInCount || att.sessionCount || 1;
+      const outNum = att.checkOutCount !== undefined ? att.checkOutCount : sessionNum;
       if (statusBadge) {
         statusBadge.style.background = '#ECFDF5';
         statusBadge.style.color = '#047857';
         statusBadge.textContent = multiAllowed
-          ? `Completed (Session #${sessionNum}) • Multi-Login Active`
-          : 'Completed (Checked Out)';
+          ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
+          : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
@@ -1395,6 +1432,34 @@ async function initAdminAttendancePage() {
   }
 }
 
+window.__myAttendanceDayGroups = {};
+window.__adminAttendanceEmpGroups = {};
+
+window.viewMyAttendanceDaySessions = function(dateKey) {
+  const grp = window.__myAttendanceDayGroups && window.__myAttendanceDayGroups[dateKey];
+  if (!grp || typeof openAttendanceSessionsModal !== 'function') return;
+  const session = getSession() || {};
+  openAttendanceSessionsModal(grp, {
+    personName: session.userName || 'My Attendance',
+    empId: session.userId || grp.empId,
+    department: session.department || '',
+    date: dateKey
+  });
+};
+
+window.viewAdminStaffSessions = function(empKey) {
+  const grp = window.__adminAttendanceEmpGroups && window.__adminAttendanceEmpGroups[empKey];
+  if (!grp || typeof openAttendanceSessionsModal !== 'function') return;
+  const dateInput = document.getElementById('filterDate');
+  const selectedDate = (dateInput && dateInput.value) || grp.date || new Date().toISOString().split('T')[0];
+  openAttendanceSessionsModal(grp, {
+    personName: grp.name || grp.empId,
+    empId: grp.empId,
+    department: grp.department,
+    date: selectedDate
+  });
+};
+
 async function loadMyStaffAttendance() {
   const session = getSession();
   if (!session) return;
@@ -1407,7 +1472,7 @@ async function loadMyStaffAttendance() {
   const tbody = document.getElementById('myAttendanceBody');
 
   if (tbody) {
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">Loading your attendance records...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">Loading your attendance records...</td></tr>';
   }
 
   try {
@@ -1438,23 +1503,25 @@ async function loadMyStaffAttendance() {
       leaveMap[dStr] = l;
     });
 
-    const recordMap = {};
-    records.forEach(r => {
-      if (r.date) {
-        const dStr = r.date.split('T')[0];
-        recordMap[dStr] = r;
-      }
-    });
+    // Group multiple daily check-in/out sessions by date
+    const dayGroups = (typeof groupAttendanceSessions === 'function')
+      ? groupAttendanceSessions(records, 'byDate')
+      : {};
+    window.__myAttendanceDayGroups = dayGroups;
 
     let present = 0;
     let late = 0;
-    records.forEach(r => {
-      const st = (r.status || '').toLowerCase();
-      if (st === 'present') present++;
-      else if (st === 'late') late++;
+    let totalMonthlyCheckIns = 0;
+    let totalMonthlyCheckOuts = 0;
+    Object.values(dayGroups).forEach(grp => {
+      const st = (grp.status || '').toLowerCase();
+      if (st === 'late') late++;
+      else present++;
+      totalMonthlyCheckIns += grp.checkInCount || 0;
+      totalMonthlyCheckOuts += grp.checkOutCount || 0;
     });
 
-    const approvedLeavesCount = approvedLeaves.length;
+    const approvedLeavesCount = approvedLeaves.filter(l => !dayGroups[l.date.split('T')[0]]).length;
 
     // Calculate absent days and elapsed working days
     const totalDaysInMonth = new Date(year, month, 0).getDate();
@@ -1474,7 +1541,7 @@ async function loadMyStaffAttendance() {
         : (d.getDay() !== 0 && d.getDay() !== 6);
       if (isWorking) {
         workingDaysTotal++;
-        const hasCheckIn = !!recordMap[dFormatted];
+        const hasCheckIn = !!dayGroups[dFormatted];
         const hasLeave = !!leaveMap[dFormatted];
 
         if (d < today) {
@@ -1496,62 +1563,35 @@ async function loadMyStaffAttendance() {
     const elA = document.getElementById('myAttAbsent');
     const elLev = document.getElementById('myAttLeaves');
     const elR = document.getElementById('myAttRatio');
+    const elSess = document.getElementById('myAttSessions');
 
     if (elP) elP.textContent = present;
     if (elL) elL.textContent = late;
     if (elA) elA.textContent = absent;
     if (elLev) elLev.textContent = approvedLeavesCount;
     if (elR) elR.textContent = `${ratio}%`;
+    if (elSess) elSess.textContent = `${totalMonthlyCheckIns} In · ${totalMonthlyCheckOuts} Out`;
 
     // Render Monthly Calendar View
-    renderMyStaffCalendar(year, month, records, leaveMap);
+    renderMyStaffCalendar(year, month, records, leaveMap, dayGroups);
 
     if (tbody) {
-      // Build unified list of rows: actual attendance records + approved leaves
+      // Build unified list of daily rows: grouped daily attendance + approved leaves
       const allRows = [];
-      records.forEach(r => {
+      Object.keys(dayGroups).forEach(dateKey => {
         allRows.push({
-          date: r.date,
-          status: r.status || 'Present',
-          checkInTime: r.checkInTime,
-          checkInPhotoUrl: r.checkInPhotoUrl,
-          checkInLat: r.checkInLat,
-          checkInLng: r.checkInLng,
-          checkInAddress: r.checkInAddress,
-          checkInAccuracy: r.checkInAccuracy,
-          checkInClassification: r.checkInClassification,
-          checkInVerification: r.checkInVerification,
-          checkInStatusLabel: r.checkInStatusLabel,
-          checkInOfficeMatch: r.checkInOfficeMatch,
-          checkInBranchName: r.checkInBranchName,
-          checkInFlags: r.checkInFlags,
-          checkInErrorMessage: r.checkInErrorMessage,
-          checkOutTime: r.checkOutTime,
-          checkOutPhotoUrl: r.checkOutPhotoUrl,
-          checkOutLat: r.checkOutLat,
-          checkOutLng: r.checkOutLng,
-          checkOutAddress: r.checkOutAddress,
-          checkOutAccuracy: r.checkOutAccuracy,
-          checkOutClassification: r.checkOutClassification,
-          checkOutVerification: r.checkOutVerification,
-          checkOutStatusLabel: r.checkOutStatusLabel,
-          checkOutOfficeMatch: r.checkOutOfficeMatch,
-          checkOutBranchName: r.checkOutBranchName,
-          checkOutFlags: r.checkOutFlags,
-          checkOutErrorMessage: r.checkOutErrorMessage,
-          totalHours: r.totalHours
+          date: dateKey,
+          group: dayGroups[dateKey],
+          isLeave: false
         });
       });
 
       approvedLeaves.forEach(l => {
         const dStr = l.date.split('T')[0];
-        if (!recordMap[dStr]) {
+        if (!dayGroups[dStr]) {
           allRows.push({
             date: dStr,
             status: 'On Leave',
-            checkInTime: null,
-            checkOutTime: null,
-            totalHours: null,
             isLeave: true,
             reason: l.reason
           });
@@ -1561,53 +1601,60 @@ async function loadMyStaffAttendance() {
       allRows.sort((a, b) => new Date(b.date) - new Date(a.date));
 
       if (allRows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:2rem;">No attendance or leave records logged for this period.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">No attendance or leave records logged for this period.</td></tr>';
       } else {
-        tbody.innerHTML = allRows.map(r => {
-          const formattedDate = formatDate(r.date);
-          if (r.isLeave) {
+        tbody.innerHTML = allRows.map(row => {
+          const formattedDate = formatDate(row.date);
+          if (row.isLeave) {
             return `
               <tr>
                 <td><strong>${formattedDate}</strong></td>
                 <td><span class="badge badge-leave">On Leave</span></td>
-                <td colspan="2"><span style="color:#2563EB; font-weight:600;">Approved Leave</span> — ${escapeHtml(r.reason || 'Personal Leave')}</td>
+                <td><span style="color:#9CA3AF; font-size:0.8rem;">—</span></td>
+                <td colspan="2"><span style="color:#2563EB; font-weight:600;">Approved Leave</span> — ${escapeHtml(row.reason || 'Personal Leave')}</td>
                 <td colspan="2"><span style="color:#6B7280; font-size:0.85rem;">Excused Absence</span></td>
                 <td><strong>—</strong></td>
               </tr>
             `;
           }
 
+          const grp = row.group;
+          const firstS = grp.firstSession || {};
+          const latestS = grp.latestSession || firstS;
+          const outRef = grp.latestCompleted || latestS;
+          const isMulti = grp.checkInCount > 1;
+
           const inMeta = {
-            statusLabel: r.checkInStatusLabel,
-            officeMatch: r.checkInOfficeMatch,
-            branchName: r.checkInBranchName,
-            accuracy: r.checkInAccuracy,
-            classification: r.checkInClassification,
-            verification: r.checkInVerification,
-            lat: r.checkInLat,
-            lng: r.checkInLng,
-            flags: r.checkInFlags,
-            errorMessage: r.checkInErrorMessage
+            statusLabel: firstS.checkInStatusLabel,
+            officeMatch: firstS.checkInOfficeMatch,
+            branchName: firstS.checkInBranchName,
+            accuracy: firstS.checkInAccuracy,
+            classification: firstS.checkInClassification,
+            verification: firstS.checkInVerification,
+            lat: firstS.checkInLat,
+            lng: firstS.checkInLng,
+            flags: firstS.checkInFlags,
+            errorMessage: firstS.checkInErrorMessage
           };
           const outMeta = {
-            statusLabel: r.checkOutStatusLabel,
-            officeMatch: r.checkOutOfficeMatch,
-            branchName: r.checkOutBranchName,
-            accuracy: r.checkOutAccuracy,
-            classification: r.checkOutClassification,
-            verification: r.checkOutVerification,
-            lat: r.checkOutLat,
-            lng: r.checkOutLng,
-            flags: r.checkOutFlags,
-            errorMessage: r.checkOutErrorMessage
+            statusLabel: outRef.checkOutStatusLabel,
+            officeMatch: outRef.checkOutOfficeMatch,
+            branchName: outRef.checkOutBranchName,
+            accuracy: outRef.checkOutAccuracy,
+            classification: outRef.checkOutClassification,
+            verification: outRef.checkOutVerification,
+            lat: outRef.checkOutLat,
+            lng: outRef.checkOutLng,
+            flags: outRef.checkOutFlags,
+            errorMessage: outRef.checkOutErrorMessage
           };
 
           const safeInAddr = (typeof sanitizeLegacyLocationAddress === 'function')
-            ? sanitizeLegacyLocationAddress(r.checkInAddress, inMeta)
-            : (r.checkInAddress || 'Coordinates logged');
+            ? sanitizeLegacyLocationAddress(firstS.checkInAddress, inMeta)
+            : (firstS.checkInAddress || 'Coordinates logged');
           const safeOutAddr = (typeof sanitizeLegacyLocationAddress === 'function')
-            ? sanitizeLegacyLocationAddress(r.checkOutAddress, outMeta)
-            : (r.checkOutAddress || 'Coordinates logged');
+            ? sanitizeLegacyLocationAddress(outRef.checkOutAddress, outMeta)
+            : (outRef.checkOutAddress || 'Coordinates logged');
 
           const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
             ? formatPhase5StatusBadgeHtml(inMeta)
@@ -1616,61 +1663,83 @@ async function loadMyStaffAttendance() {
             ? formatPhase5StatusBadgeHtml(outMeta)
             : '';
 
-          let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (r.checkInPhotoUrl) {
-            inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'My Check-In Photo (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${escapeHtml(safeInAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
+          let inPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
+          if (firstS.checkInPhotoUrl) {
+            const safeInPhoto = String(firstS.checkInPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            inPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeInPhoto}', 'My Check-In Photo (${formattedDate})', 'Session #1 checked in at ${formatTime(firstS.checkInTime)} - ${escapeHtml(safeInAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
+              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Photo #1' : 'View Photo'}
             </button>`;
           }
 
           let inLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (r.checkInLat && r.checkInLng) {
+          if (firstS.checkInLat && firstS.checkInLng) {
             inLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${firstS.checkInLat}&mlon=${firstS.checkInLng}#map=17/${firstS.checkInLat}/${firstS.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(firstS.checkInLat).toFixed(4)}, ${Number(firstS.checkInLng).toFixed(4)})
               </a>
               ${inBadgeHtml}
             </div>`;
-          } else if (r.checkInAddress || r.checkInTime) {
+          } else if (firstS.checkInAddress || firstS.checkInTime) {
             inLoc = `<div><span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</span>${inBadgeHtml}</div>`;
           }
 
-          let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (r.checkOutPhotoUrl) {
-            outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'My Check-Out Photo (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${escapeHtml(safeOutAddr)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
-              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
+          let outPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
+          if (outRef.checkOutPhotoUrl) {
+            const safeOutPhoto = String(outRef.checkOutPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            outPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeOutPhoto}', 'My Check-Out Photo (${formattedDate})', 'Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)} - ${escapeHtml(safeOutAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
+              ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Latest Out Photo' : 'View Photo'}
             </button>`;
           }
 
           let outLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (r.checkOutLat && r.checkOutLng) {
+          if (outRef.checkOutLat && outRef.checkOutLng) {
             outLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${outRef.checkOutLat}&mlon=${outRef.checkOutLng}#map=17/${outRef.checkOutLat}/${outRef.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(outRef.checkOutLat).toFixed(4)}, ${Number(outRef.checkOutLng).toFixed(4)})
               </a>
               ${outBadgeHtml}
             </div>`;
-          } else if (r.checkOutAddress || r.checkOutTime) {
+          } else if (outRef.checkOutAddress || outRef.checkOutTime) {
             outLoc = `<div><span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</span>${outBadgeHtml}</div>`;
           }
+
+          const sessionCellHtml = (typeof renderSessionCountCellHtml === 'function')
+            ? renderSessionCountCellHtml(grp, row.date, 'viewMyAttendanceDaySessions')
+            : `${grp.checkInCount} In · ${grp.checkOutCount} Out`;
+
+          const checkInTimesHtml = (typeof renderInlineSessionTimesHtml === 'function')
+            ? renderInlineSessionTimesHtml(grp.sessions, 'checkInTime', row.date, 'viewMyAttendanceDaySessions')
+            : `<div style="font-weight:600; color:#1F2937;">${formatTime(firstS.checkInTime)}</div>`;
+
+          const checkOutTimesHtml = (typeof renderInlineSessionTimesHtml === 'function')
+            ? renderInlineSessionTimesHtml(grp.sessions, 'checkOutTime', row.date, 'viewMyAttendanceDaySessions')
+            : `<div style="font-weight:600; color:#1F2937;">${formatTime(outRef.checkOutTime)}</div>`;
+
+          const hoursSub = isMulti
+            ? `<div class="att-hours-sub">${grp.checkOutCount}/${grp.checkInCount} completed</div>`
+            : '';
 
           return `
             <tr>
               <td><strong>${formattedDate}</strong></td>
-              <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+              <td><span class="badge ${getStatusBadgeClass(grp.status)}">${escapeHtml(grp.status || 'Present')}</span></td>
+              <td>${sessionCellHtml}</td>
               <td>
-                <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkInTime)}</div>
-                <div style="margin-top:2px;">${inPhoto}</div>
+                ${checkInTimesHtml}
+                <div style="margin-top:3px;">${inPhoto}</div>
               </td>
               <td>${inLoc}</td>
               <td>
-                <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkOutTime)}</div>
-                <div style="margin-top:2px;">${outPhoto}</div>
+                ${checkOutTimesHtml}
+                <div style="margin-top:3px;">${outPhoto}</div>
               </td>
               <td>${outLoc}</td>
-              <td><strong>${r.totalHours ? r.totalHours + ' hrs' : '-'}</strong></td>
+              <td>
+                <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(grp.totalHoursFormatted || '—')}</strong>
+                ${hoursSub}
+              </td>
             </tr>
           `;
         }).join('');
@@ -1679,13 +1748,13 @@ async function loadMyStaffAttendance() {
   } catch (err) {
     console.error('Error fetching my staff attendance:', err);
     if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger" style="padding:2rem;">Failed to load attendance logs.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger" style="padding:2rem;">Failed to load attendance logs.</td></tr>';
     }
-    renderMyStaffCalendar(year, month, [], {});
+    renderMyStaffCalendar(year, month, [], {}, {});
   }
 }
 
-function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
+function renderMyStaffCalendar(year, month, records, leaveMap = {}, preGroupedDays = null) {
   const calendarGrid = document.getElementById('myCalendarGrid');
   if (!calendarGrid) return;
 
@@ -1704,14 +1773,9 @@ function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
   const firstDay = new Date(year, month - 1, 1).getDay();
   const totalDays = new Date(year, month, 0).getDate();
 
-  // Create date lookup map
-  const recordMap = {};
-  (records || []).forEach(r => {
-    if (r.date) {
-      const dStr = r.date.split('T')[0];
-      recordMap[dStr] = r;
-    }
-  });
+  const dayGroups = preGroupedDays || ((typeof groupAttendanceSessions === 'function')
+    ? groupAttendanceSessions(records || [], 'byDate')
+    : {});
 
   // Empty cells before first day of month
   for (let i = 0; i < firstDay; i++) {
@@ -1732,7 +1796,7 @@ function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
     const isWeekend = dateObj.getDay() === 0 || dateObj.getDay() === 6;
     const isToday = dateObj.getTime() === today.getTime();
     const dateFormatted = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const rec = recordMap[dateFormatted];
+    const grp = dayGroups[dateFormatted];
     const leaveRec = leaveMap[dateFormatted];
 
     let bg = '#FFFFFF';
@@ -1740,12 +1804,12 @@ function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
     let badgeColor = '';
     let extraInfo = '';
 
-    if (isWeekend) {
+    if (isWeekend && !grp) {
       bg = '#F3F4F6';
       badgeText = 'Weekend';
       badgeColor = '#9CA3AF';
-    } else if (rec) {
-      const st = (rec.status || '').toLowerCase();
+    } else if (grp) {
+      const st = (grp.status || '').toLowerCase();
       if (st === 'late') {
         bg = '#FFFBEB';
         badgeText = 'Late';
@@ -1755,9 +1819,14 @@ function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
         badgeText = 'Present';
         badgeColor = '#10B981';
       }
-      if (rec.checkInTime) {
-        extraInfo = `<div style="font-size:0.68rem; color:var(--text-gray); font-weight:500;">${formatTime(rec.checkInTime)}</div>`;
-      }
+      const firstIn = grp.firstSession && grp.firstSession.checkInTime ? formatTime(grp.firstSession.checkInTime) : '';
+      const multiTag = grp.checkInCount > 1
+        ? `<div style="font-size:0.65rem; color:#6D28D9; font-weight:700; font-variant-numeric:tabular-nums;">${grp.checkInCount} In · ${grp.checkOutCount} Out</div>`
+        : '';
+      extraInfo = `
+        ${firstIn ? `<div style="font-size:0.68rem; color:var(--text-gray); font-weight:500; font-variant-numeric:tabular-nums;">${firstIn}</div>` : ''}
+        ${multiTag}
+      `;
     } else if (leaveRec) {
       bg = '#EFF6FF';
       badgeText = 'Leave';
@@ -1777,8 +1846,14 @@ function renderMyStaffCalendar(year, month, records, leaveMap = {}) {
       min-height: 75px; background: ${bg}; border: 1px solid ${isToday ? '#4F46E5' : 'var(--border)'};
       border-radius: 8px; padding: 6px; display: flex; flex-direction: column;
       justify-content: space-between; font-size: 0.85rem; transition: transform 0.15s;
+      ${grp ? 'cursor: pointer;' : ''}
       ${isToday ? 'outline: 2px solid #C7D2FE; outline-offset: -1px;' : ''}
     `;
+
+    if (grp) {
+      cell.title = `Click to view all ${grp.checkInCount} check-in / ${grp.checkOutCount} check-out sessions`;
+      cell.onclick = () => window.viewMyAttendanceDaySessions(dateFormatted);
+    }
 
     cell.innerHTML = `
       <div style="font-weight: 700; color: var(--text-black);">${d}</div>
@@ -1796,7 +1871,7 @@ async function loadAdminAttendance() {
   const tbody = document.getElementById('adminAttendanceBody');
 
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:2rem;">Loading attendance records...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted" style="padding:2rem;">Loading attendance records...</td></tr>';
 
   try {
     const [attRes, empMap, leavesRes, empListRes] = await Promise.all([
@@ -1825,8 +1900,11 @@ async function loadAdminAttendance() {
       });
     }
 
-    const checkInMap = {};
-    records.forEach(r => { checkInMap[r.empId] = r; });
+    // Group ALL sessions for each employee on the selected date (instead of overwriting with only the latest login!)
+    const empSessionGroups = (typeof groupAttendanceSessions === 'function')
+      ? groupAttendanceSessions(records, 'byEmployee')
+      : {};
+    window.__adminAttendanceEmpGroups = {};
 
     const leaveMap = {};
     allLeaves.filter(l => l.date === date && (l.status || '').toLowerCase() === 'approved').forEach(l => {
@@ -1834,55 +1912,43 @@ async function loadAdminAttendance() {
     });
 
     let present = 0, late = 0, onLeave = 0, absent = 0;
+    let totalCheckInsDay = 0, totalCheckOutsDay = 0;
     const totalEmployees = allEmps.length;
 
     const selectedDateObj = new Date(date + 'T00:00:00');
-    const isWeekend = (selectedDateObj.getDay() === 0 || selectedDateObj.getDay() === 6);
+    const isWorkingDay = typeof isCompanyWorkingDay === 'function'
+      ? isCompanyWorkingDay(date)
+      : (selectedDateObj.getDay() !== 0 && selectedDateObj.getDay() !== 6);
+    const isWeekend = !isWorkingDay;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const isPastOrToday = selectedDateObj <= today;
 
     const fullStaffRows = allEmps.map(emp => {
-      const rec = checkInMap[emp.id];
+      const grp = empSessionGroups[emp.id];
       const leave = leaveMap[emp.id];
 
-      if (rec) {
-        const st = (rec.status || '').toLowerCase();
+      if (grp) {
+        const enrichedGrp = {
+          ...grp,
+          name: emp.name || grp.name || emp.id,
+          department: emp.department || grp.department || 'General',
+          date
+        };
+        window.__adminAttendanceEmpGroups[emp.id] = enrichedGrp;
+
+        const st = (enrichedGrp.status || '').toLowerCase();
         if (st === 'late') late++;
         else present++;
+        totalCheckInsDay += enrichedGrp.checkInCount || 0;
+        totalCheckOutsDay += enrichedGrp.checkOutCount || 0;
 
         return {
           empId: emp.id,
-          name: emp.name || rec.name || emp.id,
-          department: emp.department || rec.department || 'General',
-          checkInTime: rec.checkInTime,
-          checkInPhotoUrl: rec.checkInPhotoUrl,
-          checkInLat: rec.checkInLat,
-          checkInLng: rec.checkInLng,
-          checkInAddress: rec.checkInAddress,
-          checkInAccuracy: rec.checkInAccuracy,
-          checkInClassification: rec.checkInClassification,
-          checkInVerification: rec.checkInVerification,
-          checkInStatusLabel: rec.checkInStatusLabel,
-          checkInOfficeMatch: rec.checkInOfficeMatch,
-          checkInBranchName: rec.checkInBranchName,
-          checkInFlags: rec.checkInFlags,
-          checkInErrorMessage: rec.checkInErrorMessage,
-          checkOutTime: rec.checkOutTime,
-          checkOutPhotoUrl: rec.checkOutPhotoUrl,
-          checkOutLat: rec.checkOutLat,
-          checkOutLng: rec.checkOutLng,
-          checkOutAddress: rec.checkOutAddress,
-          checkOutAccuracy: rec.checkOutAccuracy,
-          checkOutClassification: rec.checkOutClassification,
-          checkOutVerification: rec.checkOutVerification,
-          checkOutStatusLabel: rec.checkOutStatusLabel,
-          checkOutOfficeMatch: rec.checkOutOfficeMatch,
-          checkOutBranchName: rec.checkOutBranchName,
-          checkOutFlags: rec.checkOutFlags,
-          checkOutErrorMessage: rec.checkOutErrorMessage,
-          totalHours: rec.totalHours,
-          status: rec.status || 'Present',
+          name: enrichedGrp.name,
+          department: enrichedGrp.department,
+          group: enrichedGrp,
+          status: enrichedGrp.status || 'Present',
           statusType: st === 'late' ? 'late' : 'present'
         };
       } else if (leave) {
@@ -1891,9 +1957,6 @@ async function loadAdminAttendance() {
           empId: emp.id,
           name: emp.name,
           department: emp.department || 'General',
-          checkInTime: null,
-          checkOutTime: null,
-          totalHours: null,
           status: 'On Leave',
           statusType: 'leave',
           notes: leave.reason || 'Approved Leave'
@@ -1906,10 +1969,7 @@ async function loadAdminAttendance() {
           empId: emp.id,
           name: emp.name,
           department: emp.department || 'General',
-          checkInTime: null,
-          checkOutTime: null,
-          totalHours: null,
-          status: isWeekend ? 'Weekend' : (isPastOrToday ? 'Absent' : 'Pending'),
+          status: isWeekend ? 'Non-Working' : (isPastOrToday ? 'Absent' : 'Pending'),
           statusType: isWeekend ? 'weekend' : (isPastOrToday ? 'absent' : 'pending')
         };
       }
@@ -1920,12 +1980,14 @@ async function loadAdminAttendance() {
     const elL = document.getElementById('attLateCount');
     const elLev = document.getElementById('attLeaveCount');
     const elA = document.getElementById('attAbsentCount');
+    const elSess = document.getElementById('attSessionsCount');
 
     if (elTot) elTot.textContent = totalEmployees;
     if (elP) elP.textContent = present;
     if (elL) elL.textContent = late;
     if (elLev) elLev.textContent = onLeave;
     if (elA) elA.textContent = absent;
+    if (elSess) elSess.textContent = `${totalCheckInsDay} In · ${totalCheckOutsDay} Out`;
 
     tbody.innerHTML = fullStaffRows.map(r => {
       const safeName = (r.name || r.empId || '').replace(/'/g, "\\'");
@@ -1935,9 +1997,10 @@ async function loadAdminAttendance() {
           <tr>
             <td>
               <div style="font-weight: 700; color: #1F2937; font-size: 0.95rem;">${escapeHtml(r.name)}</div>
-              <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${r.empId}</div>
+              <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${escapeHtml(r.empId)}</div>
             </td>
             <td><span class="badge" style="background:#F3F4F6; color:#374151; font-weight: 500;">${escapeHtml(r.department)}</span></td>
+            <td><span style="color:#9CA3AF; font-size:0.8rem;">—</span></td>
             <td colspan="2"><span style="color:#2563EB; font-weight:600;">Approved Leave</span> — ${escapeHtml(r.notes || 'Personal Leave')}</td>
             <td colspan="2"><span style="color:#6B7280; font-size:0.85rem;">Excused Absence</span></td>
             <td><strong>—</strong></td>
@@ -1952,16 +2015,23 @@ async function loadAdminAttendance() {
           <tr>
             <td>
               <div style="font-weight: 700; color: #1F2937; font-size: 0.95rem;">${escapeHtml(r.name)}</div>
-              <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${r.empId}</div>
+              <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${escapeHtml(r.empId)}</div>
             </td>
             <td><span class="badge" style="background:#F3F4F6; color:#374151; font-weight: 500;">${escapeHtml(r.department)}</span></td>
+            <td><span style="color:#9CA3AF; font-size:0.8rem;">0 In · 0 Out</span></td>
             <td colspan="2"><span style="color:#9CA3AF;">Not checked in</span></td>
             <td colspan="2"><span style="color:#9CA3AF;">--:--</span></td>
             <td><strong>—</strong></td>
-            <td><span class="badge ${badgeClass}">${r.status}</span></td>
+            <td><span class="badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
           </tr>
         `;
       }
+
+      const grp = r.group;
+      const firstS = grp.firstSession || {};
+      const latestS = grp.latestSession || firstS;
+      const outRef = grp.latestCompleted || latestS;
+      const isMulti = grp.checkInCount > 1;
 
       const toThumbUrl = (url) => {
         if (!url) return '';
@@ -1974,17 +2044,18 @@ async function loadAdminAttendance() {
         return s;
       };
 
-      const renderPhotoBtn = (url, titleText, captionText) => {
-        if (!url) return '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
+      const renderPhotoBtn = (url, titleText, captionText, labelText) => {
+        if (!url) return '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
         const thumb = toThumbUrl(url);
-        return `<button type="button" onclick="viewAttendancePhoto('${escapeHtml(url)}', '${titleText}', '${captionText}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:8px; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:6px; margin-top:4px;">
-            <img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:28px; height:28px; border-radius:6px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">
-            <span>View Photo</span>
+        const safeUrl = String(url).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `<button type="button" onclick="viewAttendancePhoto('${safeUrl}', '${titleText}', '${captionText}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:8px; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:5px; margin-top:4px;">
+            <img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:24px; height:24px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">
+            <span>${labelText || 'View Photo'}</span>
           </button>`;
       };
 
-      const checkInPhoto = renderPhotoBtn(r.checkInPhotoUrl, `${safeName} Check-In Proof`, `Checked in at ${formatTime(r.checkInTime)}`);
-      const checkOutPhoto = renderPhotoBtn(r.checkOutPhotoUrl, `${safeName} Check-Out Proof`, `Checked out at ${formatTime(r.checkOutTime)}`);
+      const checkInPhoto = renderPhotoBtn(firstS.checkInPhotoUrl, `${safeName} Check-In Proof`, `Session #1 checked in at ${formatTime(firstS.checkInTime)}`, isMulti ? 'Photo #1' : 'View Photo');
+      const checkOutPhoto = renderPhotoBtn(outRef.checkOutPhotoUrl, `${safeName} Check-Out Proof`, `Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)}`, isMulti ? 'Latest Out Photo' : 'View Photo');
 
       const formatLocMetaBadge = (cls, acc, ver, extra = {}) => {
         if (typeof formatPhase5StatusBadgeHtml === 'function') {
@@ -2012,74 +2083,100 @@ async function loadAdminAttendance() {
       };
 
       const inExtra = {
-        statusLabel: r.checkInStatusLabel,
-        officeMatch: r.checkInOfficeMatch,
-        branchName: r.checkInBranchName,
-        lat: r.checkInLat,
-        lng: r.checkInLng,
-        flags: r.checkInFlags,
-        errorMessage: r.checkInErrorMessage
+        statusLabel: firstS.checkInStatusLabel,
+        officeMatch: firstS.checkInOfficeMatch,
+        branchName: firstS.checkInBranchName,
+        lat: firstS.checkInLat,
+        lng: firstS.checkInLng,
+        flags: firstS.checkInFlags,
+        errorMessage: firstS.checkInErrorMessage
       };
       const outExtra = {
-        statusLabel: r.checkOutStatusLabel,
-        officeMatch: r.checkOutOfficeMatch,
-        branchName: r.checkOutBranchName,
-        lat: r.checkOutLat,
-        lng: r.checkOutLng,
-        flags: r.checkOutFlags,
-        errorMessage: r.checkOutErrorMessage
+        statusLabel: outRef.checkOutStatusLabel,
+        officeMatch: outRef.checkOutOfficeMatch,
+        branchName: outRef.checkOutBranchName,
+        lat: outRef.checkOutLat,
+        lng: outRef.checkOutLng,
+        flags: outRef.checkOutFlags,
+        errorMessage: outRef.checkOutErrorMessage
       };
 
       const safeInAddr = (typeof sanitizeLegacyLocationAddress === 'function')
-        ? sanitizeLegacyLocationAddress(r.checkInAddress, { ...inExtra, classification: r.checkInClassification, accuracy: r.checkInAccuracy, verification: r.checkInVerification })
-        : (r.checkInAddress || 'Coordinates logged');
+        ? sanitizeLegacyLocationAddress(firstS.checkInAddress, { ...inExtra, classification: firstS.checkInClassification, accuracy: firstS.checkInAccuracy, verification: firstS.checkInVerification })
+        : (firstS.checkInAddress || 'Coordinates logged');
       const safeOutAddr = (typeof sanitizeLegacyLocationAddress === 'function')
-        ? sanitizeLegacyLocationAddress(r.checkOutAddress, { ...outExtra, classification: r.checkOutClassification, accuracy: r.checkOutAccuracy, verification: r.checkOutVerification })
-        : (r.checkOutAddress || 'Coordinates logged');
+        ? sanitizeLegacyLocationAddress(outRef.checkOutAddress, { ...outExtra, classification: outRef.checkOutClassification, accuracy: outRef.checkOutAccuracy, verification: outRef.checkOutVerification })
+        : (outRef.checkOutAddress || 'Coordinates logged');
 
-      const checkInLoc = (r.checkInLat && r.checkInLng)
+      const checkInLoc = (firstS.checkInLat && firstS.checkInLng)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(r.checkInLat).toFixed(4)}, ${Number(r.checkInLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${firstS.checkInLat}&mlon=${firstS.checkInLng}#map=17/${firstS.checkInLat}/${firstS.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(firstS.checkInLat).toFixed(4)}, ${Number(firstS.checkInLng).toFixed(4)})
             </a>
-            ${formatLocMetaBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}
+            ${formatLocMetaBadge(firstS.checkInClassification, firstS.checkInAccuracy, firstS.checkInVerification, inExtra)}
           </div>`
-        : (r.checkInTime
-            ? `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</span>${formatLocMetaBadge(r.checkInClassification, r.checkInAccuracy, r.checkInVerification, inExtra)}`
+        : (firstS.checkInTime
+            ? `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</span>${formatLocMetaBadge(firstS.checkInClassification, firstS.checkInAccuracy, firstS.checkInVerification, inExtra)}`
             : '<span style="font-size:0.82rem; color:#9CA3AF;">—</span>');
 
-      const checkOutLoc = (r.checkOutLat && r.checkOutLng)
+      const checkOutLoc = (outRef.checkOutLat && outRef.checkOutLng)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(r.checkOutLat).toFixed(4)}, ${Number(r.checkOutLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${outRef.checkOutLat}&mlon=${outRef.checkOutLng}#map=17/${outRef.checkOutLat}/${outRef.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(outRef.checkOutLat).toFixed(4)}, ${Number(outRef.checkOutLng).toFixed(4)})
             </a>
-            ${formatLocMetaBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}
+            ${formatLocMetaBadge(outRef.checkOutClassification, outRef.checkOutAccuracy, outRef.checkOutVerification, outExtra)}
           </div>`
-        : (r.checkOutTime
-            ? `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</span>${formatLocMetaBadge(r.checkOutClassification, r.checkOutAccuracy, r.checkOutVerification, outExtra)}`
+        : (outRef.checkOutTime
+            ? `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</span>${formatLocMetaBadge(outRef.checkOutClassification, outRef.checkOutAccuracy, outRef.checkOutVerification, outExtra)}`
             : '<span style="font-size:0.82rem; color:#9CA3AF;">—</span>');
+
+      const sessionCellHtml = (typeof renderSessionCountCellHtml === 'function')
+        ? renderSessionCountCellHtml(grp, r.empId, 'viewAdminStaffSessions')
+        : `${grp.checkInCount} In · ${grp.checkOutCount} Out`;
+
+      const checkInTimesHtml = (typeof renderInlineSessionTimesHtml === 'function')
+        ? renderInlineSessionTimesHtml(grp.sessions, 'checkInTime', r.empId, 'viewAdminStaffSessions')
+        : `<div>${formatTime(firstS.checkInTime)}</div>`;
+
+      const checkOutTimesHtml = (typeof renderInlineSessionTimesHtml === 'function')
+        ? renderInlineSessionTimesHtml(grp.sessions, 'checkOutTime', r.empId, 'viewAdminStaffSessions')
+        : `<div>${formatTime(outRef.checkOutTime)}</div>`;
+
+      const hoursSub = isMulti
+        ? `<div class="att-hours-sub">${grp.checkOutCount}/${grp.checkInCount} completed</div>`
+        : '';
 
       return `
         <tr>
           <td>
             <div style="font-weight: 700; color: #1F2937; font-size: 0.95rem;">${escapeHtml(r.name)}</div>
-            <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${r.empId}</div>
+            <div style="font-size: 0.78rem; color: #6B7280; margin-top: 2px;">ID: ${escapeHtml(r.empId)}</div>
           </td>
           <td><span class="badge" style="background:#F3F4F6; color:#374151; font-weight: 500;">${escapeHtml(r.department)}</span></td>
-          <td>${formatTime(r.checkInTime)} <br>${checkInPhoto}</td>
+          <td>${sessionCellHtml}</td>
+          <td>
+            ${checkInTimesHtml}
+            ${checkInPhoto}
+          </td>
           <td>${checkInLoc}</td>
-          <td>${formatTime(r.checkOutTime)} <br>${checkOutPhoto}</td>
+          <td>
+            ${checkOutTimesHtml}
+            ${checkOutPhoto}
+          </td>
           <td>${checkOutLoc}</td>
-          <td><strong>${r.totalHours ? r.totalHours + ' hrs' : '-'}</strong></td>
-          <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+          <td>
+            <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(grp.totalHoursFormatted || '—')}</strong>
+            ${hoursSub}
+          </td>
+          <td><span class="badge ${getStatusBadgeClass(grp.status)}">${escapeHtml(grp.status || 'Present')}</span></td>
         </tr>
       `;
     }).join('');
   } catch (err) {
     console.error('Error fetching admin attendance:', err);
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger" style="padding:2rem;">Failed to load attendance logs.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-danger" style="padding:2rem;">Failed to load attendance logs.</td></tr>';
   }
 }
 

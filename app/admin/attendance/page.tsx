@@ -69,6 +69,11 @@ export default function AdminAttendancePage() {
       if (modal) modal.style.display = 'none';
     };
 
+    w.closeAttendanceSessionsModal = () => {
+      const modal = document.getElementById('attendanceSessionsModal');
+      if (modal) modal.style.display = 'none';
+    };
+
     w.buildAdminSidebar?.('attendance');
     w.initAdminAttendancePage?.();
     initializedRef.current = true;
@@ -201,6 +206,12 @@ export default function AdminAttendancePage() {
                   0%
                 </div>
               </div>
+              <div className="card stat-card" style={{ borderLeft: '4px solid #7C3AED', padding: '1rem' }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-gray)', fontWeight: 600 }}>CHECK-INS / OUTS</div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#5B21B6', fontVariantNumeric: 'tabular-nums' }} id="myAttSessions">
+                  0 In · 0 Out
+                </div>
+              </div>
             </div>
 
             <div className="card" style={{ marginBottom: '1.5rem' }}>
@@ -246,6 +257,7 @@ export default function AdminAttendancePage() {
                       <tr>
                         <th>Date</th>
                         <th>Status</th>
+                        <th>Sessions (In / Out)</th>
                         <th>Check-In &amp; Photo</th>
                         <th>Check-In Location (GPS &amp; Address)</th>
                         <th>Check-Out &amp; Photo</th>
@@ -255,7 +267,7 @@ export default function AdminAttendancePage() {
                     </thead>
                     <tbody id="myAttendanceBody">
                       <tr>
-                        <td colSpan={7} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
+                        <td colSpan={8} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
                           Loading my records...
                         </td>
                       </tr>
@@ -326,11 +338,17 @@ export default function AdminAttendancePage() {
                   0
                 </div>
               </div>
+              <div className="card stat-card" style={{ borderLeft: '4px solid #7C3AED', padding: '1rem' }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-gray)', fontWeight: 600 }}>TOTAL SESSIONS</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#5B21B6', fontVariantNumeric: 'tabular-nums' }} id="attSessionsCount">
+                  0 In · 0 Out
+                </div>
+              </div>
             </div>
 
             <div className="card">
               <div className="card-header">
-                <h3>Staff Attendance Records with Photo &amp; GPS Coordinates</h3>
+                <h3>Staff Attendance Records with Multi-Login Sessions, Photo &amp; GPS</h3>
               </div>
               <div className="card-body">
                 <div style={{ overflowX: 'auto' }}>
@@ -339,6 +357,7 @@ export default function AdminAttendancePage() {
                       <tr>
                         <th>Employee / Student</th>
                         <th>Department</th>
+                        <th>Sessions (In / Out)</th>
                         <th>Check-In &amp; Photo</th>
                         <th>Check-In Location</th>
                         <th>Check-Out &amp; Photo</th>
@@ -349,7 +368,7 @@ export default function AdminAttendancePage() {
                     </thead>
                     <tbody id="adminAttendanceBody">
                       <tr>
-                        <td colSpan={8} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
+                        <td colSpan={9} className="text-center" style={{ padding: '2rem', color: 'var(--text-gray)' }}>
                           Loading attendance...
                         </td>
                       </tr>
@@ -361,13 +380,76 @@ export default function AdminAttendancePage() {
           </div>
 
       <div
+        id="attendanceSessionsModal"
+        className="att-sessions-modal-backdrop"
+        onClick={() => (window as any).closeAttendanceSessionsModal?.()}
+      >
+        <div className="att-sessions-modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="att-sessions-modal-header">
+            <div>
+              <h3 className="att-sessions-modal-title" id="sessionsModalTitle">
+                Daily Check-In &amp; Check-Out Sessions
+              </h3>
+              <div className="att-sessions-modal-subtitle" id="sessionsModalSubtitle">
+                Complete chronological session log
+              </div>
+            </div>
+            <button
+              type="button"
+              className="att-sessions-modal-close"
+              aria-label="Close sessions dialog"
+              onClick={() => (window as any).closeAttendanceSessionsModal?.()}
+            >
+              &times;
+            </button>
+          </div>
+
+          <div className="att-sessions-summary-bar">
+            <div className="att-sessions-summary-cell">
+              <span className="att-sessions-summary-label">Total Check-Ins</span>
+              <span className="att-sessions-summary-val is-in" id="sessionsModalCheckIns">0</span>
+            </div>
+            <div className="att-sessions-summary-cell">
+              <span className="att-sessions-summary-label">Total Check-Outs</span>
+              <span className="att-sessions-summary-val is-out" id="sessionsModalCheckOuts">0</span>
+            </div>
+            <div className="att-sessions-summary-cell">
+              <span className="att-sessions-summary-label">Active Sessions</span>
+              <span className="att-sessions-summary-val is-active" id="sessionsModalActive">0</span>
+            </div>
+            <div className="att-sessions-summary-cell">
+              <span className="att-sessions-summary-label">Cumulative Hours</span>
+              <span className="att-sessions-summary-val" id="sessionsModalTotalHours">—</span>
+            </div>
+          </div>
+
+          <div className="att-sessions-scroll-wrap">
+            <div className="att-sessions-scroll-box modal-inner-scroll-body" id="sessionsModalList"></div>
+          </div>
+
+          <div className="att-sessions-modal-footer">
+            <span style={{ fontSize: '0.78rem', color: '#64748B' }} id="sessionsModalFooterNote">
+              Showing all recorded check-in and check-out entries in chronological order
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => (window as any).closeAttendanceSessionsModal?.()}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
         id="attendancePhotoModal"
         style={{
           display: 'none',
           position: 'fixed',
           inset: 0,
           background: 'rgba(0,0,0,0.75)',
-          zIndex: 99999,
+          zIndex: 100010,
           alignItems: 'center',
           justifyContent: 'center',
           padding: '1rem',

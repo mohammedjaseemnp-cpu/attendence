@@ -169,12 +169,12 @@ function deduplicateRoles(roles) {
 
 function normalizeRoleDataScope(roleId, rawScope) {
   const cid = cleanRoleId(roleId);
-  if (cid === 'superadmin') return 'all';
-  if (rawScope === 'team' || rawScope === 'all') return rawScope;
-  if (typeof getDefaultRoleDataScope === 'function') {
-    return getDefaultRoleDataScope(cid);
-  }
-  return (cid === 'teamlead' || cid === 'instructor') ? 'team' : 'all';
+  if (cid === 'superadmin' || cid === 'admin' || cid === 'administrator') return 'all';
+  if (!cid || cid === 'trainee' || cid === 'student') return 'self';
+  const tier = getRoleTier(cid);
+  if (tier <= 2) return 'all';
+  if (tier >= 8) return 'self';
+  return 'team';
 }
 
 function getRoleScopesMap() {
@@ -258,18 +258,19 @@ function wouldCreateLeaderCycle(empId, candidateLeaderId, employeesList) {
   return false;
 }
 
-function resolveCallerTeamScope(enrichedData, employeesOverride) {
+function resolveCallerTeamScope(authOrData, employeesOverride) {
+  const verifiedAuth = (authOrData && authOrData._verifiedAuth) ? authOrData._verifiedAuth : null;
   const session = (typeof getSession === 'function') ? getSession() : null;
   const callerId = String(
+    (verifiedAuth && verifiedAuth.empId) ||
     (session && session.userId) ||
-    (enrichedData && enrichedData.callerId) ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) ||
     (typeof localStorage !== 'undefined' && localStorage.getItem('userId')) ||
     ''
   ).trim();
   const callerRole = String(
+    (verifiedAuth && verifiedAuth.role) ||
     (session && session.userRole) ||
-    (enrichedData && enrichedData.callerRole) ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
     (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
     ''
@@ -277,23 +278,48 @@ function resolveCallerTeamScope(enrichedData, employeesOverride) {
 
   const cleanRole = cleanRoleId(callerRole);
   const tier = getRoleTier(callerRole);
-  if (!callerId || callerId.toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1) {
-    return { isScoped: false, callerId, callerRole, allowedIds: null };
+  const isSuperAdmin = callerId.toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1;
+  const isAdmin = isSuperAdmin || cleanRole === 'admin' || cleanRole === 'administrator' || tier <= 2;
+
+  if (!callerId) {
+    return { scope: 'self', isScoped: true, callerId: '', callerRole: '', allowedIds: new Set() };
   }
 
-  const scope = (typeof getRoleDataScope === 'function')
-    ? getRoleDataScope(callerRole)
-    : normalizeRoleDataScope(callerRole, getRoleScopesMap()[cleanRole]);
+  if (isAdmin) {
+    return { scope: 'all', isScoped: false, callerId, callerRole, allowedIds: null };
+  }
 
-  if (scope !== 'team') {
-    return { isScoped: false, callerId, callerRole, allowedIds: null };
+  const scope = normalizeRoleDataScope(callerRole);
+
+  if (scope === 'self') {
+    return {
+      scope: 'self',
+      isScoped: true,
+      callerId,
+      callerRole,
+      allowedIds: new Set([callerId.toUpperCase()])
+    };
   }
 
   const allowedIds = (typeof getScopedEmployeeIdsForUser === 'function')
     ? getScopedEmployeeIdsForUser(callerId, employeesOverride)
-    : new Set([callerId.toUpperCase()]);
+    : (() => {
+        const set = new Set([callerId.toUpperCase()]);
+        const list = Array.isArray(employeesOverride) ? employeesOverride : [];
+        const leaderMap = getLeaderAssignmentsMap();
+        list.forEach(emp => {
+          if (!emp || !emp.id) return;
+          const assignedLeader = String(
+            (leaderMap[emp.id] !== undefined ? leaderMap[emp.id] : emp.leaderId) || ''
+          ).trim().toUpperCase();
+          if (assignedLeader && assignedLeader === callerId.toUpperCase()) {
+            set.add(String(emp.id).trim().toUpperCase());
+          }
+        });
+        return set;
+      })();
 
-  return { isScoped: true, callerId, callerRole, allowedIds };
+  return { scope: 'team', isScoped: true, callerId, callerRole, allowedIds };
 }
 
 function applyTeamScopeToReadResult(action, result, enrichedData) {
@@ -830,11 +856,13 @@ async function apiCall(action, data = {}) {
     ''
   ));
 
+  // Never rely on client-supplied callerRole/callerId for authorization;
+  // keep payload clean so the backend derives identity solely from the verified token.
   const enrichedData = {
-    callerRole,
-    callerId,
     ...data
   };
+  delete enrichedData._auth;
+  delete enrichedData._verifiedAuth;
 
   // Client-Side RBAC Guard for System Configuration Actions
   if (['updateRolePermissions', 'createRole', 'updateRole', 'deleteRole'].includes(action)) {
@@ -924,13 +952,22 @@ async function apiCall(action, data = {}) {
     const directUrl = getActiveDirectUrl();
     const useDirectOverride = (typeof localStorage !== 'undefined' && localStorage.getItem('techy_backend_mode') === 'direct' && directUrl);
     const primaryTarget = useDirectOverride ? directUrl : API_URL;
+    const isSameOriginProxy = primaryTarget === API_URL && typeof API_URL === 'string' && API_URL.startsWith('/');
+    const reqHeaders = isSameOriginProxy
+      ? {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      : undefined;
 
     try {
       response = await fetch(primaryTarget, {
         method: 'POST',
+        ...(reqHeaders ? { headers: reqHeaders } : {}),
         body: payload,
       });
-      if (!response.ok && primaryTarget !== directUrl) {
+      // Do NOT fallback on authoritative 4xx authorization/validation responses (400/401/403/404/405)
+      if (!response.ok && response.status >= 500 && primaryTarget !== directUrl) {
         throw new Error(`HTTP ${response.status}`);
       }
     } catch (fetchErr) {
@@ -945,11 +982,14 @@ async function apiCall(action, data = {}) {
       }
     }
 
-    if (!response.ok) {
+    if (!response.ok && response.status >= 500) {
       throw new Error(`Server responded with status ${response.status}`);
     }
 
     const result = await response.json();
+    if (result && typeof result === 'object' && !result.statusCode && !response.ok) {
+      result.statusCode = response.status;
+    }
     console.log(`[API ${action}] Result:`, result);
 
     // If Apps Script hasn't been redeployed with new actions yet, gracefully use local fallback
@@ -962,10 +1002,14 @@ async function apiCall(action, data = {}) {
       return fallbackRes;
     }
 
-    // If unauthorized or session expired, prompt re-login and redirect
-    if (result && !result.success && result.message && result.message.startsWith('Unauthorized:')) {
+    // If unauthorized or session expired (401), prompt re-login and redirect
+    if (
+      result &&
+      !result.success &&
+      (response.status === 401 || result.statusCode === 401 || (result.message && result.message.startsWith('Unauthorized:')))
+    ) {
       console.warn('[Security] Unauthorized or expired session token:', result.message);
-      if (typeof window !== 'undefined' && window.location && !window.location.pathname.endsWith('index.html')) {
+      if (typeof window !== 'undefined' && window.location && !window.location.pathname.endsWith('index.html') && window.location.pathname !== '/') {
         if (typeof showToast === 'function') {
           showToast('Session expired. Redirecting to login...', 'warning');
         }
@@ -978,6 +1022,12 @@ async function apiCall(action, data = {}) {
           }
         }, 1200);
       }
+      return result;
+    }
+
+    // For authoritative 403 Forbidden or 404 Not Found responses, return immediately without local fallback
+    if (result && !result.success && (response.status === 403 || response.status === 404 || result.statusCode === 403 || result.statusCode === 404)) {
+      return result;
     }
 
     // Merge custom and renamed roles stored in localStorage with remote roles list
@@ -1131,20 +1181,54 @@ async function apiCall(action, data = {}) {
           const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
           const multiAllowed = isUserMultiLoginAllowed(empId);
           const extraSessions = getExtraDailySessionsForToday(empId);
-          if (extraSessions.length > 0) {
-            const latestExtra = extraSessions[extraSessions.length - 1];
+          const baseSessions = (result.data && Array.isArray(result.data.todaySessions))
+            ? result.data.todaySessions
+            : (result.data ? [result.data] : []);
+          const mergedToday = mergeUniqueAttendanceSessions(baseSessions, extraSessions);
+          if (mergedToday.length > 0) {
+            const latest = mergedToday[mergedToday.length - 1];
+            const outCount = mergedToday.filter(s => s && s.checkOutTime && String(s.checkOutTime).trim() !== '').length;
+            const totalHrs = mergedToday.reduce((sum, s) => sum + parseHoursNumeric(s.totalHours, s.checkInTime, s.checkOutTime, s.checkInServerTime, s.checkOutServerTime), 0);
             result.data = {
-              ...latestExtra,
-              sessionCount: (result.data ? 1 : 0) + extraSessions.length,
-              allowMultipleLogin: multiAllowed
-            };
-          } else if (result.data) {
-            result.data = {
-              ...result.data,
-              sessionCount: result.data.sessionCount || 1,
+              ...latest,
+              sessionNumber: mergedToday.length,
+              sessionCount: mergedToday.length,
+              checkInCount: mergedToday.length,
+              checkOutCount: outCount,
+              totalDailyHours: Math.round(totalHrs * 100) / 100,
+              todaySessions: mergedToday.map((s, idx) => ({ ...s, sessionNumber: idx + 1, totalSessions: mergedToday.length })),
               allowMultipleLogin: multiAllowed
             };
           }
+        } else if (action === 'getAttendance') {
+          const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
+          const month = enrichedData.month || (enrichedData.data && enrichedData.data.month);
+          const year = enrichedData.year || (enrichedData.data && enrichedData.data.year);
+          const remoteList = Array.isArray(result.data) ? result.data : (result.data && Array.isArray(result.data.records) ? result.data.records : []);
+          const localExtras = getAllExtraDailySessions({ empId, month, year });
+          const mergedList = mergeUniqueAttendanceSessions(remoteList, localExtras);
+          if (Array.isArray(result.data)) {
+            result.data = mergedList;
+          } else if (result.data && Array.isArray(result.data.records)) {
+            result.data.records = mergedList;
+          }
+        } else if (action === 'getAllAttendance') {
+          const targetDate = enrichedData.date || (enrichedData.data && enrichedData.data.date) || new Date().toISOString().split('T')[0];
+          const remoteList = Array.isArray(result.data) ? result.data : (result.data && Array.isArray(result.data.records) ? result.data.records : []);
+          const localExtras = getAllExtraDailySessions({ date: targetDate });
+          const mergedList = mergeUniqueAttendanceSessions(remoteList, localExtras);
+          if (Array.isArray(result.data)) {
+            result.data = mergedList;
+          } else if (result.data && Array.isArray(result.data.records)) {
+            result.data.records = mergedList;
+          }
+        } else if (action === 'getDashboardStats' && result.data) {
+          const todayStrNow = new Date().toISOString().split('T')[0];
+          const remoteToday = Array.isArray(result.data.todayRecords) ? result.data.todayRecords : [];
+          const localExtrasToday = getAllExtraDailySessions({ date: todayStrNow });
+          const mergedTodayAll = mergeUniqueAttendanceSessions(remoteToday, localExtrasToday);
+          result.data.todayRecords = mergedTodayAll;
+          result.data.totalSessionsToday = mergedTodayAll.length;
         }
 
         if (action === 'getAssets' && Array.isArray(result.data)) {
@@ -1373,10 +1457,460 @@ function saveExtraDailySessionsForToday(empId, sessionsList) {
   } catch (_) {}
 }
 
+function getAllExtraDailySessions(filter = {}) {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const store = JSON.parse(localStorage.getItem('techy_extra_daily_sessions') || '{}') || {};
+    const out = [];
+    Object.keys(store).forEach(key => {
+      const list = Array.isArray(store[key]) ? store[key] : [];
+      list.forEach(item => {
+        if (!item) return;
+        const dStr = String(item.date || '').split('T')[0];
+        if (filter.empId && String(item.empId || '').trim() !== String(filter.empId).trim()) return;
+        if (filter.date && dStr !== String(filter.date).split('T')[0]) return;
+        if (filter.month && filter.year && dStr) {
+          const parts = dStr.split('-');
+          if (parts.length < 2) return;
+          if (parseInt(parts[0], 10) !== parseInt(filter.year, 10) || parseInt(parts[1], 10) !== parseInt(filter.month, 10)) return;
+        }
+        out.push(item);
+      });
+    });
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
+function parseClockToMinutes(timeStr) {
+  if (!timeStr) return null;
+  const raw = String(timeStr).trim();
+  if (!raw) return null;
+  // ISO timestamp string
+  if (raw.includes('T') && !isNaN(Date.parse(raw))) {
+    const d = new Date(raw);
+    return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+  }
+  const m12 = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
+  if (m12) {
+    let h = parseInt(m12[1], 10);
+    const min = parseInt(m12[2], 10);
+    const sec = m12[3] ? parseInt(m12[3], 10) : 0;
+    const ap = m12[4].toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    return h * 60 + min + sec / 60;
+  }
+  const m24 = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (m24) {
+    const h = parseInt(m24[1], 10);
+    const min = parseInt(m24[2], 10);
+    const sec = m24[3] ? parseInt(m24[3], 10) : 0;
+    return h * 60 + min + sec / 60;
+  }
+  return null;
+}
+
+function parseHoursNumeric(totalHoursVal, checkInTime, checkOutTime, checkInServerTime, checkOutServerTime) {
+  if (totalHoursVal !== undefined && totalHoursVal !== null && String(totalHoursVal).trim() !== '') {
+    const str = String(totalHoursVal).trim();
+    const hm = str.match(/(\d+)\s*h(?:\s*(\d+)\s*m)?/i);
+    if (hm) {
+      return (parseInt(hm[1], 10) || 0) + ((parseInt(hm[2], 10) || 0) / 60);
+    }
+    const num = parseFloat(str);
+    if (Number.isFinite(num) && num >= 0) return num;
+  }
+  if (checkInServerTime && checkOutServerTime) {
+    const t1 = Date.parse(checkInServerTime);
+    const t2 = Date.parse(checkOutServerTime);
+    if (!isNaN(t1) && !isNaN(t2) && t2 >= t1) {
+      return Math.round(((t2 - t1) / 3600000) * 100) / 100;
+    }
+  }
+  if (checkInTime && checkOutTime) {
+    const m1 = parseClockToMinutes(checkInTime);
+    const m2 = parseClockToMinutes(checkOutTime);
+    if (m1 !== null && m2 !== null && m2 >= m1) {
+      return Math.round(((m2 - m1) / 60) * 100) / 100;
+    }
+  }
+  return 0;
+}
+
+function formatSessionHours(hoursNum) {
+  const n = Number(hoursNum);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n < 1) {
+    const mins = Math.max(1, Math.round(n * 60));
+    return `${mins}m (${n.toFixed(2)} hrs)`;
+  }
+  const rounded = Math.round(n * 100) / 100;
+  const hrs = Math.floor(rounded);
+  const mins = Math.round((rounded - hrs) * 60);
+  if (mins === 0) return `${hrs}.0 hrs`;
+  if (mins === 60) return `${hrs + 1}.0 hrs`;
+  return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+}
+
+function mergeUniqueAttendanceSessions(primaryList, extraList) {
+  const base = Array.isArray(primaryList) ? [...primaryList] : [];
+  const extras = Array.isArray(extraList) ? extraList : [];
+  if (extras.length === 0) return base;
+  const seenKeys = new Set();
+  const makeKey = (r) => {
+    const d = String((r && r.date) || '').split('T')[0];
+    const eid = String((r && r.empId) || '').trim().toUpperCase();
+    const cin = String((r && r.checkInTime) || '').trim().toLowerCase();
+    return `${eid}|${d}|${cin}`;
+  };
+  base.forEach(r => {
+    if (!r) return;
+    if (r.recordId) seenKeys.add('id:' + String(r.recordId));
+    seenKeys.add(makeKey(r));
+  });
+  extras.forEach(r => {
+    if (!r) return;
+    const kId = r.recordId ? ('id:' + String(r.recordId)) : '';
+    const kComp = makeKey(r);
+    if ((kId && seenKeys.has(kId)) || seenKeys.has(kComp)) return;
+    if (kId) seenKeys.add(kId);
+    seenKeys.add(kComp);
+    base.push(r);
+  });
+  return base;
+}
+
+function groupAttendanceSessions(records, mode = 'byEmployee') {
+  const groups = {};
+  (records || []).forEach((r, originalIndex) => {
+    if (!r) return;
+    const dateKey = String(r.date || '').split('T')[0];
+    const empKey = String(r.empId || '').trim();
+    const key = mode === 'byDate' ? dateKey : (mode === 'byEmployeeDate' ? `${empKey}|${dateKey}` : empKey);
+    if (!key) return;
+    if (!groups[key]) groups[key] = [];
+    groups[key].push({ ...r, _origIdx: originalIndex });
+  });
+
+  const result = {};
+  Object.keys(groups).forEach(key => {
+    const list = groups[key].sort((a, b) => {
+      const tA = a.checkInServerTime ? Date.parse(a.checkInServerTime) : NaN;
+      const tB = b.checkInServerTime ? Date.parse(b.checkInServerTime) : NaN;
+      if (!isNaN(tA) && !isNaN(tB) && tA !== tB) return tA - tB;
+      const mA = parseClockToMinutes(a.checkInTime);
+      const mB = parseClockToMinutes(b.checkInTime);
+      if (mA !== null && mB !== null && mA !== mB) return mA - mB;
+      return (a._origIdx || 0) - (b._origIdx || 0);
+    });
+
+    let checkOutCount = 0;
+    let totalHoursNum = 0;
+    const enrichedSessions = list.map((s, idx) => {
+      const hasOut = Boolean(s.checkOutTime && String(s.checkOutTime).trim() !== '');
+      if (hasOut) checkOutCount++;
+      const hrs = hasOut
+        ? parseHoursNumeric(s.totalHours, s.checkInTime, s.checkOutTime, s.checkInServerTime, s.checkOutServerTime)
+        : 0;
+      totalHoursNum += hrs;
+      return {
+        ...s,
+        sessionNumber: idx + 1,
+        totalSessions: list.length,
+        sessionHoursNumeric: Math.round(hrs * 100) / 100,
+        sessionHoursFormatted: hasOut ? formatSessionHours(hrs) : 'Active'
+      };
+    });
+
+    const firstSession = enrichedSessions[0];
+    const latestSession = enrichedSessions[enrichedSessions.length - 1];
+    const latestCompleted = [...enrichedSessions].reverse().find(s => s.checkOutTime && String(s.checkOutTime).trim() !== '') || null;
+    const activeSessionCount = enrichedSessions.length - checkOutCount;
+    const roundedTotalHours = Math.round(totalHoursNum * 100) / 100;
+    const firstStatus = firstSession.status || 'Present';
+
+    result[key] = {
+      key,
+      empId: firstSession.empId,
+      name: firstSession.name || latestSession.name || firstSession.empId,
+      department: firstSession.department || latestSession.department || 'General',
+      date: String(firstSession.date || '').split('T')[0],
+      sessions: enrichedSessions,
+      sessionCount: enrichedSessions.length,
+      checkInCount: enrichedSessions.length,
+      checkOutCount,
+      activeSessionCount,
+      hasActiveSession: activeSessionCount > 0,
+      firstSession,
+      latestSession,
+      latestCompleted,
+      status: firstStatus,
+      totalHoursNumeric: roundedTotalHours,
+      totalHoursFormatted: roundedTotalHours > 0
+        ? formatSessionHours(roundedTotalHours)
+        : (activeSessionCount > 0 ? 'In progress' : '—')
+    };
+  });
+  return result;
+}
+
+function _attFormatTimeSafe(val) {
+  if (typeof window !== 'undefined' && typeof window.formatTime === 'function') {
+    return window.formatTime(val);
+  }
+  if (!val) return '--:--';
+  const s = String(val).trim();
+  if (!s) return '--:--';
+  if (s.includes('T') && !isNaN(Date.parse(s))) {
+    return new Date(s).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return s;
+}
+
+function _attFormatDateSafe(val) {
+  if (typeof window !== 'undefined' && typeof window.formatDate === 'function') {
+    return window.formatDate(val);
+  }
+  if (!val) return '—';
+  const d = new Date(String(val).split('T')[0] + 'T00:00:00');
+  if (isNaN(d.getTime())) return String(val);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function _attToThumbUrl(url) {
+  if (!url) return '';
+  const s = String(url).trim();
+  if (s.startsWith('data:image/')) return s;
+  const m = s.match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
+  if (m && s.includes('drive.google.com')) {
+    return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w200`;
+  }
+  return s;
+}
+
+function renderSessionCountCellHtml(group, groupKey, onClickFnName) {
+  if (!group || !Array.isArray(group.sessions) || group.sessions.length === 0) {
+    return '<span style="color:#9CA3AF; font-size:0.8rem;">0 In · 0 Out</span>';
+  }
+  const inCount = group.checkInCount || group.sessions.length;
+  const outCount = group.checkOutCount || 0;
+  const activeCount = Math.max(0, inCount - outCount);
+  const isMulti = inCount > 1;
+  const safeKey = String(groupKey || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const btnLabel = isMulti
+    ? `View ${inCount} Sessions`
+    : 'Session #1 Details';
+  return `
+    <div class="att-session-cell">
+      <div class="att-session-counts">
+        <span class="att-in-num">${inCount} In</span>
+        <span class="att-sep" aria-hidden="true">·</span>
+        <span class="att-out-num">${outCount} Out</span>
+      </div>
+      ${activeCount > 0 ? `<div class="att-session-active-note">${activeCount} active now</div>` : ''}
+      <button type="button" class="att-session-trigger ${isMulti ? '' : 'is-single'}" onclick="${onClickFnName}('${safeKey}')">
+        ${typeof lucideIcon === 'function' ? lucideIcon('layers', 12) : ''}
+        <span>${btnLabel}</span>
+      </button>
+    </div>
+  `;
+}
+
+function renderInlineSessionTimesHtml(sessions, field, groupKey, onClickFnName) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  if (list.length === 0) return '<span style="color:#9CA3AF;">--:--</span>';
+  if (list.length === 1) {
+    const val = list[0][field];
+    return `<div style="font-weight:600; color:#1F2937; font-variant-numeric:tabular-nums;">${val ? _attFormatTimeSafe(val) : '--:--'}</div>`;
+  }
+  const maxVisible = 3;
+  const visible = list.slice(0, maxVisible);
+  const hiddenCount = list.length - visible.length;
+  const safeKey = String(groupKey || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const rowsHtml = visible.map((s) => {
+    const tVal = s[field];
+    const tDisplay = tVal
+      ? `<span style="font-weight:600; color:#1F2937;">${_attFormatTimeSafe(tVal)}</span>`
+      : `<span style="color:#D97706; font-weight:600; font-size:0.76rem;">Active</span>`;
+    return `<div class="att-inline-time-row"><span class="att-inline-session-idx">#${s.sessionNumber || 1}</span>${tDisplay}</div>`;
+  }).join('');
+  const moreHtml = hiddenCount > 0
+    ? `<button type="button" class="att-inline-more-link" onclick="${onClickFnName}('${safeKey}')">+${hiddenCount} more session${hiddenCount > 1 ? 's' : ''}</button>`
+    : '';
+  return `<div class="att-inline-time-list">${rowsHtml}${moreHtml}</div>`;
+}
+
+function openAttendanceSessionsModal(group, options = {}) {
+  if (typeof document === 'undefined' || !group) return;
+  const modal = document.getElementById('attendanceSessionsModal');
+  const titleEl = document.getElementById('sessionsModalTitle');
+  const subtitleEl = document.getElementById('sessionsModalSubtitle');
+  const inEl = document.getElementById('sessionsModalCheckIns');
+  const outEl = document.getElementById('sessionsModalCheckOuts');
+  const actEl = document.getElementById('sessionsModalActive');
+  const hrsEl = document.getElementById('sessionsModalTotalHours');
+  const listEl = document.getElementById('sessionsModalList');
+  const footerNoteEl = document.getElementById('sessionsModalFooterNote');
+
+  if (!modal || !listEl) return;
+
+  const sessions = Array.isArray(group.sessions) ? group.sessions : [];
+  const personName = options.personName || group.name || group.empId || 'User';
+  const empIdLabel = options.empId || group.empId || '';
+  const deptLabel = options.department || group.department || '';
+  const dateLabel = _attFormatDateSafe(options.date || group.date);
+
+  if (titleEl) {
+    titleEl.textContent = options.title || `${personName} — Daily Check-In & Check-Out Sessions`;
+  }
+  if (subtitleEl) {
+    const parts = [dateLabel];
+    if (empIdLabel) parts.push(`ID: ${empIdLabel}`);
+    if (deptLabel) parts.push(deptLabel);
+    subtitleEl.textContent = parts.join(' · ');
+  }
+  if (inEl) inEl.textContent = String(group.checkInCount || sessions.length);
+  if (outEl) outEl.textContent = String(group.checkOutCount || 0);
+  if (actEl) actEl.textContent = String(group.activeSessionCount || 0);
+  if (hrsEl) hrsEl.textContent = group.totalHoursFormatted || '—';
+  if (footerNoteEl) {
+    footerNoteEl.textContent = `${sessions.length} session${sessions.length === 1 ? '' : 's'} logged on ${dateLabel}`;
+  }
+
+  const renderModalLocBlock = (addr, lat, lng, cls, acc, ver, extra, hasTime) => {
+    const meta = {
+      statusLabel: extra.statusLabel,
+      officeMatch: extra.officeMatch,
+      branchName: extra.branchName,
+      accuracy: acc,
+      classification: cls,
+      verification: ver,
+      lat,
+      lng,
+      flags: extra.flags,
+      errorMessage: extra.errorMessage
+    };
+    const safeAddr = (typeof sanitizeLegacyLocationAddress === 'function')
+      ? sanitizeLegacyLocationAddress(addr, meta)
+      : (addr || (lat && lng ? `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}` : 'Location recorded'));
+    const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+      ? formatPhase5StatusBadgeHtml(meta)
+      : '';
+    if (!hasTime && !lat && !lng && !addr) {
+      return '<div class="att-session-io-addr" style="color:#94A3B8;">Not checked out yet</div>';
+    }
+    const mapLink = (lat && lng)
+      ? `<a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline" style="font-size:0.74rem;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})
+        </a>`
+      : '';
+    return `
+      <div class="att-session-io-addr">${escapeHtml(safeAddr)}</div>
+      <div class="att-session-io-actions">
+        ${mapLink}
+        ${badgeHtml}
+      </div>
+    `;
+  };
+
+  const renderModalPhotoBtn = (url, titleText, captionText) => {
+    if (!url) return '';
+    const thumb = _attToThumbUrl(url);
+    const safeUrl = String(url).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeTitle = String(titleText || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeCaption = String(captionText || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `
+      <button type="button" onclick="window.viewAttendancePhoto && window.viewAttendancePhoto('${safeUrl}', '${safeTitle}', '${safeCaption}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:7px; cursor:pointer; color:#6D28D9; font-weight:600; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px; margin-top:4px; width:fit-content;">
+        <img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:22px; height:22px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">
+        <span>View Photo</span>
+      </button>
+    `;
+  };
+
+  listEl.innerHTML = sessions.map((s) => {
+    const num = s.sessionNumber || 1;
+    const hasOut = Boolean(s.checkOutTime && String(s.checkOutTime).trim() !== '');
+    const stLower = String(s.status || 'Present').toLowerCase();
+    const statusClass = !hasOut ? 'is-open' : (stLower === 'late' ? 'is-late' : 'is-present');
+    const statusLabel = !hasOut
+      ? `${s.status || 'Present'} · Active Session`
+      : (s.status || 'Present');
+
+    const inTimeFmt = _attFormatTimeSafe(s.checkInTime);
+    const outTimeFmt = hasOut ? _attFormatTimeSafe(s.checkOutTime) : 'Active — Not checked out';
+
+    const inExtra = {
+      statusLabel: s.checkInStatusLabel,
+      officeMatch: s.checkInOfficeMatch,
+      branchName: s.checkInBranchName,
+      flags: s.checkInFlags,
+      errorMessage: s.checkInErrorMessage
+    };
+    const outExtra = {
+      statusLabel: s.checkOutStatusLabel,
+      officeMatch: s.checkOutOfficeMatch,
+      branchName: s.checkOutBranchName,
+      flags: s.checkOutFlags,
+      errorMessage: s.checkOutErrorMessage
+    };
+
+    const inLocHtml = renderModalLocBlock(s.checkInAddress, s.checkInLat, s.checkInLng, s.checkInClassification, s.checkInAccuracy, s.checkInVerification, inExtra, Boolean(s.checkInTime));
+    const outLocHtml = renderModalLocBlock(s.checkOutAddress, s.checkOutLat, s.checkOutLng, s.checkOutClassification, s.checkOutAccuracy, s.checkOutVerification, outExtra, hasOut);
+
+    const inPhotoHtml = renderModalPhotoBtn(s.checkInPhotoUrl, `${personName} — Session #${num} Check-In`, `Session #${num} checked in at ${inTimeFmt} on ${dateLabel}`);
+    const outPhotoHtml = renderModalPhotoBtn(s.checkOutPhotoUrl, `${personName} — Session #${num} Check-Out`, `Session #${num} checked out at ${outTimeFmt} on ${dateLabel}`);
+
+    const durLabel = hasOut
+      ? (s.sessionHoursFormatted || formatSessionHours(parseHoursNumeric(s.totalHours, s.checkInTime, s.checkOutTime, s.checkInServerTime, s.checkOutServerTime)))
+      : 'In progress';
+
+    return `
+      <div class="att-session-entry">
+        <div class="att-session-entry-head">
+          <div class="att-session-entry-label">
+            <span class="att-session-num-tag">#${num}</span>
+            <span>Session ${num}</span>
+            <span style="color:#CBD5E1;" aria-hidden="true">·</span>
+            <span class="att-session-meta-inline ${statusClass}">${escapeHtml(statusLabel)}</span>
+          </div>
+          <div class="att-session-duration">${escapeHtml(durLabel)}</div>
+        </div>
+        <div class="att-session-io-grid">
+          <div class="att-session-io-col">
+            <div class="att-session-io-kicker">Check-In #${num}</div>
+            <div class="att-session-io-time">${escapeHtml(inTimeFmt)}</div>
+            ${inPhotoHtml}
+            ${inLocHtml}
+          </div>
+          <div class="att-session-io-col">
+            <div class="att-session-io-kicker">Check-Out #${num}</div>
+            <div class="att-session-io-time" style="${hasOut ? '' : 'color:#D97706; font-size:0.86rem;'}">${escapeHtml(outTimeFmt)}</div>
+            ${outPhotoHtml}
+            ${outLocHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  modal.style.display = 'flex';
+}
+
 if (typeof window !== 'undefined') {
   window.getMultiLoginPermissionsMap = getMultiLoginPermissionsMap;
   window.setUserMultiLoginPermission = setUserMultiLoginPermission;
   window.isUserMultiLoginAllowed = isUserMultiLoginAllowed;
+  window.getExtraDailySessionsForToday = getExtraDailySessionsForToday;
+  window.getAllExtraDailySessions = getAllExtraDailySessions;
+  window.parseHoursNumeric = parseHoursNumeric;
+  window.formatSessionHours = formatSessionHours;
+  window.groupAttendanceSessions = groupAttendanceSessions;
+  window.mergeUniqueAttendanceSessions = mergeUniqueAttendanceSessions;
+  window.renderSessionCountCellHtml = renderSessionCountCellHtml;
+  window.renderInlineSessionTimesHtml = renderInlineSessionTimesHtml;
+  window.openAttendanceSessionsModal = openAttendanceSessionsModal;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1423,42 +1957,266 @@ function validateAttendanceLocationOnBackend(data, _empWorkMode, settings) {
   };
 }
 
-function handleLocalDemoCall(action, data) {
+function demoErrorResponse(statusCode, errorCode, message) {
+  return { success: false, statusCode, errorCode, message };
+}
+
+function demoUnauthorized(message) {
+  return demoErrorResponse(401, 'UNAUTHORIZED', message || 'Unauthorized: Please log in to continue.');
+}
+
+function demoForbidden(message) {
+  return demoErrorResponse(403, 'FORBIDDEN', message || 'Forbidden: You do not have permission to perform this action.');
+}
+
+function demoNotFound(message) {
+  return demoErrorResponse(404, 'NOT_FOUND', message || 'Record not found.');
+}
+
+function sanitizeDemoEmployee(emp) {
+  if (!emp || typeof emp !== 'object') return emp;
+  const copy = { ...emp };
+  delete copy.password;
+  return copy;
+}
+
+function sanitizeDemoAsset(asset, isAdmin) {
+  if (!asset || typeof asset !== 'object') return asset;
+  const copy = { ...asset };
+  if (!isAdmin) {
+    delete copy.licenseKey;
+    delete copy.purchaseCost;
+  }
+  return copy;
+}
+
+function getDemoSessionsMap() {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('techy_demo_sessions') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function issueDemoSessionToken(empId) {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const token = `demo-token-${String(empId).trim()}-${Date.now()}-${rand}`;
+  try {
+    const map = getDemoSessionsMap();
+    map[token] = { empId: String(empId).trim(), issuedAt: Date.now() };
+    localStorage.setItem('techy_demo_sessions', JSON.stringify(map));
+  } catch (_) {}
+  return token;
+}
+
+function revokeDemoSessionToken(token) {
+  if (!token || typeof localStorage === 'undefined') return;
+  try {
+    const map = getDemoSessionsMap();
+    if (map[token]) {
+      delete map[token];
+      localStorage.setItem('techy_demo_sessions', JSON.stringify(map));
+    }
+  } catch (_) {}
+}
+
+function resolveDemoSessionAuth(data, employees) {
+  const hasExplicitToken = Boolean(data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, 'token'));
+  const session = (typeof getSession === 'function') ? getSession() : null;
+  const token = String(
+    hasExplicitToken
+      ? (data.token || '')
+      : ((session && session.userToken) ||
+         (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
+         (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) ||
+         '')
+  ).trim();
+
+  if (!token) return null;
+
+  const sessionsMap = getDemoSessionsMap();
+  let empId = '';
+  if (sessionsMap[token] && sessionsMap[token].empId) {
+    empId = String(sessionsMap[token].empId).trim();
+  } else if (!hasExplicitToken && token.startsWith('demo-token-')) {
+    // Backwards-compatible fallback for already-signed-in browser tabs using legacy demo-token-<ts>
+    empId = String(
+      (session && session.userId) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('userId')) ||
+      ''
+    ).trim();
+  }
+
+  if (!empId) return null;
+
+  const emp = employees.find(e => String(e.id || '').trim().toUpperCase() === empId.toUpperCase());
+  if (!emp || String(emp.status || 'active').toLowerCase() === 'inactive') {
+    return null;
+  }
+
+  const cleanRole = cleanRoleId(emp.role);
+  const tier = getRoleTier(emp.role);
+  const isSuperAdmin = emp.id.toUpperCase() === 'EMP001' || cleanRole === 'superadmin' || tier === 1;
+  const isAdmin = isSuperAdmin || cleanRole === 'admin' || cleanRole === 'administrator' || tier <= 2;
+  const isStaff = isAdmin || (tier >= 3 && tier <= 7);
+  const isEmployee = !isStaff;
+  const scope = isAdmin ? 'all' : (isStaff ? 'team' : 'self');
+
+  return {
+    empId: emp.id,
+    name: emp.name || emp.id,
+    email: emp.email || '',
+    role: emp.role || 'trainee',
+    cleanRole,
+    department: emp.department || '',
+    tier,
+    scope,
+    isSuperAdmin,
+    isAdmin,
+    isStaff,
+    isEmployee,
+    token
+  };
+}
+
+function demoCallerHasPerm(auth, permId) {
+  if (!auth) return false;
+  if (auth.isAdmin) return true;
+  if (auth.isEmployee) return false;
+  try {
+    const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
+    const found = roles.find(r => cleanRoleId(r.roleId) === auth.cleanRole);
+    return Boolean(found && Array.isArray(found.permissions) && found.permissions.includes(permId));
+  } catch (_) {
+    return false;
+  }
+}
+
+function handleLocalDemoCall(action, rawData) {
   initDemoDB();
+  const data = (rawData && typeof rawData === 'object') ? { ...rawData } : {};
+  // Strip untrusted client spoofing fields before routing
+  delete data._auth;
+  delete data._verifiedAuth;
+  delete data.callerId;
+  delete data.callerRole;
+
   const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
   const attendance = JSON.parse(localStorage.getItem('techy_attendance') || '[]');
   const leaves = JSON.parse(localStorage.getItem('techy_leaves') || '[]');
   const settings = JSON.parse(localStorage.getItem('techy_settings') || '{}');
   const todayStr = new Date().toISOString().split('T')[0];
 
-  switch (action) {
-    case 'login': {
-      const email = (data.email || '').toLowerCase().trim();
-      const password = (data.password || '').trim();
+  if (action === 'login') {
+    const email = (data.email || '').toLowerCase().trim();
+    const password = (data.password || '').trim();
 
-      const user = employees.find(e => e.email.toLowerCase() === email && e.password === password);
-      if (user) {
-        if (user.status === 'inactive') {
-          return { success: false, message: 'Your account is deactivated. Contact admin.' };
-        }
-        return {
-          success: true,
-          message: 'Login successful!',
-          data: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role, // 'admin' or 'student'
-            department: user.department,
-            leaderId: user.leaderId || '',
-            dataScope: normalizeRoleDataScope(user.role, getRoleScopesMap()[cleanRoleId(user.role)]),
-            allowMultipleLogin: isUserMultiLoginAllowed(user),
-            token: 'demo-token-' + Date.now()
-          }
-        };
+    const user = employees.find(e => e.email.toLowerCase() === email && e.password === password);
+    if (user) {
+      if (String(user.status || 'active').toLowerCase() === 'inactive') {
+        return demoUnauthorized('Your account is deactivated. Contact admin.');
       }
-      return { success: false, message: 'Invalid email or password. Use demo credentials shown below.' };
+      const issuedToken = issueDemoSessionToken(user.id);
+      return {
+        success: true,
+        message: 'Login successful!',
+        data: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          department: user.department,
+          leaderId: user.leaderId || '',
+          dataScope: normalizeRoleDataScope(user.role),
+          allowMultipleLogin: isUserMultiLoginAllowed(user),
+          token: issuedToken
+        }
+      };
     }
+    return demoUnauthorized('Invalid email or password. Use demo credentials shown below.');
+  }
+
+  // Require valid authenticated demo session for every non-login action
+  const auth = resolveDemoSessionAuth(data, employees);
+  if (!auth) {
+    return demoUnauthorized('Unauthorized: Invalid, expired, or inactive session. Please log in.');
+  }
+  data._verifiedAuth = auth;
+  const scope = resolveCallerTeamScope(data, employees);
+  const canAccessEmployee = (targetEmpId) => {
+    if (!targetEmpId) return false;
+    if (!scope.isScoped) return true;
+    return Boolean(scope.allowedIds && scope.allowedIds.has(String(targetEmpId).trim().toUpperCase()));
+  };
+
+  // ── Centralized Role-Based Access Control (HTTP 403) ──
+  if (['addEmployee', 'updateEmployee', 'deleteEmployee'].includes(action) && !auth.isAdmin && !demoCallerHasPerm(auth, 'user_management')) {
+    return demoForbidden('Forbidden: User Management privileges required.');
+  }
+  if (action === 'assignTeamMembers' && !auth.isAdmin && !demoCallerHasPerm(auth, 'user_management') && !demoCallerHasPerm(auth, 'team_management')) {
+    return demoForbidden('Forbidden: Team Management privileges required.');
+  }
+  if (['createRole', 'updateRole', 'deleteRole', 'updateRolePermissions', 'assignUserRole'].includes(action) && !auth.isAdmin && !demoCallerHasPerm(auth, 'system_configuration') && !demoCallerHasPerm(auth, 'user_management')) {
+    return demoForbidden('Forbidden: Role Management privileges required.');
+  }
+  if (['addBranch', 'updateBranchStatus', 'deleteBranch'].includes(action) && !auth.isAdmin && !demoCallerHasPerm(auth, 'branches_classes')) {
+    return demoForbidden('Forbidden: Branch Management privileges required.');
+  }
+  if (['addAssetCategory', 'updateAssetCategory', 'deleteAssetCategory', 'addAsset', 'updateAsset', 'deleteAsset', 'assignAsset', 'returnAsset'].includes(action) && !auth.isAdmin) {
+    return demoForbidden('Forbidden: Company-wide Asset Management privileges required.');
+  }
+  if (action === 'updateSettings' && !auth.isAdmin && !demoCallerHasPerm(auth, 'settings') && !demoCallerHasPerm(auth, 'system_configuration')) {
+    return demoForbidden('Forbidden: System Settings privileges required.');
+  }
+  if (action === 'getAuditLogs' && !auth.isAdmin && !demoCallerHasPerm(auth, 'audit_trail')) {
+    return demoForbidden('Forbidden: Audit Trail privileges required.');
+  }
+  if (['saveCalendarEvent', 'saveCalendarBatch', 'deleteCalendarEvent', 'saveCalendarConfig'].includes(action) && !auth.isAdmin && !demoCallerHasPerm(auth, 'calendar_management')) {
+    return demoForbidden('Forbidden: Calendar Management privileges required.');
+  }
+  if (action === 'updateLeave' && !auth.isStaff) {
+    return demoForbidden('Forbidden: Supervisory permissions required to review or update leave requests.');
+  }
+  if (['getEmployees', 'getAllAttendance', 'getAttendanceRatios', 'getDashboardStats', 'getAllLeaves'].includes(action) && !auth.isStaff) {
+    return demoForbidden('Forbidden: Restricted to team leaders and administrators.');
+  }
+  if (['createTask', 'updateTask', 'deleteTask'].includes(action) && !auth.isStaff) {
+    return demoForbidden('Forbidden: Only team leaders and administrators can create, edit, or delete tasks.');
+  }
+
+  // ── Self-Identity & Object-Level Guards ──
+  if (action === 'checkIn' || action === 'checkOut') {
+    if (!auth.isAdmin && data.empId && String(data.empId).trim().toUpperCase() !== auth.empId.toUpperCase()) {
+      return demoForbidden('Forbidden: You can only check in/out for your own account.');
+    }
+    data.empId = auth.empId;
+  }
+  if (action === 'submitLeave') {
+    if (!auth.isAdmin && data.empId && String(data.empId).trim().toUpperCase() !== auth.empId.toUpperCase()) {
+      return demoForbidden('Forbidden: You can only submit leave requests for yourself.');
+    }
+    data.empId = auth.empId;
+  }
+  if (action === 'changePassword') {
+    const targetPwEmpId = String(data.empId || auth.empId).trim();
+    if (!auth.isSuperAdmin && targetPwEmpId.toUpperCase() !== auth.empId.toUpperCase()) {
+      return demoForbidden('Forbidden: You can only change your own password.');
+    }
+    data.empId = targetPwEmpId;
+  }
+  if (['getProfile', 'getLeaves', 'getTodayAttendance', 'getAttendance'].includes(action)) {
+    const reqEmpId = String(data.empId || data.id || '').trim();
+    if (!reqEmpId) {
+      data.empId = auth.empId;
+      if (action === 'getProfile') data.id = auth.empId;
+    } else if (!canAccessEmployee(reqEmpId)) {
+      return demoNotFound('Record not found.');
+    }
+  }
+
+  switch (action) {
 
     case 'getTodayAttendance': {
       const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
@@ -1467,11 +2225,18 @@ function handleLocalDemoCall(action, data) {
       if (!latestRecord) {
         return { success: true, data: null };
       }
+      const outCount = todayRecs.filter(r => r.checkOutTime && String(r.checkOutTime).trim() !== '').length;
+      const sumHrs = todayRecs.reduce((s, r) => s + parseHoursNumeric(r.totalHours, r.checkInTime, r.checkOutTime, r.checkInServerTime, r.checkOutServerTime), 0);
       return {
         success: true,
         data: {
           ...latestRecord,
+          sessionNumber: todayRecs.length,
           sessionCount: todayRecs.length,
+          checkInCount: todayRecs.length,
+          checkOutCount: outCount,
+          totalDailyHours: Math.round(sumHrs * 100) / 100,
+          todaySessions: todayRecs.map((r, i) => ({ ...r, sessionNumber: i + 1, totalSessions: todayRecs.length })),
           allowMultipleLogin: multiAllowed
         }
       };
@@ -1480,7 +2245,8 @@ function handleLocalDemoCall(action, data) {
     case 'checkIn': {
       const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
       const emp = employees.find(e => e.id === data.empId);
-      const multiAllowed = isUserMultiLoginAllowed(emp || data.empId) || Boolean(data.allowMultipleLogin);
+      // Never trust client-supplied data.allowMultipleLogin; always check stored permission
+      const multiAllowed = isUserMultiLoginAllowed(emp || data.empId);
 
       if (todayRecs.length > 0) {
         const latestRec = todayRecs[todayRecs.length - 1];
@@ -1604,20 +2370,31 @@ function handleLocalDemoCall(action, data) {
       rec.checkOutGpsTime = locCheck.gpsTimestamp;
       rec.checkOutServerTime = locCheck.serverTimestamp;
       rec.checkOutVerification = locCheck.verificationStatus;
-      rec.totalHours = '8.0';
+      const computedHrs = parseHoursNumeric(null, rec.checkInTime, rec.checkOutTime, rec.checkInServerTime, rec.checkOutServerTime);
+      rec.totalHours = computedHrs > 0 ? String(Math.round(computedHrs * 100) / 100) : '0.02';
       rec.allowMultipleLogin = isUserMultiLoginAllowed(emp || data.empId);
+      rec.sessionNumber = todayRecs.indexOf(rec) + 1;
       rec.sessionCount = todayRecs.length;
 
       localStorage.setItem('techy_attendance', JSON.stringify(attendance));
-      return { success: true, message: 'Check-out recorded successfully!', data: rec };
+      return { success: true, message: `Check-out recorded successfully (Session #${rec.sessionNumber})!`, data: rec };
     }
 
     case 'getAttendance': {
-      const scope = resolveCallerTeamScope(data, employees);
-      if (scope.isScoped && data.empId && !scope.allowedIds.has(String(data.empId).trim().toUpperCase())) {
-        return { success: false, message: 'Forbidden: You can only view attendance for your assigned team members.' };
+      if (data.empId && !canAccessEmployee(data.empId)) {
+        return demoNotFound('Record not found.');
       }
-      const list = attendance.filter(a => a.empId === data.empId);
+      let list = attendance.filter(a => {
+        if (a.empId !== data.empId) return false;
+        if (data.month && data.year && a.date) {
+          const parts = String(a.date).split('T')[0].split('-');
+          if (parts.length < 2) return false;
+          return parseInt(parts[0], 10) === parseInt(data.year, 10) && parseInt(parts[1], 10) === parseInt(data.month, 10);
+        }
+        return true;
+      });
+      const extraLocals = getAllExtraDailySessions({ empId: data.empId, month: data.month, year: data.year });
+      list = mergeUniqueAttendanceSessions(list, extraLocals);
       return { success: true, data: list };
     }
 
@@ -1626,14 +2403,16 @@ function handleLocalDemoCall(action, data) {
       const scope = resolveCallerTeamScope(data, employees);
       const empMap = {};
       employees.forEach(e => { empMap[e.id] = e; });
-      const list = attendance
-        .filter(a => a.date === filterDate && (!scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase())))
+      const baseList = attendance.filter(a => String(a.date || '').split('T')[0] === filterDate);
+      const extraLocals = getAllExtraDailySessions({ date: filterDate });
+      const list = mergeUniqueAttendanceSessions(baseList, extraLocals)
+        .filter(a => !scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
         .map(a => {
           const emp = empMap[a.empId];
           return {
             ...a,
-            name: emp ? emp.name : a.empId,
-            department: emp ? emp.department : 'General'
+            name: emp ? emp.name : (a.name || a.empId),
+            department: emp ? emp.department : (a.department || 'General')
           };
         });
       return { success: true, data: list };
@@ -1658,13 +2437,21 @@ function handleLocalDemoCall(action, data) {
           const parts = String(a.date).split('-');
           return parts.length >= 2 && parseInt(parts[0], 10) === targetYear && parseInt(parts[1], 10) === targetMonth;
         });
+        const empDayMap = {};
+        empAtt.forEach(a => {
+          const dStr = String(a.date).split('T')[0];
+          if (!empDayMap[dStr]) {
+            empDayMap[dStr] = (a.status || '').toLowerCase() === 'late' ? 'late' : 'present';
+          }
+        });
         const empLeaves = leavesAll.filter(l => {
           if (l.empId !== emp.id || String(l.status || '').toLowerCase() !== 'approved' || !l.date) return false;
           const parts = String(l.date).split('-');
-          return parts.length >= 2 && parseInt(parts[0], 10) === targetYear && parseInt(parts[1], 10) === targetMonth;
+          const dStr = String(l.date).split('T')[0];
+          return parts.length >= 2 && parseInt(parts[0], 10) === targetYear && parseInt(parts[1], 10) === targetMonth && !empDayMap[dStr];
         }).length;
-        const present = empAtt.filter(a => (a.status || '').toLowerCase() === 'present').length;
-        const late = empAtt.filter(a => (a.status || '').toLowerCase() === 'late').length;
+        const present = Object.values(empDayMap).filter(st => st === 'present').length;
+        const late = Object.values(empDayMap).filter(st => st === 'late').length;
         const total = present + late;
         const absent = Math.max(0, workingDays - total - empLeaves);
         const ratio = workingDays > 0 ? Math.min(100, Math.round(((total + empLeaves) / workingDays) * 100)) : 0;
@@ -1679,6 +2466,8 @@ function handleLocalDemoCall(action, data) {
           late: late,
           absent: absent,
           leaves: empLeaves,
+          leaveDays: empLeaves,
+          totalSessions: empAtt.length,
           ratio: ratio
         };
       });
@@ -1692,18 +2481,26 @@ function handleLocalDemoCall(action, data) {
       const scopedEmployees = employees.filter(e =>
         !scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase())
       );
-      const todayRecords = attendance
-        .filter(a => a.date === todayStr && (!scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase())))
+      const baseToday = attendance.filter(a => String(a.date || '').split('T')[0] === todayStr);
+      const extraToday = getAllExtraDailySessions({ date: todayStr });
+      const todayRecords = mergeUniqueAttendanceSessions(baseToday, extraToday)
+        .filter(a => !scope.isScoped || scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
         .map(a => {
           const emp = empMap[a.empId];
           return {
             ...a,
-            name: emp ? emp.name : a.empId,
-            department: emp ? emp.department : 'General'
+            name: emp ? emp.name : (a.name || a.empId),
+            department: emp ? emp.department : (a.department || 'General')
           };
         });
-      const present = todayRecords.filter(a => (a.status || '').toLowerCase() === 'present').length;
-      const late = todayRecords.filter(a => (a.status || '').toLowerCase() === 'late').length;
+      const empTodayStatus = {};
+      todayRecords.forEach(r => {
+        if (!empTodayStatus[r.empId]) {
+          empTodayStatus[r.empId] = (r.status || '').toLowerCase() === 'late' ? 'late' : 'present';
+        }
+      });
+      const present = Object.values(empTodayStatus).filter(st => st === 'present').length;
+      const late = Object.values(empTodayStatus).filter(st => st === 'late').length;
       const onLeave = leaves.filter(l =>
         l.date === todayStr &&
         (l.status || '').toLowerCase() === 'approved' &&
@@ -1720,17 +2517,17 @@ function handleLocalDemoCall(action, data) {
           late,
           absent,
           onLeave,
+          totalSessionsToday: todayRecords.length,
           todayRecords
         }
       };
     }
 
     case 'getEmployees': {
-      const scope = resolveCallerTeamScope(data, employees);
       const leaderMap = getLeaderAssignmentsMap();
       const enriched = employees
         .filter(e => !scope.isScoped || scope.allowedIds.has(String(e.id || '').trim().toUpperCase()))
-        .map(e => ({
+        .map(e => sanitizeDemoEmployee({
           ...e,
           leaderId: leaderMap[e.id] !== undefined ? String(leaderMap[e.id] || '').trim() : String(e.leaderId || '').trim(),
           allowMultipleLogin: isUserMultiLoginAllowed(e)
@@ -1739,9 +2536,13 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'addEmployee': {
+      const targetRole = data.role || 'trainee';
+      if (!auth.isSuperAdmin && getRoleTier(targetRole) <= auth.tier) {
+        return demoForbidden('Forbidden: Cannot create a user at or above your own role level.');
+      }
       const newId = 'EMP' + (employees.length + 1).toString().padStart(3, '0');
-      const allowMulti = Boolean(data.allowMultipleLogin);
-      const leaderId = String(data.leaderId || '').trim();
+      const allowMulti = auth.isAdmin ? Boolean(data.allowMultipleLogin) : false;
+      const leaderId = auth.isAdmin ? String(data.leaderId || '').trim() : auth.empId;
       const newEmp = {
         id: newId,
         name: data.name,
@@ -1749,7 +2550,7 @@ function handleLocalDemoCall(action, data) {
         password: data.password || 'password123',
         department: data.department || 'HR',
         phone: data.phone || '',
-        role: data.role || 'trainee',
+        role: targetRole,
         branch: data.branch || '',
         workMode: data.workMode || 'onsite',
         leaderId: leaderId,
@@ -1761,35 +2562,61 @@ function handleLocalDemoCall(action, data) {
       localStorage.setItem('techy_employees', JSON.stringify(employees));
       setUserMultiLoginPermission(newId, allowMulti);
       setEmployeeLeaderLocal(newId, leaderId);
-      return { success: true, message: 'Employee added successfully', data: newEmp };
+      return { success: true, message: 'Employee added successfully', data: sanitizeDemoEmployee(newEmp) };
     }
 
     case 'updateEmployee': {
       const idx = employees.findIndex(e => e.id === data.id);
-      if (data.leaderId !== undefined && data.leaderId !== '') {
-        if (wouldCreateLeaderCycle(data.id, data.leaderId, employees)) {
-          return { success: false, message: 'Invalid Reporting Leader: An employee cannot report to themselves or create a circular reporting loop.' };
+      if (idx === -1) {
+        return demoNotFound('Employee not found.');
+      }
+      if (!canAccessEmployee(data.id)) {
+        return demoNotFound('Employee not found.');
+      }
+      const existingEmp = employees[idx];
+      if (!auth.isSuperAdmin) {
+        if (String(existingEmp.id).toUpperCase() === 'EMP001') {
+          return demoForbidden('Forbidden: Primary Super Admin account cannot be modified.');
+        }
+        if (getRoleTier(existingEmp.role) <= auth.tier && String(existingEmp.id).toUpperCase() !== auth.empId.toUpperCase()) {
+          return demoForbidden('Forbidden: You cannot modify an employee at or above your hierarchy level.');
+        }
+        if (data.role !== undefined && getRoleTier(data.role) <= auth.tier) {
+          return demoForbidden('Forbidden: You cannot assign a role at or above your hierarchy level.');
         }
       }
-      if (data.id && data.allowMultipleLogin !== undefined) {
+      if (data.leaderId !== undefined && data.leaderId !== '') {
+        if (wouldCreateLeaderCycle(data.id, data.leaderId, employees)) {
+          return { success: false, statusCode: 400, message: 'Invalid Reporting Leader: An employee cannot report to themselves or create a circular reporting loop.' };
+        }
+      }
+      // Prevent non-admin team leaders from altering role, leaderId, allowMultipleLogin, or status
+      const safePatch = { ...data };
+      delete safePatch._verifiedAuth;
+      delete safePatch.token;
+      if (!auth.isAdmin) {
+        delete safePatch.role;
+        delete safePatch.leaderId;
+        delete safePatch.allowMultipleLogin;
+        delete safePatch.status;
+        delete safePatch.password;
+      }
+      if (auth.isAdmin && data.id && data.allowMultipleLogin !== undefined) {
         setUserMultiLoginPermission(data.id, data.allowMultipleLogin);
       }
-      if (data.id && data.leaderId !== undefined) {
+      if (auth.isAdmin && data.id && data.leaderId !== undefined) {
         setEmployeeLeaderLocal(data.id, data.leaderId);
       }
-      if (idx !== -1) {
-        employees[idx] = {
-          ...employees[idx],
-          ...data,
-          leaderId: data.leaderId !== undefined ? String(data.leaderId || '').trim() : String(employees[idx].leaderId || '').trim(),
-          allowMultipleLogin: data.allowMultipleLogin !== undefined
-            ? Boolean(data.allowMultipleLogin)
-            : isUserMultiLoginAllowed(employees[idx])
-        };
-        localStorage.setItem('techy_employees', JSON.stringify(employees));
-        return { success: true, message: 'Employee updated', data: employees[idx] };
-      }
-      return { success: true, message: 'Employee updated', data: { id: data.id, ...data } };
+      employees[idx] = {
+        ...existingEmp,
+        ...safePatch,
+        leaderId: (auth.isAdmin && data.leaderId !== undefined) ? String(data.leaderId || '').trim() : String(existingEmp.leaderId || '').trim(),
+        allowMultipleLogin: (auth.isAdmin && data.allowMultipleLogin !== undefined)
+          ? Boolean(data.allowMultipleLogin)
+          : isUserMultiLoginAllowed(existingEmp)
+      };
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+      return { success: true, message: 'Employee updated', data: sanitizeDemoEmployee(employees[idx]) };
     }
 
     case 'assignTeamMembers': {
@@ -1797,10 +2624,24 @@ function handleLocalDemoCall(action, data) {
       const addIds = Array.isArray(data.addMemberIds) ? data.addMemberIds.map(x => String(x).trim()).filter(Boolean) : [];
       const removeIds = Array.isArray(data.removeMemberIds) ? data.removeMemberIds.map(x => String(x).trim()).filter(Boolean) : [];
 
+      if (!auth.isAdmin) {
+        if (leaderId && leaderId.toUpperCase() !== auth.empId.toUpperCase()) {
+          return demoForbidden('Forbidden: Team leaders can only manage their own team roster.');
+        }
+        for (const mid of [...addIds, ...removeIds]) {
+          const emp = employees.find(e => String(e.id) === mid);
+          if (!emp) return demoNotFound('Employee not found.');
+          const curLeader = String(emp.leaderId || '').trim().toUpperCase();
+          if (curLeader && curLeader !== auth.empId.toUpperCase()) {
+            return demoNotFound('Employee not found.');
+          }
+        }
+      }
+
       if (leaderId) {
         for (const mid of addIds) {
           if (wouldCreateLeaderCycle(mid, leaderId, employees)) {
-            return { success: false, message: `Cannot assign ${mid} under ${leaderId}: self-reporting or circular team chain detected.` };
+            return { success: false, statusCode: 400, message: `Cannot assign ${mid} under ${leaderId}: self-reporting or circular team chain detected.` };
           }
         }
       }
@@ -1855,35 +2696,23 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'createRole': {
-      const session = (typeof getSession === 'function') ? getSession() : null;
-      const callerRole = data.callerRole || (session ? session.userRole : (
-        (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
-        (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
-        'superadmin'
-      ));
-      const callerTier = getRoleTier(callerRole);
+      const callerRole = auth.role;
+      const callerTier = auth.tier;
       const targetHierarchy = Number(data.hierarchy) || 8;
 
       if (!data.roleName || !data.roleName.trim()) {
-        return { success: false, message: 'Role Name is required.' };
+        return { success: false, statusCode: 400, message: 'Role Name is required.' };
       }
       if (callerTier && targetHierarchy <= callerTier) {
-        return { success: false, message: `Hierarchy violation: You cannot create a role at or above your level (Tier ${callerTier}).` };
+        return demoForbidden(`Hierarchy violation: You cannot create a role at or above your level (Tier ${callerTier}).`);
       }
       if (targetHierarchy < 2) {
-        return { success: false, message: 'Tier 1 is permanently reserved for Super Admin.' };
+        return demoForbidden('Tier 1 is permanently reserved for Super Admin.');
       }
 
       const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-
-      const callerId = (session && session.userId) || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) || '';
-      const isSuperAdmin = (callerId === 'EMP001') || (callerRole === 'superadmin');
-      if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => r.roleId === callerRole);
-        const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
-        if (!callerPerms.includes('system_configuration')) {
-          return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to create roles.' };
-        }
+      if (!auth.isSuperAdmin && !demoCallerHasPerm(auth, 'system_configuration')) {
+        return demoForbidden('Access Denied: Your role does not have the System Configuration permission required to create roles.');
       }
 
       const roleId = (data.roleId || data.roleName)
@@ -1891,13 +2720,13 @@ function handleLocalDemoCall(action, data) {
         .replace(/[^a-z0-9]/g, '');
 
       if (!roleId) {
-        return { success: false, message: 'Invalid Role Identifier.' };
+        return { success: false, statusCode: 400, message: 'Invalid Role Identifier.' };
       }
 
       unmarkRoleDeletedLocally(roleId);
       const activeRoles = deduplicateRoles(roles);
       if (activeRoles.some(r => cleanRoleId(r.roleId) === cleanRoleId(roleId))) {
-        return { success: false, message: `A role with identifier "${roleId}" already exists.` };
+        return { success: false, statusCode: 400, message: `A role with identifier "${roleId}" already exists.` };
       }
 
       const newRole = {
@@ -1920,58 +2749,34 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'updateRole': {
-      const session = (typeof getSession === 'function') ? getSession() : null;
-      const callerRole = data.callerRole || (session ? session.userRole : (
-        (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
-        (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
-        'superadmin'
-      ));
-      const callerTier = getRoleTier(callerRole);
+      const callerTier = auth.tier;
 
-      if (!data.roleId) return { success: false, message: 'roleId is required' };
-      if (data.roleId === 'superadmin') {
-        return { success: false, message: 'Super Admin role cannot be modified.' };
+      if (!data.roleId) return { success: false, statusCode: 400, message: 'roleId is required' };
+      if (cleanRoleId(data.roleId) === 'superadmin') {
+        return demoForbidden('Super Admin role cannot be modified.');
       }
 
       let roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-
-      const callerId = (session && session.userId) || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) || '';
-      const isSuperAdmin = (callerId === 'EMP001') || (callerRole === 'superadmin');
-      if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => r.roleId === callerRole);
-        const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
-        if (!callerPerms.includes('system_configuration')) {
-          return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to edit roles.' };
-        }
+      if (!auth.isSuperAdmin && !demoCallerHasPerm(auth, 'system_configuration')) {
+        return demoForbidden('Access Denied: Your role does not have the System Configuration permission required to edit roles.');
       }
 
       let r = roles.find(x => x.roleId === data.roleId);
       if (!r) {
-        // Fallback: check default role definitions and clone
-        const defaultDef = {
-          roleId: data.roleId,
-          roleName: data.roleName || data.roleId,
-          hierarchy: getRoleTier(data.roleId),
-          icon: data.icon || 'users',
-          color: data.color || '#2563EB',
-          permissions: ['dashboard'],
-          description: ''
-        };
-        roles.push(defaultDef);
-        r = defaultDef;
+        return demoNotFound('Role not found.');
       }
 
       const currentTier = getRoleTier(r.roleId);
-      if (callerTier && currentTier <= callerTier) {
-        return { success: false, message: `Hierarchy violation: You cannot edit role "${r.roleName}" (Tier ${currentTier}) which is at or above your level.` };
+      if (!auth.isSuperAdmin && callerTier && currentTier <= callerTier) {
+        return demoForbidden(`Hierarchy violation: You cannot edit role "${r.roleName}" (Tier ${currentTier}) which is at or above your level.`);
       }
 
       const newHierarchy = data.hierarchy !== undefined ? Number(data.hierarchy) : currentTier;
-      if (callerTier && newHierarchy <= callerTier) {
-        return { success: false, message: `Hierarchy violation: You cannot move a role to Tier ${newHierarchy} (at or above your level).` };
+      if (!auth.isSuperAdmin && callerTier && newHierarchy <= callerTier) {
+        return demoForbidden(`Hierarchy violation: You cannot move a role to Tier ${newHierarchy} (at or above your level).`);
       }
       if (newHierarchy < 2) {
-        return { success: false, message: 'Tier 1 is reserved exclusively for Super Admin.' };
+        return demoForbidden('Tier 1 is reserved exclusively for Super Admin.');
       }
 
       if (data.roleName && data.roleName.trim()) {
@@ -1995,41 +2800,27 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'deleteRole': {
-      const session = (typeof getSession === 'function') ? getSession() : null;
-      const callerRole = data.callerRole || (session ? session.userRole : (
-        (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
-        (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
-        'superadmin'
-      ));
-      const callerTier = getRoleTier(callerRole);
+      const callerTier = auth.tier;
       const targetClean = cleanRoleId(data.roleId);
 
       if (!targetClean) {
-        return { success: false, message: 'roleId is required.' };
+        return { success: false, statusCode: 400, message: 'roleId is required.' };
       }
       if (targetClean === 'superadmin') {
-        return { success: false, message: 'Super Admin (Tier 1) is a fixed master role and cannot be deleted.' };
+        return demoForbidden('Super Admin (Tier 1) is a fixed master role and cannot be deleted.');
       }
 
       const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-      const callerId = (session && session.userId) || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) || '';
-      const isSuperAdmin = (callerId === 'EMP001') || (cleanRoleId(callerRole) === 'superadmin');
-
       const roleObj = roles.find(x => cleanRoleId(x.roleId) === targetClean);
       const roleTier = (roleObj && Number(roleObj.hierarchy)) ? Number(roleObj.hierarchy) : getRoleTier(data.roleId);
-      if (!isSuperAdmin && callerTier && roleTier <= callerTier) {
-        return { success: false, message: 'Hierarchy violation: You cannot delete a role at or above your level.' };
+      if (!auth.isSuperAdmin && callerTier && roleTier <= callerTier) {
+        return demoForbidden('Hierarchy violation: You cannot delete a role at or above your level.');
       }
 
-      if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => cleanRoleId(r.roleId) === cleanRoleId(callerRole));
-        const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
-        if (!callerPerms.includes('system_configuration')) {
-          return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to delete roles.' };
-        }
+      if (!auth.isSuperAdmin && !demoCallerHasPerm(auth, 'system_configuration')) {
+        return demoForbidden('Access Denied: Your role does not have the System Configuration permission required to delete roles.');
       }
 
-      // Reassign any employees currently assigned to this role to fallback role ('trainee')
       const fallbackRole = data.reassignTo || (targetClean === 'trainee' ? 'member' : 'trainee');
       let reassignedCount = 0;
       employees.forEach(e => {
@@ -2053,33 +2844,24 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'updateRolePermissions': {
-      const session = (typeof getSession === 'function') ? getSession() : null;
-      const callerRole = data.callerRole || (session ? session.userRole : (
-        (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userRole')) ||
-        (typeof localStorage !== 'undefined' && localStorage.getItem('userRole')) ||
-        'superadmin'
-      ));
-      const callerTier = getRoleTier(callerRole);
+      const callerRole = auth.role;
+      const callerTier = auth.tier;
       const targetTier = getRoleTier(data.roleId);
 
-      const callerId = (session && session.userId) || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userId')) || '';
-      const isSuperAdmin = (callerId === 'EMP001') || (callerRole === 'superadmin');
-
-      if (data.roleId === 'superadmin') {
-        return { success: false, message: 'Super Admin permissions are fixed and cannot be modified.' };
+      if (cleanRoleId(data.roleId) === 'superadmin') {
+        return demoForbidden('Super Admin permissions are fixed and cannot be modified.');
       }
-      if (callerTier && targetTier <= callerTier) {
-        return { success: false, message: `Hierarchy violation: Role ${callerRole} (Tier ${callerTier}) cannot modify ${data.roleId} (Tier ${targetTier}).` };
+      if (!auth.isSuperAdmin && callerTier && targetTier <= callerTier) {
+        return demoForbidden(`Hierarchy violation: Role ${callerRole} (Tier ${callerTier}) cannot modify ${data.roleId} (Tier ${targetTier}).`);
       }
 
       const roles = JSON.parse(localStorage.getItem('techy_roles') || '[]');
-
       const targetRoleObj = roles.find(x => x.roleId === data.roleId);
-      if (!isSuperAdmin) {
-        const callerRoleDef = roles.find(r => cleanRoleId(r.roleId) === cleanRoleId(callerRole));
+      if (!auth.isSuperAdmin) {
+        const callerRoleDef = roles.find(r => cleanRoleId(r.roleId) === auth.cleanRole);
         const callerPerms = (callerRoleDef && Array.isArray(callerRoleDef.permissions)) ? callerRoleDef.permissions : [];
         const hasSysConfig = callerPerms.includes('system_configuration');
-        const isAdminDelegator = (cleanRoleId(callerRole) === 'admin' || callerTier === 2) && callerPerms.includes('calendar_management');
+        const isAdminDelegator = (auth.cleanRole === 'admin' || callerTier === 2) && callerPerms.includes('calendar_management');
         let isCalendarOnlyDelegation = false;
 
         if (!hasSysConfig && isAdminDelegator && data.dataScope === undefined && targetRoleObj && Array.isArray(targetRoleObj.permissions) && Array.isArray(data.permissions)) {
@@ -2089,14 +2871,13 @@ function handleLocalDemoCall(action, data) {
         }
 
         if (!hasSysConfig && !isCalendarOnlyDelegation) {
-          return { success: false, message: 'Access Denied: Your role does not have the System Configuration permission required to modify permissions.' };
+          return demoForbidden('Access Denied: Your role does not have the System Configuration permission required to modify permissions.');
         }
 
-        // Ceiling rule: Caller cannot grant permissions they do not have themselves
         if (!isCalendarOnlyDelegation) {
           for (const p of (data.permissions || [])) {
             if (!callerPerms.includes(p)) {
-              return { success: false, message: `Permission ceiling violation: You cannot grant "${p}" because your own role does not have this permission.` };
+              return demoForbidden(`Permission ceiling violation: You cannot grant "${p}" because your own role does not have this permission.`);
             }
           }
         }
@@ -2115,30 +2896,28 @@ function handleLocalDemoCall(action, data) {
         }
         return { success: true, message: 'Role permissions saved successfully!', data: r };
       }
-      return { success: false, message: 'Role not found' };
+      return demoNotFound('Role not found.');
     }
 
     case 'assignUserRole': {
       const empId = data.userId || data.empId;
       const roleId = data.roleId || data.role;
       const emp = employees.find(e => e.id === empId);
-      if (!emp) return { success: false, message: 'User not found' };
+      if (!emp || !canAccessEmployee(empId)) return demoNotFound('User not found.');
 
       if (empId === 'EMP001' && roleId !== 'superadmin') {
-        return { success: false, message: 'The primary admin must remain Super Admin.' };
+        return demoForbidden('The primary admin must remain Super Admin.');
       }
 
-      const session = (typeof getSession === 'function') ? getSession() : null;
-      const callerRole = data.callerRole || (session ? session.userRole : '');
-      const callerTier = getRoleTier(callerRole);
+      const callerTier = auth.tier;
       const targetRoleTier = getRoleTier(roleId);
       const targetUserCurrentTier = getRoleTier(emp.role);
 
-      if (callerTier && targetRoleTier <= callerTier) {
-        return { success: false, message: `Hierarchy violation: You cannot assign users to a role at or above your level (Tier ${callerTier}).` };
+      if (!auth.isSuperAdmin && callerTier && targetRoleTier <= callerTier) {
+        return demoForbidden(`Hierarchy violation: You cannot assign users to a role at or above your level (Tier ${callerTier}).`);
       }
-      if (callerTier && targetUserCurrentTier <= callerTier && empId !== session?.userId) {
-        return { success: false, message: 'Hierarchy violation: You cannot reassign a user who is at or above your hierarchy level.' };
+      if (!auth.isSuperAdmin && callerTier && targetUserCurrentTier <= callerTier && empId !== auth.empId) {
+        return demoForbidden('Hierarchy violation: You cannot reassign a user who is at or above your hierarchy level.');
       }
 
       emp.role = roleId;
@@ -2191,16 +2970,19 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'deleteEmployee': {
-      if (data.id === 'EMP001') {
-        return { success: false, message: 'Cannot delete primary admin account' };
+      if (String(data.id || '').toUpperCase() === 'EMP001') {
+        return demoForbidden('Cannot delete primary admin account.');
       }
       const idx = employees.findIndex(e => e.id === data.id);
-      if (idx !== -1) {
-        employees.splice(idx, 1);
-        localStorage.setItem('techy_employees', JSON.stringify(employees));
-        return { success: true, message: 'Employee permanently deleted' };
+      if (idx === -1 || !canAccessEmployee(data.id)) {
+        return demoNotFound('Employee not found.');
       }
-      return { success: false, message: 'Employee not found' };
+      if (!auth.isSuperAdmin && getRoleTier(employees[idx].role) <= auth.tier) {
+        return demoForbidden('Forbidden: Cannot delete an employee at or above your hierarchy level.');
+      }
+      employees.splice(idx, 1);
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+      return { success: true, message: 'Employee permanently deleted' };
     }
 
     case 'submitLeave': {
@@ -2221,16 +3003,14 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getLeaves': {
-      const scope = resolveCallerTeamScope(data, employees);
-      if (scope.isScoped && data.empId && !scope.allowedIds.has(String(data.empId).trim().toUpperCase())) {
-        return { success: false, message: 'Forbidden: You can only view leaves for your assigned team members.' };
+      if (data.empId && !canAccessEmployee(data.empId)) {
+        return demoNotFound('Record not found.');
       }
       const myLeaves = leaves.filter(l => l.empId === data.empId);
       return { success: true, data: myLeaves };
     }
 
     case 'getAllLeaves': {
-      const scope = resolveCallerTeamScope(data, employees);
       const empMap = {};
       employees.forEach(e => { empMap[e.id] = e.name; });
       const enriched = leaves
@@ -2246,43 +3026,50 @@ function handleLocalDemoCall(action, data) {
     case 'updateLeave': {
       const reqId = data.requestId || data.leaveId;
       const l = leaves.find(x => x.requestId === reqId);
-      if (l) {
-        const scope = resolveCallerTeamScope(data, employees);
-        if (scope.isScoped) {
-          const targetUpper = String(l.empId || '').trim().toUpperCase();
-          if (!scope.allowedIds.has(targetUpper)) {
-            return { success: false, message: 'Forbidden: You can only review leave requests for your assigned team members.' };
-          }
-          if (targetUpper === String(scope.callerId || '').trim().toUpperCase()) {
-            return { success: false, message: 'Forbidden: You cannot approve or reject your own leave request.' };
-          }
-        }
-        l.status = data.status;
-        l.adminNotes = data.adminNotes !== undefined ? data.adminNotes : (data.notes || '');
-        localStorage.setItem('techy_leaves', JSON.stringify(leaves));
-        return { success: true, message: 'Leave updated!' };
+      if (!l) {
+        return demoNotFound('Leave request not found.');
       }
-      return { success: false, message: 'Leave request not found' };
+      const targetUpper = String(l.empId || '').trim().toUpperCase();
+      if (scope.isScoped && !scope.allowedIds.has(targetUpper)) {
+        return demoNotFound('Leave request not found.');
+      }
+      if (!auth.isAdmin && targetUpper === auth.empId.toUpperCase()) {
+        return demoForbidden('Forbidden: You cannot approve or reject your own leave request.');
+      }
+      const allowedStatuses = ['Approved', 'Rejected', 'Pending'];
+      const cleanStatus = allowedStatuses.find(s => s.toLowerCase() === String(data.status || '').toLowerCase());
+      if (!cleanStatus) {
+        return { success: false, statusCode: 400, message: 'Invalid leave status. Allowed values: Approved, Rejected, Pending.' };
+      }
+      l.status = cleanStatus;
+      l.adminNotes = data.adminNotes !== undefined ? data.adminNotes : (data.notes || '');
+      localStorage.setItem('techy_leaves', JSON.stringify(leaves));
+      return { success: true, message: 'Leave updated!' };
     }
 
     case 'getProfile': {
-      const p = employees.find(e => e.id === data.empId);
-      return { success: true, data: p || null };
+      const targetId = data.empId || data.id || auth.empId;
+      if (!canAccessEmployee(targetId)) {
+        return demoNotFound('Profile not found.');
+      }
+      const p = employees.find(e => e.id === targetId);
+      if (!p) return demoNotFound('Profile not found.');
+      return { success: true, data: sanitizeDemoEmployee(p) };
     }
 
     case 'changePassword': {
       const emp = employees.find(e => e.id === data.empId);
-      if (emp) {
-        const oldP = data.oldPassword || data.oldPass;
-        const newP = data.newPassword || data.newPass;
-        if (emp.password && oldP && emp.password !== oldP) {
-          return { success: false, message: 'Current password does not match.' };
-        }
-        emp.password = newP;
-        localStorage.setItem('techy_employees', JSON.stringify(employees));
-        return { success: true, message: 'Password changed successfully!' };
+      if (!emp) {
+        return demoNotFound('Employee not found.');
       }
-      return { success: false, message: 'Employee not found' };
+      const oldP = data.oldPassword || data.oldPass;
+      const newP = data.newPassword || data.newPass;
+      if (emp.password && oldP && emp.password !== oldP) {
+        return { success: false, statusCode: 400, message: 'Current password does not match.' };
+      }
+      emp.password = newP;
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+      return { success: true, message: 'Password changed successfully!' };
     }
 
     case 'getSettings': {
@@ -2290,7 +3077,10 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'updateSettings': {
-      const updated = { ...settings, ...data };
+      const safeSettings = { ...data };
+      delete safeSettings._verifiedAuth;
+      delete safeSettings.token;
+      const updated = { ...settings, ...safeSettings };
       localStorage.setItem('techy_settings', JSON.stringify(updated));
       return { success: true, message: 'Settings saved', data: updated };
     }
@@ -2340,17 +3130,25 @@ function handleLocalDemoCall(action, data) {
 
     case 'getAssets': {
       const assets = JSON.parse(localStorage.getItem('techy_assets') || '[]');
-      const scope = resolveCallerTeamScope(data, employees);
+      if (data.empId && !canAccessEmployee(data.empId)) {
+        return demoNotFound('Record not found.');
+      }
       if (scope.isScoped) {
         const asgns = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
+        const targetIds = data.empId ? new Set([String(data.empId).trim().toUpperCase()]) : scope.allowedIds;
         const allowedAssetIds = new Set(
           asgns
-            .filter(a => a.status === 'active' && scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
+            .filter(a => a.status === 'active' && targetIds.has(String(a.empId || '').trim().toUpperCase()))
             .map(a => String(a.assetId))
         );
-        return { success: true, data: assets.filter(a => allowedAssetIds.has(String(a.assetId))) };
+        return {
+          success: true,
+          data: assets
+            .filter(a => allowedAssetIds.has(String(a.assetId)))
+            .map(a => sanitizeDemoAsset(a, auth.isAdmin))
+        };
       }
-      return { success: true, data: assets };
+      return { success: true, data: assets.map(a => sanitizeDemoAsset(a, auth.isAdmin)) };
     }
 
     case 'addAsset': {
@@ -2413,14 +3211,18 @@ function handleLocalDemoCall(action, data) {
 
     case 'getAssetAssignments': {
       const assignments = JSON.parse(localStorage.getItem('techy_asset_assignments') || '[]');
-      const scope = resolveCallerTeamScope(data, employees);
-      if (scope.isScoped) {
-        return {
-          success: true,
-          data: assignments.filter(a => scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()))
-        };
+      if (data.empId && !canAccessEmployee(data.empId)) {
+        return demoNotFound('Record not found.');
       }
-      return { success: true, data: assignments };
+      let filtered = assignments;
+      if (scope.isScoped) {
+        filtered = filtered.filter(a => scope.allowedIds.has(String(a.empId || '').trim().toUpperCase()));
+      }
+      if (data.empId) {
+        const reqU = String(data.empId).trim().toUpperCase();
+        filtered = filtered.filter(a => String(a.empId || '').trim().toUpperCase() === reqU);
+      }
+      return { success: true, data: filtered };
     }
 
     case 'assignAsset': {
@@ -2471,14 +3273,18 @@ function handleLocalDemoCall(action, data) {
     // ── Tasks Mock Handlers ──
     case 'getTasks': {
       const tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
-      const scope = resolveCallerTeamScope(data, employees);
-      if (scope.isScoped) {
-        return {
-          success: true,
-          data: tasks.filter(t => scope.allowedIds.has(String(t.assignedTo || '').trim().toUpperCase()))
-        };
+      const reqEmp = String(data.empId || data.assignedTo || '').trim();
+      if (reqEmp && !canAccessEmployee(reqEmp)) {
+        return demoNotFound('Record not found.');
       }
-      return { success: true, data: tasks };
+      let filtered = tasks;
+      if (scope.isScoped) {
+        filtered = filtered.filter(t => scope.allowedIds.has(String(t.assignedTo || '').trim().toUpperCase()));
+      }
+      if (reqEmp) {
+        filtered = filtered.filter(t => String(t.assignedTo || '').trim().toUpperCase() === reqEmp.toUpperCase());
+      }
+      return { success: true, data: filtered };
     }
 
     case 'createTask': {
@@ -2488,14 +3294,13 @@ function handleLocalDemoCall(action, data) {
         ? [...new Set(data.assignedToList.map(id => String(id).trim()).filter(Boolean))]
         : (data.assignedTo ? [String(data.assignedTo).trim()] : []);
       if (assignees.length === 0) {
-        return { success: false, message: 'At least one assigned employee is required.' };
+        return { success: false, statusCode: 400, message: 'At least one assigned employee is required.' };
       }
 
-      const scope = resolveCallerTeamScope(data, employees);
       if (scope.isScoped) {
         const unauthorized = assignees.find(id => !scope.allowedIds.has(String(id).trim().toUpperCase()));
         if (unauthorized) {
-          return { success: false, message: 'Forbidden: You can only assign tasks to members of your own team.' };
+          return demoNotFound('Employee not found.');
         }
       }
 
@@ -2504,7 +3309,7 @@ function handleLocalDemoCall(action, data) {
         return m ? Math.max(mx, parseInt(m[1], 10)) : mx;
       }, tasks.length);
 
-      const created = assignees.map((empId, idx) => {
+      const created = assignees.map((empId) => {
         const empObj = employees.find(e => e.id === empId);
         maxNum += 1;
         const tid = (assignees.length === 1 && data.taskId && !tasks.some(t => t.taskId === data.taskId))
@@ -2515,9 +3320,9 @@ function handleLocalDemoCall(action, data) {
           title: data.title,
           description: data.description || '',
           assignedTo: empId,
-          assignedToName: empObj ? empObj.name : (data.assignedToName || empId),
-          assignedBy: data.assignedBy || 'EMP001',
-          assignedByName: data.assignedByName || 'Supervisor',
+          assignedToName: empObj ? empObj.name : empId,
+          assignedBy: auth.empId,
+          assignedByName: auth.name,
           department: (data.department && data.department !== 'Multi-Department')
             ? data.department
             : (empObj && empObj.department ? empObj.department : 'General'),
@@ -2543,15 +3348,17 @@ function handleLocalDemoCall(action, data) {
     case 'updateTaskStatus': {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
       const task = tasks.find(t => t.taskId === data.taskId);
-      if (!task) return { success: false, message: 'Task not found.' };
-      const scope = resolveCallerTeamScope(data, employees);
+      if (!task) return demoNotFound('Task not found.');
       if (scope.isScoped && !scope.allowedIds.has(String(task.assignedTo || '').trim().toUpperCase())) {
-        return { success: false, message: 'Forbidden: You can only update tasks belonging to your assigned team.' };
+        return demoNotFound('Task not found.');
       }
       if (data.status) task.status = data.status;
       if (data.progress !== undefined) task.progress = Number(data.progress);
       if (data.completionNotes !== undefined) task.completionNotes = data.completionNotes;
-      if (data.adminReply !== undefined) task.adminReply = data.adminReply;
+      // Only leaders/admins may write supervisor review replies
+      if (data.adminReply !== undefined && auth.isStaff) {
+        task.adminReply = data.adminReply;
+      }
       task.updatedAt = new Date().toISOString().split('T')[0];
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
       return { success: true, message: 'Task status updated.', data: task };
@@ -2560,16 +3367,18 @@ function handleLocalDemoCall(action, data) {
     case 'updateTask': {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
       const idx = tasks.findIndex(t => t.taskId === data.taskId);
-      if (idx === -1) return { success: false, message: 'Task not found.' };
-      const scope = resolveCallerTeamScope(data, employees);
+      if (idx === -1) return demoNotFound('Task not found.');
       if (scope.isScoped) {
         const curTarget = String(tasks[idx].assignedTo || '').trim().toUpperCase();
         const nextTarget = String(data.assignedTo || tasks[idx].assignedTo || '').trim().toUpperCase();
         if (!scope.allowedIds.has(curTarget) || !scope.allowedIds.has(nextTarget)) {
-          return { success: false, message: 'Forbidden: You can only edit tasks for members of your own team.' };
+          return demoNotFound('Task not found.');
         }
       }
-      tasks[idx] = { ...tasks[idx], ...data, updatedAt: new Date().toISOString().split('T')[0] };
+      const safePatch = { ...data };
+      delete safePatch._verifiedAuth;
+      delete safePatch.token;
+      tasks[idx] = { ...tasks[idx], ...safePatch, updatedAt: new Date().toISOString().split('T')[0] };
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
       return { success: true, message: 'Task updated successfully.', data: tasks[idx] };
     }
@@ -2577,9 +3386,9 @@ function handleLocalDemoCall(action, data) {
     case 'deleteTask': {
       let tasks = JSON.parse(localStorage.getItem('techy_tasks') || '[]');
       const existing = tasks.find(t => t.taskId === data.taskId);
-      const scope = resolveCallerTeamScope(data, employees);
-      if (existing && scope.isScoped && !scope.allowedIds.has(String(existing.assignedTo || '').trim().toUpperCase())) {
-        return { success: false, message: 'Forbidden: You can only delete tasks assigned to your team.' };
+      if (!existing) return demoNotFound('Task not found.');
+      if (scope.isScoped && !scope.allowedIds.has(String(existing.assignedTo || '').trim().toUpperCase())) {
+        return demoNotFound('Task not found.');
       }
       tasks = tasks.filter(t => t.taskId !== data.taskId);
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
@@ -2587,12 +3396,23 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'getAuditLogs': {
-      const merged = mergeAndNormalizeAuditLogs([]);
+      let merged = mergeAndNormalizeAuditLogs([]);
+      if (scope.isScoped && scope.allowedIds) {
+        merged = merged.filter(e =>
+          scope.allowedIds.has(String(e.actorId || '').trim().toUpperCase()) ||
+          scope.allowedIds.has(String(e.targetId || '').trim().toUpperCase())
+        );
+      }
       return { success: true, data: merged };
     }
 
     case 'logAuditEvent': {
-      const entry = saveLocalAuditLog(data);
+      const entry = saveLocalAuditLog({
+        ...data,
+        actorId: auth.empId,
+        actorName: auth.name,
+        actorRole: auth.role
+      });
       return { success: true, data: entry };
     }
 
@@ -2633,15 +3453,14 @@ function handleLocalDemoCall(action, data) {
       let events = [];
       try { events = JSON.parse(localStorage.getItem('techy_calendar_events') || '[]'); } catch (_) { events = []; }
       const id = `CAL_${dateStr.replace(/-/g, '_')}`;
-      const session = (typeof getSession === 'function') ? getSession() : null;
       const record = {
         id,
         date: dateStr,
         type,
         title,
         notes,
-        updatedBy: data.updatedBy || (session && session.userName) || 'Admin',
-        updatedByRole: data.callerRole || (session && session.userRole) || 'admin',
+        updatedBy: auth.name,
+        updatedByRole: auth.role,
         updatedAt: new Date().toISOString()
       };
       const idx = events.findIndex(e => String(e.date || '').slice(0, 10) === dateStr);
@@ -2696,8 +3515,8 @@ function handleLocalDemoCall(action, data) {
           type,
           title,
           notes,
-          updatedBy: data.updatedBy || (session && session.userName) || 'Admin',
-          updatedByRole: data.callerRole || (session && session.userRole) || 'admin',
+          updatedBy: auth.name,
+          updatedByRole: auth.role,
           updatedAt: new Date().toISOString()
         };
         const idx = events.findIndex(e => String(e.date || '').slice(0, 10) === curStr);
@@ -2763,6 +3582,7 @@ function handleLocalDemoCall(action, data) {
     }
 
     case 'logout':
+      revokeDemoSessionToken(auth.token);
       return { success: true, data: null, message: 'Logged out successfully.' };
 
     default:
@@ -2863,7 +3683,10 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
   try {
     const res = await fetch('/api/attendance/check-in', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({
         empId,
         token,
@@ -2872,10 +3695,13 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
         longitude: nLng,
         accuracy: accuracyNum,
         timestamp: timestampVal,
-        address: address || '',
-        allowMultipleLogin: multiAllowed
+        address: address || ''
       })
     });
+    if (res && (res.status === 401 || res.status === 403 || res.status === 404)) {
+      const errJson = await res.json().catch(() => ({ success: false, statusCode: res.status, message: 'Unauthorized or forbidden.' }));
+      return errJson;
+    }
     if (res && res.ok) {
       const json = await res.json();
       if (json && json.locationVerification) {
@@ -2890,7 +3716,6 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
             lng: nLng,
             address,
             accuracy: accuracyNum,
-            allowMultipleLogin: multiAllowed,
             classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
             gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             source: 'browser_geolocation',
@@ -2997,19 +3822,31 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
       statusLabel: (serverVerif && serverVerif.status_label) || (locMeta && locMeta.statusLabel) || '',
       serverTime: (serverVerif && serverVerif.server_time) || new Date().toISOString()
     });
+    const nowIso = (serverVerif && serverVerif.server_time) || new Date().toISOString();
     const nowTimeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const prevRec = extraSessions[openIdx] || {};
+    const finalOutTime = (localRes && localRes.data && localRes.data.checkOutTime) || nowTimeStr;
+    const computedSessionHrs = parseHoursNumeric(
+      localRes && localRes.data ? localRes.data.totalHours : null,
+      prevRec.checkInTime,
+      finalOutTime,
+      prevRec.checkInServerTime,
+      nowIso
+    );
     extraSessions[openIdx] = {
-      ...extraSessions[openIdx],
+      ...prevRec,
       ...(localRes && localRes.data ? localRes.data : {}),
-      checkOutTime: (localRes && localRes.data && localRes.data.checkOutTime) || nowTimeStr,
+      checkOutTime: finalOutTime,
+      checkOutPhotoUrl: photoBase64 || (localRes && localRes.data && localRes.data.checkOutPhotoUrl) || '',
       checkOutLat: nLat,
       checkOutLng: nLng,
       checkOutAddress: address || `${nLat}, ${nLng}`,
       checkOutAccuracy: accuracyNum,
       checkOutGpsTime: (serverVerif && serverVerif.location_timestamp) || gpsTimestampIso,
+      checkOutServerTime: nowIso,
       checkOutStatusLabel: (serverVerif && serverVerif.status_label) || (locMeta && locMeta.statusLabel) || '',
       checkOutSource: 'browser_geolocation',
-      totalHours: (localRes && localRes.data && localRes.data.totalHours) || '4.0',
+      totalHours: computedSessionHrs > 0 ? String(Math.round(computedSessionHrs * 100) / 100) : '0.02',
       allowMultipleLogin: true
     };
     saveExtraDailySessionsForToday(empId, extraSessions);
@@ -3031,7 +3868,10 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
   try {
     const res = await fetch('/api/attendance/check-out', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({
         empId,
         token,
@@ -3040,10 +3880,13 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
         longitude: nLng,
         accuracy: accuracyNum,
         timestamp: timestampVal,
-        address: address || '',
-        allowMultipleLogin: multiAllowed
+        address: address || ''
       })
     });
+    if (res && (res.status === 401 || res.status === 403 || res.status === 404)) {
+      const errJson = await res.json().catch(() => ({ success: false, statusCode: res.status, message: 'Unauthorized or forbidden.' }));
+      return errJson;
+    }
     if (res && res.ok) {
       const json = await res.json();
       if (json && json.locationVerification) {

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   DEFAULT_APPS_SCRIPT_URL,
   extractDeploymentId,
+  extractRequestToken,
   loadBackendConfig,
   normalizeAppsScriptUrl,
   saveBackendConfig,
@@ -22,16 +23,26 @@ function readCodeGsFile(): { code: string; lineCount: number } {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const token = extractRequestToken(req.headers.get('authorization'));
+  const [isOk, authMsg, authStatus] = await verifySuperAdminToken(token);
+  if (!isOk) {
+    return NextResponse.json(
+      { success: false, statusCode: authStatus, message: authMsg },
+      { status: authStatus, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
   const { code, lineCount } = readCodeGsFile();
-  return NextResponse.json({
-    success: true,
-    data: { code, lineCount },
-  });
+  return NextResponse.json(
+    {
+      success: true,
+      data: { code, lineCount },
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }
 
 export async function POST(req: NextRequest) {
-
   let body: any = {};
   try {
     const raw = await req.text();
@@ -43,27 +54,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
   }
 
-  const action = body.action || 'get';
-  if (action === 'getCodeGs') {
-    const { code, lineCount } = readCodeGsFile();
-    return NextResponse.json({
-      success: true,
-      data: { code, lineCount },
-    });
-  }
-
-  const token = body.token || '';
-  const empIdHint = body.empId || '';
+  const action = String(body.action || 'get').trim();
+  const token = extractRequestToken(req.headers.get('authorization'), body.token);
   const candidateRaw = body.url || body.deploymentId || '';
   const [normCandidate] = normalizeAppsScriptUrl(candidateRaw);
 
-  const [isOk, authMsg] = await verifySuperAdminToken(
+  // Enforce verified Super Admin session for EVERY action, including getCodeGs
+  const [isOk, authMsg, authStatus] = await verifySuperAdminToken(
     token,
-    action === 'save' ? normCandidate : null,
-    empIdHint
+    action === 'save' ? normCandidate : null
   );
   if (!isOk) {
-    return NextResponse.json({ success: false, message: authMsg }, { status: 403 });
+    return NextResponse.json(
+      { success: false, statusCode: authStatus, message: authMsg },
+      { status: authStatus, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (action === 'getCodeGs') {
+    const { code, lineCount } = readCodeGsFile();
+    return NextResponse.json(
+      {
+        success: true,
+        data: { code, lineCount },
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
   const cfg = loadBackendConfig();

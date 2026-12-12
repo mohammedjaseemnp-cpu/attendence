@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  decodeTokenClaims,
+  extractRequestToken,
   googleReverseGeocode,
   loadBackendConfig,
   saveBackendConfig,
+  verifyAdminSessionToken,
 } from '@/lib/backend';
 
 export async function POST(req: NextRequest) {
-
   let body: any = {};
   try {
     const raw = await req.text();
@@ -19,27 +19,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
   }
 
-  const action = body.action || 'get';
-  const token = body.token || '';
+  const action = String(body.action || 'get').trim();
+  const token = extractRequestToken(req.headers.get('authorization'), body.token);
 
-  if (!token) {
-    return NextResponse.json({ success: false, message: 'Missing session token.' }, { status: 403 });
-  }
-  if (!String(token).startsWith('demo-token-')) {
-    const [tUid, tRole] = decodeTokenClaims(token);
-    const tRoleClean = String(tRole || '')
-      .toLowerCase()
-      .replace(/[\s_-]+/g, '');
-    if (
-      tUid &&
-      tUid.toUpperCase() !== 'EMP001' &&
-      !['superadmin', 'admin', 'administrator'].includes(tRoleClean)
-    ) {
-      return NextResponse.json(
-        { success: false, message: 'Forbidden: Admin privileges required.' },
-        { status: 403 }
-      );
-    }
+  const authCheck = await verifyAdminSessionToken(token, false);
+  if (!authCheck.ok) {
+    return NextResponse.json(
+      { success: false, statusCode: authCheck.status, message: authCheck.message },
+      { status: authCheck.status, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
   const cfg = loadBackendConfig();
