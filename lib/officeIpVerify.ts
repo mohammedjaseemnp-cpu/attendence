@@ -19,11 +19,20 @@ export type BrowserLocationClassification =
   | 'BROWSER_LOCATION'
   | 'LOCATION_UNAVAILABLE';
 
+import { validateImageBase64 } from './inputValidation.ts';
+
 export const AttendanceSubmissionSchema = z
   .object({
-    empId: z.string().min(1, 'Employee ID is required'),
-    token: z.string().optional().default(''),
-    photoBase64: z.string().optional().default(''),
+    empId: z.string().trim().min(1, 'Employee ID is required').max(64, 'Employee ID is too long'),
+    token: z.string().max(4096).optional().default(''),
+    photoBase64: z
+      .string()
+      .max(7_200_000, 'Photo exceeds maximum allowed size (5MB)')
+      .optional()
+      .default('')
+      .refine((v) => validateImageBase64(v).valid, {
+        message: 'Invalid photo upload. Only valid JPEG, PNG, or WebP images under 5MB are accepted.',
+      }),
     latitude: z
       .number()
       .min(-90)
@@ -36,10 +45,11 @@ export const AttendanceSubmissionSchema = z
       .refine((v) => Math.abs(v) > 1e-6, 'Invalid longitude (0)'),
     accuracy: z
       .number()
-      .positive('Accuracy must be greater than 0 meters'),
-    timestamp: z.union([z.number(), z.string()]),
-    address: z.string().optional().default(''),
-    selfieRef: z.string().nullable().optional().default(null),
+      .positive('Accuracy must be greater than 0 meters')
+      .max(500_000, 'Accuracy value out of range'),
+    timestamp: z.union([z.number(), z.string().max(64)]),
+    address: z.string().max(500, 'Address must be 500 characters or fewer').optional().default(''),
+    selfieRef: z.string().max(255).nullable().optional().default(null),
   })
   .passthrough();
 

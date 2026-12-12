@@ -21,8 +21,17 @@ export default function AdminAttendancePage() {
   const handleInit = useCallback(() => {
     const w = window as any;
 
+    function isSafePhotoUrl(raw: string) {
+      const s = String(raw || '').trim();
+      if (!s || /[\u0000-\u001F\u007F]/.test(s)) return false;
+      return (
+        /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ||
+        /^https?:\/\/[^\s"'<>`]+$/i.test(s)
+      );
+    }
+
     function resolvePhotoPreviewUrl(url: string) {
-      if (!url) return '';
+      if (!isSafePhotoUrl(url)) return '';
       const s = String(url).trim();
       if (s.startsWith('data:image/')) return s;
       const m = s.match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
@@ -39,8 +48,9 @@ export default function AdminAttendancePage() {
       const c = document.getElementById('photoModalCaption');
       const linkWrap = document.getElementById('photoModalFallbackLink');
       const origLink = document.getElementById('photoModalOriginalHref') as HTMLAnchorElement | null;
+      const previewUrl = resolvePhotoPreviewUrl(url);
+      if (!previewUrl) return;
       if (modal && img) {
-        const previewUrl = resolvePhotoPreviewUrl(url);
         img.onerror = () => {
           const m = String(url || '').match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
           if (m && !img.dataset.fallbackTried) {
@@ -53,10 +63,12 @@ export default function AdminAttendancePage() {
         if (t) t.textContent = title || 'Selfie Verification Proof';
         if (c) c.textContent = caption || '';
         if (linkWrap && origLink) {
-          if (url && !String(url).startsWith('data:')) {
-            origLink.href = url;
+          const safeHttp = /^https?:\/\/[^\s"'<>`]+$/i.test(String(url || '').trim()) ? String(url).trim() : '';
+          if (safeHttp) {
+            origLink.href = safeHttp;
             linkWrap.style.display = 'block';
           } else {
+            origLink.removeAttribute('href');
             linkWrap.style.display = 'none';
           }
         }

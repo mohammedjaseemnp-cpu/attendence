@@ -1,7 +1,0 @@
-{
-  "/api/route": "app/api/route.js",
-  "/api/backend-config/route": "app/api/backend-config/route.js",
-  "/api/maps-config/route": "app/api/maps-config/route.js",
-  "/api/attendance/check-in/route": "app/api/attendance/check-in/route.js",
-  "/api/reverse-geocode/route": "app/api/reverse-geocode/route.js"
-}

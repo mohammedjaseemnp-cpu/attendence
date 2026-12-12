@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
-import { NextRequest } from 'next/server';
 
 import * as apiProxyRoute from '../app/api/route';
 import * as backendConfigRoute from '../app/api/backend-config/route';
@@ -354,10 +353,10 @@ test('Suite 1 (Code.gs): Multi-user, multi-team IDOR & RBAC enforcement across a
     taskId: taskAId,
     status: 'in_progress',
     progress: 50,
-    adminReply: 'SPOOFED_SUPERVISOR_NOTE'
+    adminReply: 'SPOOFED SUPERVISOR NOTE'
   }, empA1Token);
   assert.equal(empSelfTaskUpdate.success, true);
-  assert.notEqual(empSelfTaskUpdate.data.adminReply, 'SPOOFED_SUPERVISOR_NOTE');
+  assert.notEqual(empSelfTaskUpdate.data.adminReply, 'SPOOFED SUPERVISOR NOTE');
 
   // Employee role denials return 403 (even when spoofing callerRole: 'superadmin')
   assert.equal(callPost('getEmployees', { callerRole: 'superadmin' }, empA1Token).statusCode, 403);
@@ -499,7 +498,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
       return new Response(JSON.stringify({ success: true }), { status: 200 });
     }) as any;
 
-    const noAuthReq = new NextRequest('http://localhost:3000/api', {
+    const noAuthReq = new Request('http://localhost:3000/api', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'getEmployees' }),
@@ -524,7 +523,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
     }) as any;
 
     const validToken = Buffer.from('EMP010|teamlead|9999999999::fakesig').toString('base64');
-    const spoofReq = new NextRequest('http://localhost:3000/api', {
+    const spoofReq = new Request('http://localhost:3000/api', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -548,18 +547,18 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
     assert.equal('_auth' in forwardedBody.data, false);
 
     // 4. /api/backend-config: blocks unauthenticated GET and POST getCodeGs (previously leaked Code.gs!)
-    const unauthGetCfg = await backendConfigRoute.GET(new NextRequest('http://localhost:3000/api/backend-config'));
+    const unauthGetCfg = await backendConfigRoute.GET(new Request('http://localhost:3000/api/backend-config'));
     assert.equal(unauthGetCfg.status, 401);
 
     const demoGetCfg = await backendConfigRoute.GET(
-      new NextRequest('http://localhost:3000/api/backend-config', {
+      new Request('http://localhost:3000/api/backend-config', {
         headers: { Authorization: 'Bearer demo-token-99999' },
       })
     );
     assert.equal(demoGetCfg.status, 401);
 
     const unauthCodeGs = await backendConfigRoute.POST(
-      new NextRequest('http://localhost:3000/api/backend-config', {
+      new Request('http://localhost:3000/api/backend-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'getCodeGs' }),
@@ -577,7 +576,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
 
     const empToken = Buffer.from('EMP020|trainee|9999999999::sig').toString('base64');
     const empCfgRes = await backendConfigRoute.GET(
-      new NextRequest('http://localhost:3000/api/backend-config', {
+      new Request('http://localhost:3000/api/backend-config', {
         headers: { Authorization: `Bearer ${empToken}` },
       })
     );
@@ -585,7 +584,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
 
     // 5. /api/maps-config: rejects demo-token bypass (401) and non-admin (403)
     const demoMapsRes = await mapsConfigRoute.POST(
-      new NextRequest('http://localhost:3000/api/maps-config', {
+      new Request('http://localhost:3000/api/maps-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: 'demo-token-bypass', apiKey: 'AIzaTestKey1234567890' }),
@@ -594,7 +593,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
     assert.equal(demoMapsRes.status, 401);
 
     const empMapsRes = await mapsConfigRoute.POST(
-      new NextRequest('http://localhost:3000/api/maps-config', {
+      new Request('http://localhost:3000/api/maps-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
         body: JSON.stringify({ apiKey: 'AIzaTestKey1234567890' }),
@@ -604,7 +603,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
 
     // 6. /api/attendance/check-in & check-out: reject missing token (401) & cross-user empId spoofing (403)
     const noTokenCheckIn = await checkInRoute.POST(
-      new NextRequest('http://localhost:3000/api/attendance/check-in', {
+      new Request('http://localhost:3000/api/attendance/check-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -619,7 +618,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
     assert.equal(noTokenCheckIn.status, 401);
 
     const spoofCheckIn = await checkInRoute.POST(
-      new NextRequest('http://localhost:3000/api/attendance/check-in', {
+      new Request('http://localhost:3000/api/attendance/check-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
         body: JSON.stringify({
@@ -634,7 +633,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
     assert.equal(spoofCheckIn.status, 403);
 
     const spoofCheckOut = await checkOutRoute.POST(
-      new NextRequest('http://localhost:3000/api/attendance/check-out', {
+      new Request('http://localhost:3000/api/attendance/check-out', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
         body: JSON.stringify({
@@ -650,7 +649,7 @@ test('Suite 2 (Next.js APIs): Enforces 401/403/404/405 and blocks unauthenticate
 
     // 7. /api/reverse-geocode: rejects out-of-range coordinates with 400
     const badGeo = await reverseGeocodeRoute.GET(
-      new NextRequest('http://localhost:3000/api/reverse-geocode?lat=999&lng=75')
+      new Request('http://localhost:3000/api/reverse-geocode?lat=999&lng=75')
     );
     assert.equal(badGeo.status, 400);
   } finally {

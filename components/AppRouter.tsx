@@ -12,6 +12,7 @@ import {
 import { normalizeLegacyRoute } from '@/lib/routeUtils';
 import AdminLayout from '@/components/AdminLayout';
 import StudentLayout from '@/components/StudentLayout';
+import FormInputGuard from '@/components/FormInputGuard';
 
 // Existing Page Components (no duplicate page components created)
 import LoginPage from '@/app/page';
@@ -146,6 +147,7 @@ export default function AppRouter() {
 
   return (
     <BrowserRouter>
+      <FormInputGuard />
       <RouterNavigationBridge />
       <Routes>
         {/* Login Route */}

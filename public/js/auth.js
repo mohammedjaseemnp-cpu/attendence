@@ -525,10 +525,10 @@ function enforcePagePermission(activePage) {
           <div style="display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 16px; background: #FEF2F2; color: #DC2626; margin-bottom: 1rem;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 32) : ''}</div>
           <h2 style="color: #DC2626; margin-bottom: 0.5rem; font-size: 1.6rem;">Access Denied</h2>
           <p style="color: #4B5563; font-size: 0.95rem; margin-bottom: 0.75rem;">
-            You do not have permission to access <strong>${modLabel}</strong>.
+            You do not have permission to access <strong>${typeof escapeHtml === 'function' ? escapeHtml(modLabel) : String(modLabel || '').replace(/[<>&"']/g, '')}</strong>.
           </p>
           <p style="color: #6B7280; font-size: 0.85rem; margin-bottom: 1.75rem;">
-            Your current role is <strong>${session.userRole || 'User'}</strong>. Please contact your Super Administrator to request permission.
+            Your current role is <strong>${typeof escapeHtml === 'function' ? escapeHtml(session.userRole || 'User') : String(session.userRole || 'User').replace(/[<>&"']/g, '')}</strong>. Please contact your Super Administrator to request permission.
           </p>
           <a href="dashboard.html" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px;">
             Return to Dashboard

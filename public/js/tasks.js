@@ -151,7 +151,7 @@ function populateEmployeeDropdowns() {
     const currentFilterVal = filterSelect.value;
     filterSelect.innerHTML = `<option value="">${isTeamScoped ? 'All Team Members' : 'All Employees'}</option>` +
       allTaskEmployeesList.map(e => `
-        <option value="${e.id}">${escapeHtml(e.name)} (${e.id})</option>
+        <option value="${escapeHtml(e.id)}">${escapeHtml(e.name)} (${escapeHtml(e.id)})</option>
       `).join('');
     if (currentFilterVal) filterSelect.value = currentFilterVal;
   }

@@ -56,12 +56,14 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     var action = body.action;
     var rawData = (body.data && typeof body.data === 'object') ? body.data : body;
-    // Clone payload into a clean object and strip client-spoofable identity/privilege fields
+    // Clone payload into a clean object and strip spoofable & prototype-pollution keys
     var data = {};
+    var blockedKeys = { _auth: 1, callerId: 1, callerRole: 1, allowMultipleLogin: 1, __proto__: 1, constructor: 1, prototype: 1 };
     if (rawData && typeof rawData === 'object') {
       Object.keys(rawData).forEach(function (k) {
-        if (k !== '_auth' && k !== 'callerId' && k !== 'callerRole' && k !== 'allowMultipleLogin') {
-          data[k] = rawData[k];
+        if (!blockedKeys[k]) {
+          var v = rawData[k];
+          data[k] = typeof v === 'string' ? v.replace(/\u0000/g, '') : v;
         }
       });
     }
@@ -69,6 +71,8 @@ function doPost(e) {
 
     // ── 1. Public Endpoint: Login ──
     if (action === 'login') {
+      var loginCheck = validateActionInputServer('login', data);
+      if (loginCheck) return jsonResponse(false, null, loginCheck, 400, 'INVALID_INPUT');
       return handleLogin(data);
     }
 
@@ -213,6 +217,12 @@ function doPost(e) {
         return forbiddenResponse('Forbidden: You can only change your own password.');
       }
       data.empId = targetPwEmpId;
+    }
+
+    // ── 3.5 Server-Side Input & Upload Validation (HTTP 400) ──
+    var inputErr = validateActionInputServer(action, data);
+    if (inputErr) {
+      return jsonResponse(false, null, inputErr, 400, 'INVALID_INPUT');
     }
 
     // ── 4. Route to Action Handlers ──
@@ -894,17 +904,18 @@ function handleLogout(token) {
 }
 
 /**
- * Sanitize cell value against CSV / Google Sheets Formula Injection (CWE-1236).
- * Prepends a single quote (') if string starts with '=', '+', '-', '@', '\t', '\r'.
+ * Sanitize cell value against CSV / Google Sheets Formula Injection.
+ * Strips NUL bytes and prepends a single quote (') if value starts with
+ * '=', '+', '-', '@', '|', or leading tab/CR/LF control characters.
  */
 function sanitizeSheetCell(val) {
   if (val === null || val === undefined) return '';
   if (typeof val === 'string') {
-    var trimmed = val.trim();
-    if (/^[=+\-@\t\r]/.test(trimmed)) {
-      return "'" + val;
+    var clean = val.replace(/\u0000/g, '');
+    if (/^[\t\r\n]/.test(clean) || /^[\s\t\r\n]*[=+\-@|]/.test(clean)) {
+      return "'" + clean;
     }
-    return val;
+    return clean;
   }
   return val;
 }
@@ -917,6 +928,314 @@ function sanitizeSheetRow(rowArray) {
   return rowArray.map(function(cell) {
     return sanitizeSheetCell(cell);
   });
+}
+
+var ALLOWED_SETTING_KEYS_SERVER = {
+  officeStartTime: 1, officeEndTime: 1, lateThreshold: 1,
+  remoteStartTime: 1, remoteEndTime: 1, remoteLateThreshold: 1,
+  hybridStartTime: 1, hybridEndTime: 1, hybridLateThreshold: 1,
+  internStartTime: 1, internEndTime: 1, internLateThreshold: 1,
+  companyName: 1, gpsGoodMeters: 1, gpsAcceptableMeters: 1,
+  gpsRetryMeters: 1, gpsMaxWaitSec: 1, allowUnverifiedGps: 1,
+  allowManualSelection: 1, officeLat: 1, officeLng: 1,
+  officeRadiusMeters: 1, geofenceMode: 1, maxJumpSpeedKmh: 1,
+  calendarWeekendDays: 1
+};
+
+function isValidIsoDateServer(val) {
+  if (typeof val !== 'string') return false;
+  var s = val.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  var parts = s.split('-');
+  var y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
+  var dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+}
+
+function validateImagePayloadServer(photoBase64) {
+  if (photoBase64 === undefined || photoBase64 === null || photoBase64 === '') return null;
+  if (typeof photoBase64 !== 'string') return 'Invalid image payload format.';
+  var trimmed = photoBase64.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 7200000) return 'Uploaded photo exceeds the 5MB maximum size limit.';
+
+  var declaredMime = null;
+  var raw = trimmed;
+  if (trimmed.indexOf(',') !== -1) {
+    var commaIdx = trimmed.indexOf(',');
+    var header = trimmed.substring(0, commaIdx).trim().toLowerCase();
+    raw = trimmed.substring(commaIdx + 1).replace(/\s+/g, '');
+    if (header === 'data:image/jpeg;base64' || header === 'data:image/jpg;base64') declaredMime = 'image/jpeg';
+    else if (header === 'data:image/png;base64') declaredMime = 'image/png';
+    else if (header === 'data:image/webp;base64') declaredMime = 'image/webp';
+    else return 'Unsupported image format. Only JPEG, PNG, and WebP photos are allowed.';
+  } else {
+    raw = trimmed.replace(/\s+/g, '');
+  }
+
+  if (!raw || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return 'Invalid base64 image data.';
+  var decoded;
+  try {
+    decoded = Utilities.base64Decode(raw);
+  } catch (err) {
+    return 'Unable to decode uploaded image.';
+  }
+  if (!decoded || decoded.length < 12 || decoded.length > 5 * 1024 * 1024) {
+    return 'Uploaded photo size is invalid (must be under 5MB).';
+  }
+  var u = function(i) { return decoded[i] < 0 ? decoded[i] + 256 : decoded[i]; };
+  var isJpeg = u(0) === 0xFF && u(1) === 0xD8 && u(2) === 0xFF;
+  var isPng = u(0) === 0x89 && u(1) === 0x50 && u(2) === 0x4E && u(3) === 0x47 && u(4) === 0x0D && u(5) === 0x0A && u(6) === 0x1A && u(7) === 0x0A;
+  var isWebp = u(0) === 0x52 && u(1) === 0x49 && u(2) === 0x46 && u(3) === 0x46 && u(8) === 0x57 && u(9) === 0x45 && u(10) === 0x42 && u(11) === 0x50;
+  var detectedMime = isJpeg ? 'image/jpeg' : (isPng ? 'image/png' : (isWebp ? 'image/webp' : null));
+  if (!detectedMime) return 'File content does not match a valid JPEG, PNG, or WebP image signature.';
+  if (declaredMime && declaredMime !== detectedMime) return 'Image MIME type does not match the actual file content.';
+  return null;
+}
+
+/**
+ * Centralized server-side input validation across all modules.
+ * Returns an error string if invalid, or null if valid.
+ */
+function validateActionInputServer(action, d) {
+  d = d || {};
+  var emailRe = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  var phoneRe = /^[0-9\s.\-/]{5,25}$/;
+  var timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  var hexRe = /^#[0-9a-fA-F]{6}$/;
+  var passwordDisallowedRe = /[-,"']/;
+  var generalTextAllowedRe = /^[A-Za-z0-9\s.\-/]*$/;
+  var maxLen = function(v, n, lbl) {
+    if (v !== undefined && v !== null && String(v).length > n) return lbl + ' must be ' + n + ' characters or fewer.';
+    return null;
+  };
+  var checkPwChars = function(v, lbl) {
+    if (v !== undefined && v !== null && passwordDisallowedRe.test(String(v))) {
+      return (lbl || 'Password') + ' cannot contain -, ,, ", or \' symbols.';
+    }
+    return null;
+  };
+  var checkTextChars = function(v, lbl) {
+    if (v !== undefined && v !== null && String(v) !== '' && !generalTextAllowedRe.test(String(v))) {
+      return lbl + ' can only contain letters, numbers, spaces, and - . / symbols.';
+    }
+    return null;
+  };
+  var checkText = function(v, n, lbl) {
+    return maxLen(v, n, lbl) || checkTextChars(v, lbl);
+  };
+
+  if (action === 'login') {
+    var em = String(d.email || '').trim();
+    var pw = String(d.password || '');
+    if (!em || em.length > 254 || !emailRe.test(em)) return 'Please enter a valid email address.';
+    if (!pw || pw.length > 128) return 'Password is required (max 128 characters).';
+    return checkPwChars(pw, 'Password');
+  }
+
+  if (action === 'addEmployee' || action === 'updateEmployee') {
+    var isAdd = action === 'addEmployee';
+    if (isAdd || d.name !== undefined) {
+      var nm = String(d.name || '').trim();
+      if (!nm || nm.length > 120) return 'Employee name is required (1-120 characters).';
+      var nmErr = checkTextChars(nm, 'Employee name');
+      if (nmErr) return nmErr;
+    }
+    if (isAdd || d.email !== undefined) {
+      var eVal = String(d.email || '').trim();
+      if (!eVal || eVal.length > 254 || !emailRe.test(eVal)) return 'A valid email address is required.';
+    }
+    if (d.phone !== undefined && String(d.phone).trim() !== '' && !phoneRe.test(String(d.phone).trim())) {
+      return 'Phone number can only contain digits, spaces, and - . / symbols.';
+    }
+    if (d.password !== undefined && String(d.password) !== '') {
+      var pVal = String(d.password || '');
+      if (pVal.length < 6 || pVal.length > 128) return 'Password must be between 6 and 128 characters.';
+      var pwErr = checkPwChars(pVal, 'Password');
+      if (pwErr) return pwErr;
+    }
+    if (d.workMode !== undefined && String(d.workMode).trim() !== '') {
+      var wm = String(d.workMode).trim().toLowerCase();
+      if (['onsite', 'remote', 'hybrid', 'intern'].indexOf(wm) === -1) return 'Invalid work mode.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '') {
+      var st = String(d.status).trim().toLowerCase();
+      if (st !== 'active' && st !== 'inactive') return 'Status must be active or inactive.';
+    }
+    if (d.joiningDate !== undefined && String(d.joiningDate).trim() !== '' && !isValidIsoDateServer(String(d.joiningDate).trim())) {
+      return 'Joining date must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.department, 100, 'Department') || checkText(d.branch, 100, 'Branch') || maxLen(d.role, 60, 'Role');
+  }
+
+  if (action === 'changePassword') {
+    var npw = String(d.newPassword || '');
+    if (npw.length < 6 || npw.length > 128) return 'New password must be between 6 and 128 characters.';
+    return checkPwChars(npw, 'New password') || checkPwChars(d.currentPassword, 'Current password');
+  }
+
+  if (action === 'checkIn' || action === 'checkOut') {
+    if (d.lat !== undefined && d.lat !== '' && d.lat !== null) {
+      var lat = Number(d.lat);
+      if (isNaN(lat) || lat < -90 || lat > 90) return 'Invalid latitude coordinate.';
+    }
+    if (d.lng !== undefined && d.lng !== '' && d.lng !== null) {
+      var lng = Number(d.lng);
+      if (isNaN(lng) || lng < -180 || lng > 180) return 'Invalid longitude coordinate.';
+    }
+    var addrErr = maxLen(d.address, 500, 'Location address');
+    if (addrErr) return addrErr;
+    return validateImagePayloadServer(d.photoBase64);
+  }
+
+  if (action === 'submitLeave') {
+    if (!isValidIsoDateServer(String(d.date || '').trim())) return 'A valid leave date (YYYY-MM-DD) is required.';
+    var rsn = String(d.reason || '').trim();
+    if (rsn.length < 3 || rsn.length > 1000) return 'Leave reason must be between 3 and 1000 characters.';
+    return checkTextChars(rsn, 'Leave reason');
+  }
+
+  if (action === 'updateLeave') {
+    var lst = String(d.status || '').trim().toLowerCase();
+    if (['approved', 'rejected', 'pending'].indexOf(lst) === -1) return 'Leave status must be Approved, Rejected, or Pending.';
+    return checkText(d.adminNotes !== undefined ? d.adminNotes : d.adminReply, 1000, 'Admin notes');
+  }
+
+  if (action === 'addAsset' || action === 'updateAsset') {
+    var isAddA = action === 'addAsset';
+    if (isAddA || d.name !== undefined) {
+      var anm = String(d.name || '').trim();
+      if (!anm || anm.length > 150) return 'Asset name is required (1-150 characters).';
+      var anmErr = checkTextChars(anm, 'Asset name');
+      if (anmErr) return anmErr;
+    }
+    if (d.purchaseCost !== undefined && d.purchaseCost !== '' && d.purchaseCost !== null) {
+      var cost = Number(d.purchaseCost);
+      if (isNaN(cost) || cost < 0 || cost > 100000000) return 'Purchase cost must be a valid non-negative number.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '') {
+      var ast = String(d.status).trim().toLowerCase();
+      if (['available', 'assigned', 'damaged', 'lost', 'returned'].indexOf(ast) === -1) return 'Invalid asset status.';
+    }
+    if (d.purchaseDate !== undefined && String(d.purchaseDate).trim() !== '' && !isValidIsoDateServer(String(d.purchaseDate).trim())) {
+      return 'Purchase date must be a valid YYYY-MM-DD date.';
+    }
+    if (d.warrantyExpiry !== undefined && String(d.warrantyExpiry).trim() !== '' && !isValidIsoDateServer(String(d.warrantyExpiry).trim())) {
+      return 'Warranty expiry must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.brand, 120, 'Brand') || checkText(d.model, 120, 'Model') || checkText(d.serialNumber, 150, 'Serial number') || checkText(d.licenseKey, 150, 'License key') || checkText(d.specifications, 2000, 'Specifications') || checkText(d.notes, 2000, 'Notes');
+  }
+
+  if (action === 'assignAsset') {
+    return checkText(d.notes, 1000, 'Assignment notes');
+  }
+
+  if (action === 'addAssetCategory' || action === 'updateAssetCategory') {
+    var cnm = String(d.name || '').trim();
+    if (!cnm || cnm.length > 100) return 'Category name is required (1-100 characters).';
+    return checkTextChars(cnm, 'Category name') || checkText(d.description, 500, 'Category description');
+  }
+
+  if (action === 'createTask' || action === 'updateTask' || action === 'updateTaskStatus') {
+    if (action === 'createTask' || d.title !== undefined) {
+      var ttl = String(d.title || '').trim();
+      if (!ttl || ttl.length > 200) return 'Task title is required (1-200 characters).';
+      var ttlErr = checkTextChars(ttl, 'Task title');
+      if (ttlErr) return ttlErr;
+    }
+    if (d.priority !== undefined && String(d.priority).trim() !== '') {
+      if (['low', 'medium', 'high', 'urgent'].indexOf(String(d.priority).trim().toLowerCase()) === -1) return 'Invalid task priority.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '') {
+      if (['pending', 'in_progress', 'review', 'completed'].indexOf(String(d.status).trim().toLowerCase()) === -1) return 'Invalid task status.';
+    }
+    if (d.progress !== undefined && d.progress !== '' && d.progress !== null) {
+      var prg = Number(d.progress);
+      if (isNaN(prg) || prg < 0 || prg > 100) return 'Task progress must be between 0 and 100.';
+    }
+    if (d.dueDate !== undefined && String(d.dueDate).trim() !== '' && !isValidIsoDateServer(String(d.dueDate).trim())) {
+      return 'Due date must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.department, 100, 'Department') || checkText(d.description, 2000, 'Task description') || checkText(d.completionNotes, 2000, 'Completion notes') || checkText(d.adminReply, 2000, 'Admin reply');
+  }
+
+  if (action === 'updateSettings') {
+    var ignore = { action: 1, token: 1, _auth: 1, data: 1 };
+    var skeys = Object.keys(d).filter(function(k) { return !ignore[k]; });
+    for (var si = 0; si < skeys.length; si++) {
+      var k = skeys[si];
+      if (!ALLOWED_SETTING_KEYS_SERVER[k]) return 'Unsupported setting key: ' + k;
+      var sv = String(d[k] === undefined || d[k] === null ? '' : d[k]).trim();
+      if ((k.indexOf('StartTime') !== -1 || k.indexOf('EndTime') !== -1) && sv && !timeRe.test(sv)) {
+        return k + ' must be in HH:MM (24-hour) format.';
+      }
+      if (k.indexOf('Threshold') !== -1) {
+        var tn = Number(sv);
+        if (isNaN(tn) || tn < 0 || tn > 240) return k + ' must be between 0 and 240 minutes.';
+      }
+      if (k === 'companyName') {
+        if (sv.length > 120) return 'Company name must be 120 characters or fewer.';
+        var cnErr = checkTextChars(sv, 'Company name');
+        if (cnErr) return cnErr;
+      }
+      if (k === 'geofenceMode' && sv && ['flag', 'block', 'off'].indexOf(sv.toLowerCase()) === -1) return 'Invalid geofence mode.';
+      if (k === 'officeLat' && sv !== '') {
+        var olat = Number(sv);
+        if (isNaN(olat) || olat < -90 || olat > 90) return 'Office latitude must be between -90 and 90.';
+      }
+      if (k === 'officeLng' && sv !== '') {
+        var olng = Number(sv);
+        if (isNaN(olng) || olng < -180 || olng > 180) return 'Office longitude must be between -180 and 180.';
+      }
+    }
+    return null;
+  }
+
+  if (action === 'createRole' || action === 'updateRole') {
+    if (action === 'createRole' || d.roleName !== undefined) {
+      var rn = String(d.roleName || '').trim();
+      if (!rn || rn.length > 80) return 'Role name is required (1-80 characters).';
+      var rnErr = checkTextChars(rn, 'Role name');
+      if (rnErr) return rnErr;
+    }
+    if (d.color !== undefined && String(d.color).trim() !== '' && !hexRe.test(String(d.color).trim())) {
+      return 'Role color must be a valid 6-digit hex color.';
+    }
+    return checkText(d.description, 300, 'Role description');
+  }
+
+  if (action === 'addBranch') {
+    var bnm = String(d.name || d.branchName || '').trim();
+    var bcd = String(d.code || d.branchCode || '').trim();
+    if (!bnm || bnm.length > 100) return 'Branch name is required (1-100 characters).';
+    var bnmErr = checkTextChars(bnm, 'Branch name');
+    if (bnmErr) return bnmErr;
+    if (bcd && !/^[A-Za-z0-9.\-/]{1,20}$/.test(bcd)) return 'Branch code can only contain letters, numbers, and - . / symbols (max 20 characters).';
+    return null;
+  }
+
+  if (action === 'updateBranchStatus') {
+    var bst = String(d.status || '').trim().toLowerCase();
+    if (bst !== 'active' && bst !== 'inactive') return 'Branch status must be active or inactive.';
+    return null;
+  }
+
+  if (action === 'saveCalendarEvent' || action === 'saveCalendarBatch') {
+    err = checkText(d.title, 120, 'Event title') || checkText(d.notes, 500, 'Event notes');
+    if (err) return err;
+    if (Array.isArray(d.events)) {
+      for (var ci = 0; ci < d.events.length; ci++) {
+        var ev = d.events[ci];
+        if (ev && typeof ev === 'object') {
+          err = checkText(ev.title, 120, 'Event title') || checkText(ev.notes, 500, 'Event notes');
+          if (err) return err;
+        }
+      }
+    }
+    return null;
+  }
+
+  return null;
 }
 
 /**
@@ -2458,9 +2777,11 @@ function handleUpdateSettings(data) {
   var allData = sheet.getDataRange().getValues();
 
   var keys = Object.keys(data);
-  // Filter out internal metadata keys passed through the API router
+  // Filter out internal metadata keys and enforce setting key allowlist
   var ignoreKeys = ['action', 'token', 'callerRole', 'callerId', '_auth', 'data'];
-  keys = keys.filter(function (k) { return ignoreKeys.indexOf(k) === -1; });
+  keys = keys.filter(function (k) {
+    return ignoreKeys.indexOf(k) === -1 && Boolean(ALLOWED_SETTING_KEYS_SERVER[k]);
+  });
 
   keys.forEach(function (key) {
     var safeVal = sanitizeSheetCell(data[key]);
@@ -2493,54 +2814,65 @@ function handleUpdateSettings(data) {
 function savePhotoToDrive(base64Data, fileName) {
   if (!base64Data || typeof base64Data !== 'string') return '';
   try {
-    var raw = base64Data;
+    var raw = base64Data.trim();
+    var declaredMime = null;
     var mimeType = 'image/jpeg';
     var fileExt = '.jpg';
 
-    // 1. Strict MIME Type Validation (Phase 8: File Upload Security)
+    // 1. Strict MIME Type Validation (rejects SVG, HTML, JS, and unknown types)
     if (raw.indexOf(',') !== -1) {
-      var prefix = raw.split(',')[0].toLowerCase();
-      if (prefix.indexOf('image/png') !== -1) {
-        mimeType = 'image/png';
-        fileExt = '.png';
-      } else if (prefix.indexOf('image/jpeg') !== -1 || prefix.indexOf('image/jpg') !== -1) {
-        mimeType = 'image/jpeg';
-        fileExt = '.jpg';
-      } else if (prefix.indexOf('image/webp') !== -1) {
-        mimeType = 'image/webp';
-        fileExt = '.webp';
+      var commaIdx = raw.indexOf(',');
+      var prefix = raw.substring(0, commaIdx).trim().toLowerCase();
+      if (prefix === 'data:image/png;base64') {
+        declaredMime = 'image/png';
+      } else if (prefix === 'data:image/jpeg;base64' || prefix === 'data:image/jpg;base64') {
+        declaredMime = 'image/jpeg';
+      } else if (prefix === 'data:image/webp;base64') {
+        declaredMime = 'image/webp';
       } else {
         Logger.log('Security violation: Rejected unsupported file upload MIME: ' + prefix);
         return '';
       }
-      raw = raw.split(',')[1];
+      raw = raw.substring(commaIdx + 1).replace(/\s+/g, '');
+    } else {
+      raw = raw.replace(/\s+/g, '');
+    }
+
+    if (!raw || raw.length > 7200000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+      Logger.log('Rejected file upload: malformed or oversized base64 payload.');
+      return '';
     }
 
     var decoded = Utilities.base64Decode(raw);
 
-    // 2. Strict File Size Limit (Max 5MB)
-    if (!decoded || decoded.length === 0 || decoded.length > 5 * 1024 * 1024) {
+    // 2. Strict File Size Limit (12 bytes minimum header, Max 5MB)
+    if (!decoded || decoded.length < 12 || decoded.length > 5 * 1024 * 1024) {
       Logger.log('Rejected file upload: invalid size (' + (decoded ? decoded.length : 0) + ' bytes)');
       return '';
     }
 
-    // 3. File Signature / Magic Bytes Verification (Phase 8)
-    // JPEG: 0xFF, 0xD8, 0xFF (signed: -1, -40, -1)
-    // PNG: 0x89, 0x50, 0x4E, 0x47 (signed: -119, 80, 78, 71)
-    // WEBP: 'RIFF' (0x52, 0x49, 0x46, 0x46)
-    var b0 = decoded[0] < 0 ? decoded[0] + 256 : decoded[0];
-    var b1 = decoded[1] < 0 ? decoded[1] + 256 : decoded[1];
-    var b2 = decoded[2] < 0 ? decoded[2] + 256 : decoded[2];
-    var b3 = decoded.length > 3 ? (decoded[3] < 0 ? decoded[3] + 256 : decoded[3]) : 0;
+    // 3. Full File Signature / Magic Bytes Verification + MIME Cross-Check
+    var u = function(i) { return decoded[i] < 0 ? decoded[i] + 256 : decoded[i]; };
+    var isJpeg = (u(0) === 0xFF && u(1) === 0xD8 && u(2) === 0xFF);
+    var isPng = (u(0) === 0x89 && u(1) === 0x50 && u(2) === 0x4E && u(3) === 0x47 &&
+                 u(4) === 0x0D && u(5) === 0x0A && u(6) === 0x1A && u(7) === 0x0A);
+    var isWebp = (u(0) === 0x52 && u(1) === 0x49 && u(2) === 0x46 && u(3) === 0x46 &&
+                  u(8) === 0x57 && u(9) === 0x45 && u(10) === 0x42 && u(11) === 0x50);
 
-    var isJpeg = (b0 === 0xFF && b1 === 0xD8 && b2 === 0xFF);
-    var isPng = (b0 === 0x89 && b1 === 0x50 && b2 === 0x4E && b3 === 0x47);
-    var isWebp = (b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46);
+    var detectedMime = null;
+    if (isJpeg) { detectedMime = 'image/jpeg'; fileExt = '.jpg'; }
+    else if (isPng) { detectedMime = 'image/png'; fileExt = '.png'; }
+    else if (isWebp) { detectedMime = 'image/webp'; fileExt = '.webp'; }
 
-    if (!isJpeg && !isPng && !isWebp) {
-      Logger.log('Security violation: File signature mismatch. Detected bytes: ' + [b0, b1, b2, b3].join(','));
+    if (!detectedMime) {
+      Logger.log('Security violation: File signature mismatch. Detected bytes: ' + [u(0), u(1), u(2), u(3)].join(','));
       return '';
     }
+    if (declaredMime && declaredMime !== detectedMime) {
+      Logger.log('Security violation: Declared MIME (' + declaredMime + ') does not match detected signature (' + detectedMime + ').');
+      return '';
+    }
+    mimeType = detectedMime;
 
     // 4. Safe server-side randomized filename to prevent directory traversal
     var safeFileName = 'photo_' + Utilities.getUuid() + fileExt;
@@ -3475,11 +3807,15 @@ function handleUpdateBranchStatus(data) {
     return jsonResponse(false, null, 'Branch not found.');
   }
 
+  var cleanStatus = String(data.status || '').trim().toLowerCase();
+  if (cleanStatus !== 'active' && cleanStatus !== 'inactive') {
+    return jsonResponse(false, null, 'Branch status must be active or inactive.', 400, 'INVALID_INPUT');
+  }
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var stCol = headers.indexOf('status') + 1;
-  sheet.getRange(rowIdx, stCol).setValue(data.status);
+  sheet.getRange(rowIdx, stCol).setValue(sanitizeSheetCell(cleanStatus));
 
-  return jsonResponse(true, { branchId: bId, status: data.status }, 'Branch status updated.');
+  return jsonResponse(true, { branchId: bId, status: cleanStatus }, 'Branch status updated.');
 }
 
 /**

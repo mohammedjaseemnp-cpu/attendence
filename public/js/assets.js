@@ -589,35 +589,35 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Service Provider</label>
-            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. OpenAI, Canva, Adobe, Google">
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${escapeHtml(d.brand || '')}" placeholder="e.g. OpenAI, Canva, Adobe, Google">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Plan / Tier</label>
-            <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. Plus, Pro Team, Business">
+            <input type="text" id="assetFormModel" class="asset-pill-input" value="${escapeHtml(d.model || '')}" placeholder="e.g. Plus, Pro Team, Business">
           </div>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Plan Specifications &amp; Features</label>
-          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. GPT-4o, Advanced Data Analysis, Team Workspace, 100 Seats">${d.specifications || d.description || ''}</textarea>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. GPT-4o, Advanced Data Analysis, Team Workspace, 100 Seats">${escapeHtml(d.specifications || d.description || '')}</textarea>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> License Key or Login Account Email</label>
-          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. team.ai@techythrone.com or KEY-XXXX-YYYY">
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${escapeHtml(d.serialNumber || d.licenseKey || '')}" placeholder="e.g. team.ai@techythrone.com or KEY-XXXX-YYYY">
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Subscription Start Date</label>
-            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${escapeHtml(d.purchaseDate || '')}">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Subscription Cost (₹)</label>
-            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined && d.purchaseCost !== null ? escapeHtml(d.purchaseCost) : ''}" placeholder="0" min="0">
           </div>
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group" style="margin-bottom:0;">
             <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Renewal / Expiry Date</label>
-            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${escapeHtml(d.warrantyExpiry || '')}">
           </div>
         </div>
       </div>
@@ -634,35 +634,35 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Telecom Operator</label>
-            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. Jio, Airtel, Vi, BSNL">
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${escapeHtml(d.brand || '')}" placeholder="e.g. Jio, Airtel, Vi, BSNL">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Assigned Mobile Number</label>
-            <input type="tel" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. +91 95394 76088">
+            <input type="tel" id="assetFormModel" class="asset-pill-input" value="${escapeHtml(d.model || '')}" placeholder="e.g. +91 95394 76088">
           </div>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Plan Specifications &amp; Benefits</label>
-          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. Unlimited 5G Data, 100 SMS/day, Free National Roaming">${d.specifications || d.description || ''}</textarea>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. Unlimited 5G Data, 100 SMS/day, Free National Roaming">${escapeHtml(d.specifications || d.description || '')}</textarea>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> SIM Card Number (ICCID)</label>
-          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. 899187263541829102">
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${escapeHtml(d.serialNumber || d.licenseKey || '')}" placeholder="e.g. 899187263541829102">
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Activation Date</label>
-            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${escapeHtml(d.purchaseDate || '')}">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Monthly Recharge Cost (₹)</label>
-            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined && d.purchaseCost !== null ? escapeHtml(d.purchaseCost) : ''}" placeholder="0" min="0">
           </div>
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group" style="margin-bottom:0;">
             <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Plan Validity / Expiry Date</label>
-            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${escapeHtml(d.warrantyExpiry || '')}">
           </div>
         </div>
       </div>
@@ -679,35 +679,35 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Card / Badge Type</label>
-            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. RFID Smart Card, NFC Tag">
+            <input type="text" id="assetFormBrand" class="asset-pill-input" value="${escapeHtml(d.brand || '')}" placeholder="e.g. RFID Smart Card, NFC Tag">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Authorized Access Zones</label>
-            <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. All Labs, Campus Gate">
+            <input type="text" id="assetFormModel" class="asset-pill-input" value="${escapeHtml(d.model || '')}" placeholder="e.g. All Labs, Campus Gate">
           </div>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Access Specifications &amp; Privileges</label>
-          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 24/7 Access to Main Office, Server Room, Lab 1 &amp; 2">${d.specifications || d.description || ''}</textarea>
+          <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 24/7 Access to Main Office, Server Room, Lab 1 &amp; 2">${escapeHtml(d.specifications || d.description || '')}</textarea>
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> Card / RFID / Badge Number</label>
-          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. RFID-88219 or ID-2026-004">
+          <input type="text" id="assetFormSerial" class="asset-pill-input" value="${escapeHtml(d.serialNumber || d.licenseKey || '')}" placeholder="e.g. RFID-88219 or ID-2026-004">
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Issue Date</label>
-            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+            <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${escapeHtml(d.purchaseDate || '')}">
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Replacement / Card Fee (₹)</label>
-            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+            <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined && d.purchaseCost !== null ? escapeHtml(d.purchaseCost) : ''}" placeholder="0" min="0">
           </div>
         </div>
         <div class="asset-grid-2">
           <div class="asset-field-group" style="margin-bottom:0;">
             <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Validity Expiry Date</label>
-            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+            <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${escapeHtml(d.warrantyExpiry || '')}">
           </div>
         </div>
       </div>
@@ -724,35 +724,35 @@ function renderDynamicAssetFormFields(categoryId, d = {}) {
       <div class="asset-grid-2">
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${tagIcon}</span> Brand / Manufacturer</label>
-          <input type="text" id="assetFormBrand" class="asset-pill-input" value="${d.brand || ''}" placeholder="e.g. Apple, Dell, HP, Samsung">
+          <input type="text" id="assetFormBrand" class="asset-pill-input" value="${escapeHtml(d.brand || '')}" placeholder="e.g. Apple, Dell, HP, Samsung">
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${cubeIcon}</span> Model</label>
-          <input type="text" id="assetFormModel" class="asset-pill-input" value="${d.model || ''}" placeholder="e.g. M3 Pro 14, ThinkPad E14">
+          <input type="text" id="assetFormModel" class="asset-pill-input" value="${escapeHtml(d.model || '')}" placeholder="e.g. M3 Pro 14, ThinkPad E14">
         </div>
       </div>
       <div class="asset-field-group">
         <label class="asset-field-label"><span class="asset-label-icon">${specIcon}</span> Specifications / Description (RAM, SSD, ROM, Processor, etc.)</label>
-        <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 16GB RAM · 512GB SSD, Intel Core i7...">${d.specifications || d.description || ''}</textarea>
+        <textarea id="assetFormSpecs" class="asset-pill-textarea" rows="2" placeholder="e.g. 16GB RAM · 512GB SSD, Intel Core i7...">${escapeHtml(d.specifications || d.description || '')}</textarea>
       </div>
       <div class="asset-field-group">
         <label class="asset-field-label"><span class="asset-label-icon">${serialIcon}</span> Serial Number / IMEI</label>
-        <input type="text" id="assetFormSerial" class="asset-pill-input" value="${d.serialNumber || d.licenseKey || ''}" placeholder="e.g. C02XYZ123456">
+        <input type="text" id="assetFormSerial" class="asset-pill-input" value="${escapeHtml(d.serialNumber || d.licenseKey || '')}" placeholder="e.g. C02XYZ123456">
       </div>
       <div class="asset-grid-2">
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${calIcon}</span> Purchase Date</label>
-          <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${d.purchaseDate || ''}">
+          <input type="date" id="assetFormPurchaseDate" class="asset-pill-input" value="${escapeHtml(d.purchaseDate || '')}">
         </div>
         <div class="asset-field-group">
           <label class="asset-field-label"><span class="asset-label-icon">${costIcon}</span> Purchase Cost (₹)</label>
-          <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined ? d.purchaseCost : ''}" placeholder="0" min="0">
+          <input type="number" id="assetFormCost" class="asset-pill-input" value="${d.purchaseCost !== undefined && d.purchaseCost !== null ? escapeHtml(d.purchaseCost) : ''}" placeholder="0" min="0">
         </div>
       </div>
       <div class="asset-grid-2">
         <div class="asset-field-group" style="margin-bottom:0;">
           <label class="asset-field-label"><span class="asset-label-icon">${shieldIcon}</span> Warranty Expiry Date</label>
-          <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${d.warrantyExpiry || ''}">
+          <input type="date" id="assetFormWarranty" class="asset-pill-input" value="${escapeHtml(d.warrantyExpiry || '')}">
         </div>
       </div>
     </div>
@@ -881,12 +881,12 @@ function openEditAssetModal(assetId) {
           </div>
           <div class="asset-modal-vdivider" aria-hidden="true"></div>
           <div class="asset-modal-title-wrap">
-            <h2 class="asset-modal-title">Edit Asset — ${asset.name}</h2>
+            <h2 class="asset-modal-title">Edit Asset — ${escapeHtml(asset.name)}</h2>
             <p class="asset-modal-subtitle">Update registered asset specifications and status</p>
           </div>
         </div>
 
-        <form id="editAssetForm" onsubmit="event.preventDefault(); handleEditAsset('${assetId}');">
+        <form id="editAssetForm" onsubmit="event.preventDefault(); handleEditAsset('${typeof escapeJsAttr === 'function' ? escapeJsAttr(assetId) : escapeHtml(assetId)}');">
           <div class="asset-grid-2" style="margin-bottom: 0.35rem;">
             <div class="asset-field-group">
               <label class="asset-field-label"><span class="asset-label-icon">${folderIcon}</span> Asset Category *</label>
@@ -896,7 +896,7 @@ function openEditAssetModal(assetId) {
             </div>
             <div class="asset-field-group">
               <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Asset Name *</label>
-              <input type="text" id="assetFormName" class="asset-pill-input" value="${asset.name || ''}" required>
+              <input type="text" id="assetFormName" class="asset-pill-input" value="${escapeHtml(asset.name || '')}" required>
             </div>
           </div>
 
@@ -916,7 +916,7 @@ function openEditAssetModal(assetId) {
           </div>
           <div class="asset-field-group">
             <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Notes</label>
-            <textarea id="assetFormNotes" class="asset-pill-textarea" rows="2">${asset.notes || ''}</textarea>
+            <textarea id="assetFormNotes" class="asset-pill-textarea" rows="2">${escapeHtml(asset.notes || '')}</textarea>
           </div>
           <div class="asset-modal-footer">
             <button type="button" class="task-btn-cancel" onclick="closeAssetModal()">
@@ -952,19 +952,19 @@ function openAssignAssetModal(preselectedAssetId) {
     : availableAssets;
 
   let assetOptions = selectableAssets.map(a =>
-    `<option value="${a.assetId}" ${a.assetId === preselectedAssetId ? 'selected' : ''}>${a.name} (${a.assetId})</option>`
+    `<option value="${escapeHtml(a.assetId)}" ${a.assetId === preselectedAssetId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.assetId)})</option>`
   ).join('');
 
   if (!assetOptions) {
     assetOptions = allAssets.map(a =>
-      `<option value="${a.assetId}">${a.name} (${a.assetId}) [${a.status}]</option>`
+      `<option value="${escapeHtml(a.assetId)}">${escapeHtml(a.name)} (${escapeHtml(a.assetId)}) [${escapeHtml(a.status)}]</option>`
     ).join('');
   }
 
   const activeEmployees = allEmployeesForAssets.filter(e => (e.status || 'active').toLowerCase() === 'active');
   const employeesToDisplay = activeEmployees.length > 0 ? activeEmployees : allEmployeesForAssets;
   let empOptions = employeesToDisplay.map(e =>
-    `<option value="${e.id}">${e.name} (${e.id}) — ${e.role || 'User'}</option>`
+    `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)} (${escapeHtml(e.id)}) — ${escapeHtml(e.role || 'User')}</option>`
   ).join('');
 
   if (!empOptions) {
@@ -1119,17 +1119,17 @@ function openEditCategoryModal(categoryId) {
           </div>
           <div class="asset-modal-vdivider" aria-hidden="true"></div>
           <div class="asset-modal-title-wrap">
-            <h2 class="asset-modal-title">Edit Category — ${cat.name}</h2>
+            <h2 class="asset-modal-title">Edit Category — ${escapeHtml(cat.name)}</h2>
             <p class="asset-modal-subtitle">Update category label, icon, and description</p>
           </div>
         </div>
 
-        <form id="editCatForm" onsubmit="event.preventDefault(); handleEditCategory('${categoryId}');">
+        <form id="editCatForm" onsubmit="event.preventDefault(); handleEditCategory('${typeof escapeJsAttr === 'function' ? escapeJsAttr(categoryId) : escapeHtml(categoryId)}');">
           <div class="asset-section-panel">
             <div class="asset-grid-2">
               <div class="asset-field-group">
                 <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Category Name *</label>
-                <input type="text" id="catFormName" class="asset-pill-input" value="${cat.name}" required>
+                <input type="text" id="catFormName" class="asset-pill-input" value="${escapeHtml(cat.name)}" required>
               </div>
               <div class="asset-field-group">
                 <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Icon</label>
@@ -1155,7 +1155,7 @@ function openEditCategoryModal(categoryId) {
             </div>
             <div class="asset-field-group" style="margin-bottom:0;">
               <label class="asset-field-label"><span class="asset-label-icon">${noteIcon}</span> Description</label>
-              <textarea id="catFormDesc" class="asset-pill-textarea" rows="2">${cat.description || ''}</textarea>
+              <textarea id="catFormDesc" class="asset-pill-textarea" rows="2">${escapeHtml(cat.description || '')}</textarea>
             </div>
           </div>
           <div class="asset-modal-footer">

@@ -1,11 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
 import {
   fetchJsonWithTimeout,
   getGoogleMapsApiKey,
   googleReverseGeocode,
-} from '@/lib/backend';
+} from '../../../lib/backend.ts';
 
-export async function GET(req: NextRequest) {
+export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const rawLat = searchParams.get('lat');
   const rawLng = searchParams.get('lng') || searchParams.get('lon');
@@ -25,7 +24,7 @@ export async function GET(req: NextRequest) {
       lngNum < -180 ||
       lngNum > 180
     ) {
-      return NextResponse.json(
+      return Response.json(
         { success: false, statusCode: 400, message: 'Invalid latitude or longitude coordinates.' },
         { status: 400 }
       );
@@ -123,7 +122,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({
+  return Response.json({
     success: Boolean(address),
     data: {
       address: address || (lat && lng ? `${lat}, ${lng}` : 'Unknown location'),

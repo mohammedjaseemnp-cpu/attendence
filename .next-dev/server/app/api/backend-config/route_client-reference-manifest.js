@@ -1,1 +1,0 @@
-globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/api/backend-config/route"]={"moduleLoading":{"prefix":"/_next/"},"ssrModuleMapping":{},"edgeSSRModuleMapping":{},"clientModules":{},"entryCSSFiles":{"/app/applet/":[],"/app/applet/app/api/route":[],"/app/applet/app/api/backend-config/route":[]},"rscModuleMapping":{},"edgeRscModuleMapping":{}}

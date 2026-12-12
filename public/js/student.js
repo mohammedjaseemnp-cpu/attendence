@@ -33,7 +33,9 @@ function showToast(message, type = 'info') {
     font-weight: 500; display: flex; align-items: center; justify-content: space-between;
     animation: fadeIn 0.3s ease;
   `;
-  toast.innerHTML = `<span>${message}</span>`;
+  const toastText = document.createElement('span');
+  toastText.textContent = String(message ?? '');
+  toast.appendChild(toastText);
   container.appendChild(toast);
 
   setTimeout(() => {
@@ -405,11 +407,11 @@ async function loadDashboardStats(userId) {
       } else {
         recentTableBody.innerHTML = recent.map(r => `
           <tr>
-            <td><strong>${formatDate(r.date)}</strong></td>
-            <td>${formatTime(r.checkInTime)}</td>
-            <td>${formatTime(r.checkOutTime)}</td>
-            <td>${r.totalHours ? r.totalHours + ' hrs' : '-'}</td>
-            <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+            <td><strong>${escapeHtml(formatDate(r.date))}</strong></td>
+            <td>${escapeHtml(formatTime(r.checkInTime))}</td>
+            <td>${escapeHtml(formatTime(r.checkOutTime))}</td>
+            <td>${r.totalHours ? escapeHtml(r.totalHours) + ' hrs' : '-'}</td>
+            <td><span class="badge ${getStatusBadgeClass(r.status)}">${escapeHtml(r.status || 'Present')}</span></td>
           </tr>
         `).join('');
       }
@@ -1053,22 +1055,31 @@ function renderAttendanceTable(dayGroups, approvedLeaves = []) {
       ? sanitizeLegacyLocationAddress(outRef.checkOutAddress, { ...outExtra, classification: outRef.checkOutClassification, accuracy: outRef.checkOutAccuracy, verification: outRef.checkOutVerification })
       : (outRef.checkOutAddress || 'Office / Browser Check-Out');
 
+    const _escJs = typeof escapeJsAttr === 'function' ? escapeJsAttr : (v) => escapeHtml(String(v ?? ''));
+    const _safeImg = typeof sanitizeImageUrl === 'function' ? sanitizeImageUrl : (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+    const _safeCoord = typeof formatSafeCoord === 'function' ? formatSafeCoord : (v, m = 180) => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) <= m ? n : null; };
+
     // Check-In Photo
     let inPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
-    if (firstS.checkInPhotoUrl) {
-      const safeInPhoto = String(firstS.checkInPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      inPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeInPhoto}', 'Check-In Verification (${formattedDate})', 'Session #1 checked in at ${formatTime(firstS.checkInTime)} - ${escapeHtml(safeInAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.78rem;">
+    const validInPhoto = _safeImg(firstS.checkInPhotoUrl);
+    if (validInPhoto) {
+      const safeInPhoto = _escJs(validInPhoto);
+      const safeInTitle = _escJs(`Check-In Verification (${formattedDate})`);
+      const safeInCap = _escJs(`Session #1 checked in at ${formatTime(firstS.checkInTime)} - ${safeInAddr}`);
+      inPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeInPhoto}', '${safeInTitle}', '${safeInCap}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.78rem;">
         ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Photo #1' : 'View Photo'}
       </button>`;
     }
 
     // Check-In Location
     let inLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-    if (firstS.checkInLat && firstS.checkInLng) {
+    const inLatNum = _safeCoord(firstS.checkInLat, 90);
+    const inLngNum = _safeCoord(firstS.checkInLng, 180);
+    if (inLatNum !== null && inLngNum !== null) {
       inLoc = `<div>
         <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-        <a href="https://www.openstreetmap.org/?mlat=${firstS.checkInLat}&mlon=${firstS.checkInLng}#map=17/${firstS.checkInLat}/${firstS.checkInLng}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
-          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(firstS.checkInLat).toFixed(4)}, ${Number(firstS.checkInLng).toFixed(4)})
+        <a href="https://www.openstreetmap.org/?mlat=${inLatNum}&mlon=${inLngNum}#map=17/${inLatNum}/${inLngNum}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${inLatNum.toFixed(4)}, ${inLngNum.toFixed(4)})
         </a>
         ${formatStudentLocBadge(firstS.checkInClassification, firstS.checkInAccuracy, firstS.checkInVerification, inExtra)}
       </div>`;
@@ -1078,20 +1089,25 @@ function renderAttendanceTable(dayGroups, approvedLeaves = []) {
 
     // Check-Out Photo
     let outPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
-    if (outRef.checkOutPhotoUrl) {
-      const safeOutPhoto = String(outRef.checkOutPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      outPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeOutPhoto}', 'Check-Out Verification (${formattedDate})', 'Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)} - ${escapeHtml(safeOutAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.78rem;">
+    const validOutPhoto = _safeImg(outRef.checkOutPhotoUrl);
+    if (validOutPhoto) {
+      const safeOutPhoto = _escJs(validOutPhoto);
+      const safeOutTitle = _escJs(`Check-Out Verification (${formattedDate})`);
+      const safeOutCap = _escJs(`Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)} - ${safeOutAddr}`);
+      outPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeOutPhoto}', '${safeOutTitle}', '${safeOutCap}')" style="background:none; border:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; gap:4px; color:var(--primary); font-weight:600; font-size:0.78rem;">
         ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Latest Out Photo' : 'View Photo'}
       </button>`;
     }
 
     // Check-Out Location
     let outLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-    if (outRef.checkOutLat && outRef.checkOutLng) {
+    const outLatNum = _safeCoord(outRef.checkOutLat, 90);
+    const outLngNum = _safeCoord(outRef.checkOutLng, 180);
+    if (outLatNum !== null && outLngNum !== null) {
       outLoc = `<div>
         <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-        <a href="https://www.openstreetmap.org/?mlat=${outRef.checkOutLat}&mlon=${outRef.checkOutLng}#map=17/${outRef.checkOutLat}/${outRef.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
-          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(outRef.checkOutLat).toFixed(4)}, ${Number(outRef.checkOutLng).toFixed(4)})
+        <a href="https://www.openstreetmap.org/?mlat=${outLatNum}&mlon=${outLngNum}#map=17/${outLatNum}/${outLngNum}" target="_blank" rel="noopener noreferrer" class="loc-badge" style="display:inline-flex; align-items:center; gap:4px; color:#2563EB; font-size:0.75rem; text-decoration:none; margin-top:2px;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${outLatNum.toFixed(4)}, ${outLngNum.toFixed(4)})
         </a>
         ${formatStudentLocBadge(outRef.checkOutClassification, outRef.checkOutAccuracy, outRef.checkOutVerification, outExtra)}
       </div>`;

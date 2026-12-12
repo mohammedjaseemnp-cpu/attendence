@@ -52,7 +52,7 @@ const API_URL = (function() {
   return '/api';
 })();
 
-// ── HTML Escaping Utility (Globally available for all pages) ──
+// ── HTML Escaping & Safe URL Utilities (Globally available for all pages) ──
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
   return String(str)
@@ -62,8 +62,340 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+
+function escapeJsAttr(str) {
+  if (str === null || str === undefined) return '';
+  const jsEscaped = String(str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/</g, '\\x3c')
+    .replace(/>/g, '\\x3e');
+  return jsEscaped
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;');
+}
+
+function sanitizeImageUrl(url) {
+  if (!url) return '';
+  const s = String(url).trim();
+  if (!s || /[\u0000-\u001F\u007F]/.test(s)) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) {
+    return s;
+  }
+  if (/^https?:\/\/[^\s"'<>`]+$/i.test(s)) {
+    return s;
+  }
+  return '';
+}
+
+function sanitizeExternalUrl(url) {
+  if (!url) return '';
+  const s = String(url).trim();
+  if (!s || /[\u0000-\u001F\u007F]/.test(s)) return '';
+  if (/^https?:\/\/[^\s"'<>`]+$/i.test(s)) {
+    return s;
+  }
+  return '';
+}
+
+function formatSafeCoord(val, maxAbs = 180) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || Math.abs(n) > maxAbs) return null;
+  return n;
+}
+
+const CLIENT_ALLOWED_SETTING_KEYS = new Set([
+  'officeStartTime', 'officeEndTime', 'lateThreshold',
+  'remoteStartTime', 'remoteEndTime', 'remoteLateThreshold',
+  'hybridStartTime', 'hybridEndTime', 'hybridLateThreshold',
+  'internStartTime', 'internEndTime', 'internLateThreshold',
+  'companyName', 'gpsGoodMeters', 'gpsAcceptableMeters',
+  'gpsRetryMeters', 'gpsMaxWaitSec', 'allowUnverifiedGps',
+  'allowManualSelection', 'officeLat', 'officeLng',
+  'officeRadiusMeters', 'geofenceMode', 'maxJumpSpeedKmh',
+  'calendarWeekendDays'
+]);
+
+function isValidIsoDateClient(val) {
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function validateImageDataUrlClient(photoBase64) {
+  if (photoBase64 === undefined || photoBase64 === null || photoBase64 === '') return null;
+  if (typeof photoBase64 !== 'string') return 'Invalid image upload format.';
+  const trimmed = photoBase64.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 7200000) return 'Uploaded photo exceeds the 5MB maximum size limit.';
+
+  let declaredMime = null;
+  let body = trimmed;
+  if (trimmed.includes(',')) {
+    const idx = trimmed.indexOf(',');
+    const header = trimmed.slice(0, idx).trim().toLowerCase();
+    body = trimmed.slice(idx + 1).replace(/\s+/g, '');
+    if (header === 'data:image/jpeg;base64' || header === 'data:image/jpg;base64') declaredMime = 'image/jpeg';
+    else if (header === 'data:image/png;base64') declaredMime = 'image/png';
+    else if (header === 'data:image/webp;base64') declaredMime = 'image/webp';
+    else return 'Unsupported image format. Only JPEG, PNG, and WebP photos are allowed.';
+  } else {
+    body = trimmed.replace(/\s+/g, '');
+  }
+
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return 'Invalid base64 image data.';
+
+  let bytes = null;
+  try {
+    if (typeof atob === 'function') {
+      const bin = atob(body.slice(0, 64));
+      bytes = Array.from(bin, (ch) => ch.charCodeAt(0));
+    } else if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(body.slice(0, 64), 'base64');
+      bytes = Array.from(buf);
+    }
+  } catch (_) {
+    return 'Unable to decode uploaded image.';
+  }
+
+  const approxBytes = Math.floor((body.length * 3) / 4);
+  if (approxBytes < 12 || approxBytes > 5 * 1024 * 1024) {
+    return 'Uploaded photo size is invalid (must be under 5MB).';
+  }
+  if (!bytes || bytes.length < 12) return 'Uploaded image file is truncated or invalid.';
+
+  const isJpeg = bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF;
+  const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
+    bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A;
+  const isWebp = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+
+  const detectedMime = isJpeg ? 'image/jpeg' : (isPng ? 'image/png' : (isWebp ? 'image/webp' : null));
+  if (!detectedMime) return 'File content does not match a valid JPEG, PNG, or WebP image signature.';
+  if (declaredMime && declaredMime !== detectedMime) return 'Image MIME type does not match the actual file content.';
+  return null;
+}
+
+function validateClientActionInput(action, raw) {
+  const d = (raw && typeof raw === 'object') ? raw : {};
+  const emailRe = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  const phoneRe = /^[0-9\s.\-/]{5,25}$/;
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const hexRe = /^#[0-9a-fA-F]{6}$/;
+  const passwordDisallowedRe = /[-,"']/;
+  const generalTextAllowedRe = /^[A-Za-z0-9\s.\-/]*$/;
+  const maxLen = (v, n, lbl) => (v !== undefined && v !== null && String(v).length > n ? `${lbl} must be ${n} characters or fewer.` : null);
+  const checkPwChars = (v, lbl) => (v !== undefined && v !== null && passwordDisallowedRe.test(String(v)) ? `${lbl || 'Password'} cannot contain -, ,, ", or ' symbols.` : null);
+  const checkTextChars = (v, lbl) => (v !== undefined && v !== null && String(v) !== '' && !generalTextAllowedRe.test(String(v)) ? `${lbl} can only contain letters, numbers, spaces, and - . / symbols.` : null);
+  const checkText = (v, n, lbl) => maxLen(v, n, lbl) || checkTextChars(v, lbl);
+
+  if (action === 'login') {
+    const email = String(d.email || '').trim();
+    const pw = String(d.password || '');
+    if (!email || email.length > 254 || !emailRe.test(email)) return 'Please enter a valid email address.';
+    if (!pw || pw.length > 128) return 'Password is required (max 128 characters).';
+    return checkPwChars(pw, 'Password');
+  }
+  if (action === 'addEmployee' || action === 'updateEmployee') {
+    const isAdd = action === 'addEmployee';
+    if (isAdd || d.name !== undefined) {
+      const nm = String(d.name || '').trim();
+      if (!nm || nm.length > 120) return 'Employee name is required (1–120 characters).';
+      const nmErr = checkTextChars(nm, 'Employee name');
+      if (nmErr) return nmErr;
+    }
+    if (isAdd || d.email !== undefined) {
+      const em = String(d.email || '').trim();
+      if (!em || em.length > 254 || !emailRe.test(em)) return 'A valid email address is required.';
+    }
+    if (d.phone !== undefined && String(d.phone).trim() !== '' && !phoneRe.test(String(d.phone).trim())) {
+      return 'Phone number can only contain digits, spaces, and - . / symbols.';
+    }
+    if (d.password !== undefined && String(d.password) !== '') {
+      const pw = String(d.password || '');
+      if (pw.length < 6 || pw.length > 128) return 'Password must be between 6 and 128 characters.';
+      const pwErr = checkPwChars(pw, 'Password');
+      if (pwErr) return pwErr;
+    }
+    if (d.workMode !== undefined && String(d.workMode).trim() !== '' && !['onsite', 'remote', 'hybrid', 'intern'].includes(String(d.workMode).trim().toLowerCase())) {
+      return 'Invalid work mode.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '' && !['active', 'inactive'].includes(String(d.status).trim().toLowerCase())) {
+      return 'Status must be active or inactive.';
+    }
+    if (d.joiningDate !== undefined && String(d.joiningDate).trim() !== '' && !isValidIsoDateClient(String(d.joiningDate).trim())) {
+      return 'Joining date must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.department, 100, 'Department') || checkText(d.branch, 100, 'Branch') || maxLen(d.role, 60, 'Role');
+  }
+  if (action === 'changePassword') {
+    const npw = String(d.newPassword || '');
+    if (npw.length < 6 || npw.length > 128) return 'New password must be between 6 and 128 characters.';
+    return checkPwChars(npw, 'New password') || checkPwChars(d.currentPassword, 'Current password');
+  }
+  if (action === 'checkIn' || action === 'checkOut') {
+    if (d.lat !== undefined && d.lat !== '' && d.lat !== null) {
+      const lat = Number(d.lat);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) return 'Invalid latitude coordinate.';
+    }
+    if (d.lng !== undefined && d.lng !== '' && d.lng !== null) {
+      const lng = Number(d.lng);
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180) return 'Invalid longitude coordinate.';
+    }
+    return maxLen(d.address, 500, 'Location address') || validateImageDataUrlClient(d.photoBase64);
+  }
+  if (action === 'submitLeave') {
+    if (!isValidIsoDateClient(String(d.date || '').trim())) return 'A valid leave date (YYYY-MM-DD) is required.';
+    const rsn = String(d.reason || '').trim();
+    if (rsn.length < 3 || rsn.length > 1000) return 'Leave reason must be between 3 and 1000 characters.';
+    return checkTextChars(rsn, 'Leave reason');
+  }
+  if (action === 'updateLeave') {
+    const st = String(d.status || '').trim().toLowerCase();
+    if (!['approved', 'rejected', 'pending'].includes(st)) return 'Leave status must be Approved, Rejected, or Pending.';
+    return checkText(d.adminNotes !== undefined ? d.adminNotes : d.adminReply, 1000, 'Admin notes');
+  }
+  if (action === 'addAsset' || action === 'updateAsset') {
+    if (action === 'addAsset' || d.name !== undefined) {
+      const nm = String(d.name || '').trim();
+      if (!nm || nm.length > 150) return 'Asset name is required (1–150 characters).';
+      const nmErr = checkTextChars(nm, 'Asset name');
+      if (nmErr) return nmErr;
+    }
+    if (d.purchaseCost !== undefined && d.purchaseCost !== '' && d.purchaseCost !== null) {
+      const cost = Number(d.purchaseCost);
+      if (!Number.isFinite(cost) || cost < 0 || cost > 100000000) return 'Purchase cost must be a valid non-negative number.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '' && !['available', 'assigned', 'damaged', 'lost', 'returned'].includes(String(d.status).trim().toLowerCase())) {
+      return 'Invalid asset status.';
+    }
+    if (d.purchaseDate !== undefined && String(d.purchaseDate).trim() !== '' && !isValidIsoDateClient(String(d.purchaseDate).trim())) {
+      return 'Purchase date must be a valid YYYY-MM-DD date.';
+    }
+    if (d.warrantyExpiry !== undefined && String(d.warrantyExpiry).trim() !== '' && !isValidIsoDateClient(String(d.warrantyExpiry).trim())) {
+      return 'Warranty expiry must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.brand, 120, 'Brand') || checkText(d.model, 120, 'Model') || checkText(d.serialNumber, 150, 'Serial number') || checkText(d.licenseKey, 150, 'License key') || checkText(d.specifications, 2000, 'Specifications') || checkText(d.notes, 2000, 'Notes');
+  }
+  if (action === 'assignAsset') {
+    return checkText(d.notes, 1000, 'Assignment notes');
+  }
+  if (action === 'addAssetCategory' || action === 'updateAssetCategory') {
+    const nm = String(d.name || '').trim();
+    if (!nm || nm.length > 100) return 'Category name is required (1–100 characters).';
+    return checkTextChars(nm, 'Category name') || checkText(d.description, 500, 'Category description');
+  }
+  if (action === 'createTask' || action === 'updateTask' || action === 'updateTaskStatus') {
+    if (action === 'createTask' || d.title !== undefined) {
+      const ttl = String(d.title || '').trim();
+      if (!ttl || ttl.length > 200) return 'Task title is required (1–200 characters).';
+      const ttlErr = checkTextChars(ttl, 'Task title');
+      if (ttlErr) return ttlErr;
+    }
+    if (d.priority !== undefined && String(d.priority).trim() !== '' && !['low', 'medium', 'high', 'urgent'].includes(String(d.priority).trim().toLowerCase())) {
+      return 'Invalid task priority.';
+    }
+    if (d.status !== undefined && String(d.status).trim() !== '' && !['pending', 'in_progress', 'review', 'completed'].includes(String(d.status).trim().toLowerCase())) {
+      return 'Invalid task status.';
+    }
+    if (d.progress !== undefined && d.progress !== '' && d.progress !== null) {
+      const prg = Number(d.progress);
+      if (!Number.isFinite(prg) || prg < 0 || prg > 100) return 'Task progress must be between 0 and 100.';
+    }
+    if (d.dueDate !== undefined && String(d.dueDate).trim() !== '' && !isValidIsoDateClient(String(d.dueDate).trim())) {
+      return 'Due date must be a valid YYYY-MM-DD date.';
+    }
+    return checkText(d.department, 100, 'Department') || checkText(d.description, 2000, 'Task description') || checkText(d.completionNotes, 2000, 'Completion notes') || checkText(d.adminReply, 2000, 'Admin reply');
+  }
+  if (action === 'updateSettings') {
+    const ignore = new Set(['action', 'token', 'data', '_auth', '_verifiedAuth', 'callerId', 'callerRole']);
+    for (const [k, rawVal] of Object.entries(d)) {
+      if (ignore.has(k)) continue;
+      if (!CLIENT_ALLOWED_SETTING_KEYS.has(k)) return `Unsupported setting key: ${k}`;
+      const sv = String(rawVal ?? '').trim();
+      if ((k.endsWith('StartTime') || k.endsWith('EndTime')) && sv && !timeRe.test(sv)) {
+        return `${k} must be in HH:MM (24-hour) format.`;
+      }
+      if (k.endsWith('Threshold')) {
+        const tn = Number(sv);
+        if (!Number.isFinite(tn) || tn < 0 || tn > 240) return `${k} must be between 0 and 240 minutes.`;
+      }
+      if (k === 'companyName') {
+        if (sv.length > 120) return 'Company name must be 120 characters or fewer.';
+        const cnErr = checkTextChars(sv, 'Company name');
+        if (cnErr) return cnErr;
+      }
+      if (k === 'geofenceMode' && sv && !['flag', 'block', 'off'].includes(sv.toLowerCase())) return 'Invalid geofence mode.';
+      if (k === 'officeLat' && sv !== '') {
+        const lat = Number(sv);
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90) return 'Office latitude must be between -90 and 90.';
+      }
+      if (k === 'officeLng' && sv !== '') {
+        const lng = Number(sv);
+        if (!Number.isFinite(lng) || lng < -180 || lng > 180) return 'Office longitude must be between -180 and 180.';
+      }
+    }
+    return null;
+  }
+  if (action === 'createRole' || action === 'updateRole') {
+    if (action === 'createRole' || d.roleName !== undefined) {
+      const rn = String(d.roleName || '').trim();
+      if (!rn || rn.length > 80) return 'Role name is required (1–80 characters).';
+      const rnErr = checkTextChars(rn, 'Role name');
+      if (rnErr) return rnErr;
+    }
+    if (d.color !== undefined && String(d.color).trim() !== '' && !hexRe.test(String(d.color).trim())) {
+      return 'Role color must be a valid 6-digit hex color.';
+    }
+    return checkText(d.description, 300, 'Role description');
+  }
+  if (action === 'addBranch') {
+    const bnm = String(d.name || d.branchName || '').trim();
+    const bcd = String(d.code || d.branchCode || '').trim();
+    if (!bnm || bnm.length > 100) return 'Branch name is required (1–100 characters).';
+    const bnmErr = checkTextChars(bnm, 'Branch name');
+    if (bnmErr) return bnmErr;
+    if (bcd && !/^[A-Za-z0-9.\-/]{1,20}$/.test(bcd)) return 'Branch code can only contain letters, numbers, and - . / symbols (max 20 characters).';
+    return null;
+  }
+  if (action === 'updateBranchStatus') {
+    const bst = String(d.status || '').trim().toLowerCase();
+    if (bst !== 'active' && bst !== 'inactive') return 'Branch status must be active or inactive.';
+    return null;
+  }
+  if (action === 'saveCalendarEvent' || action === 'saveCalendarBatch') {
+    const topErr = checkText(d.title, 120, 'Event title') || checkText(d.notes, 500, 'Event notes');
+    if (topErr) return topErr;
+    if (Array.isArray(d.events)) {
+      for (const ev of d.events) {
+        if (ev && typeof ev === 'object') {
+          const evErr = checkText(ev.title, 120, 'Event title') || checkText(ev.notes, 500, 'Event notes');
+          if (evErr) return evErr;
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
 if (typeof window !== 'undefined') {
   window.escapeHtml = escapeHtml;
+  window.escapeJsAttr = escapeJsAttr;
+  window.sanitizeImageUrl = sanitizeImageUrl;
+  window.sanitizeExternalUrl = sanitizeExternalUrl;
+  window.formatSafeCoord = formatSafeCoord;
+  window.validateImageDataUrlClient = validateImageDataUrlClient;
+  window.validateClientActionInput = validateClientActionInput;
 }
 
 // ── Hierarchy Tier Definitions (Tier 1 is highest, Tier 8 is lowest) ──
@@ -863,6 +1195,15 @@ async function apiCall(action, data = {}) {
   };
   delete enrichedData._auth;
   delete enrichedData._verifiedAuth;
+  delete enrichedData.__proto__;
+  delete enrichedData.constructor;
+  delete enrichedData.prototype;
+
+  // Frontend input validation (defense-in-depth; backend also enforces independently)
+  const clientValidationErr = validateClientActionInput(action, enrichedData);
+  if (clientValidationErr) {
+    return { success: false, statusCode: 400, errorCode: 'INVALID_INPUT', message: clientValidationErr };
+  }
 
   // Client-Side RBAC Guard for System Configuration Actions
   if (['updateRolePermissions', 'createRole', 'updateRole', 'deleteRole'].includes(action)) {
@@ -1698,7 +2039,8 @@ function renderSessionCountCellHtml(group, groupKey, onClickFnName) {
   const outCount = group.checkOutCount || 0;
   const activeCount = Math.max(0, inCount - outCount);
   const isMulti = inCount > 1;
-  const safeKey = String(groupKey || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const safeKey = escapeJsAttr(groupKey || '');
+  const safeFn = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(String(onClickFnName || '')) ? String(onClickFnName) : 'void';
   const btnLabel = isMulti
     ? `View ${inCount} Sessions`
     : 'Session #1 Details';
@@ -1710,7 +2052,7 @@ function renderSessionCountCellHtml(group, groupKey, onClickFnName) {
         <span class="att-out-num">${outCount} Out</span>
       </div>
       ${activeCount > 0 ? `<div class="att-session-active-note">${activeCount} active now</div>` : ''}
-      <button type="button" class="att-session-trigger ${isMulti ? '' : 'is-single'}" onclick="${onClickFnName}('${safeKey}')">
+      <button type="button" class="att-session-trigger ${isMulti ? '' : 'is-single'}" onclick="${safeFn}('${safeKey}')">
         ${typeof lucideIcon === 'function' ? lucideIcon('layers', 12) : ''}
         <span>${btnLabel}</span>
       </button>
@@ -1723,21 +2065,22 @@ function renderInlineSessionTimesHtml(sessions, field, groupKey, onClickFnName) 
   if (list.length === 0) return '<span style="color:#9CA3AF;">--:--</span>';
   if (list.length === 1) {
     const val = list[0][field];
-    return `<div style="font-weight:600; color:#1F2937; font-variant-numeric:tabular-nums;">${val ? _attFormatTimeSafe(val) : '--:--'}</div>`;
+    return `<div style="font-weight:600; color:#1F2937; font-variant-numeric:tabular-nums;">${escapeHtml(val ? _attFormatTimeSafe(val) : '--:--')}</div>`;
   }
   const maxVisible = 3;
   const visible = list.slice(0, maxVisible);
   const hiddenCount = list.length - visible.length;
-  const safeKey = String(groupKey || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const safeKey = escapeJsAttr(groupKey || '');
+  const safeFn = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(String(onClickFnName || '')) ? String(onClickFnName) : 'void';
   const rowsHtml = visible.map((s) => {
     const tVal = s[field];
     const tDisplay = tVal
-      ? `<span style="font-weight:600; color:#1F2937;">${_attFormatTimeSafe(tVal)}</span>`
+      ? `<span style="font-weight:600; color:#1F2937;">${escapeHtml(_attFormatTimeSafe(tVal))}</span>`
       : `<span style="color:#D97706; font-weight:600; font-size:0.76rem;">Active</span>`;
-    return `<div class="att-inline-time-row"><span class="att-inline-session-idx">#${s.sessionNumber || 1}</span>${tDisplay}</div>`;
+    return `<div class="att-inline-time-row"><span class="att-inline-session-idx">#${Number(s.sessionNumber) || 1}</span>${tDisplay}</div>`;
   }).join('');
   const moreHtml = hiddenCount > 0
-    ? `<button type="button" class="att-inline-more-link" onclick="${onClickFnName}('${safeKey}')">+${hiddenCount} more session${hiddenCount > 1 ? 's' : ''}</button>`
+    ? `<button type="button" class="att-inline-more-link" onclick="${safeFn}('${safeKey}')">+${hiddenCount} more session${hiddenCount > 1 ? 's' : ''}</button>`
     : '';
   return `<div class="att-inline-time-list">${rowsHtml}${moreHtml}</div>`;
 }
@@ -1801,9 +2144,11 @@ function openAttendanceSessionsModal(group, options = {}) {
     if (!hasTime && !lat && !lng && !addr) {
       return '<div class="att-session-io-addr" style="color:#94A3B8;">Not checked out yet</div>';
     }
-    const mapLink = (lat && lng)
-      ? `<a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline" style="font-size:0.74rem;">
-          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})
+    const safeLat = formatSafeCoord(lat, 90);
+    const safeLng = formatSafeCoord(lng, 180);
+    const mapLink = (safeLat !== null && safeLng !== null)
+      ? `<a href="https://www.openstreetmap.org/?mlat=${safeLat}&mlon=${safeLng}#map=17/${safeLat}/${safeLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline" style="font-size:0.74rem;">
+          ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${safeLat.toFixed(4)}, ${safeLng.toFixed(4)})
         </a>`
       : '';
     return `
@@ -1816,14 +2161,15 @@ function openAttendanceSessionsModal(group, options = {}) {
   };
 
   const renderModalPhotoBtn = (url, titleText, captionText) => {
-    if (!url) return '';
-    const thumb = _attToThumbUrl(url);
-    const safeUrl = String(url).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    const safeTitle = String(titleText || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    const safeCaption = String(captionText || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const validUrl = sanitizeImageUrl(url);
+    if (!validUrl) return '';
+    const thumb = sanitizeImageUrl(_attToThumbUrl(validUrl));
+    const safeUrl = escapeJsAttr(validUrl);
+    const safeTitle = escapeJsAttr(titleText || '');
+    const safeCaption = escapeJsAttr(captionText || '');
     return `
       <button type="button" onclick="window.viewAttendancePhoto && window.viewAttendancePhoto('${safeUrl}', '${safeTitle}', '${safeCaption}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:7px; cursor:pointer; color:#6D28D9; font-weight:600; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px; margin-top:4px; width:fit-content;">
-        <img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:22px; height:22px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">
+        ${thumb ? `<img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:22px; height:22px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">` : ''}
         <span>View Photo</span>
       </button>
     `;
@@ -2097,11 +2443,14 @@ function demoCallerHasPerm(auth, permId) {
 function handleLocalDemoCall(action, rawData) {
   initDemoDB();
   const data = (rawData && typeof rawData === 'object') ? { ...rawData } : {};
-  // Strip untrusted client spoofing fields before routing
+  // Strip untrusted client spoofing & prototype-pollution fields before routing
   delete data._auth;
   delete data._verifiedAuth;
   delete data.callerId;
   delete data.callerRole;
+  delete data.__proto__;
+  delete data.constructor;
+  delete data.prototype;
 
   const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
   const attendance = JSON.parse(localStorage.getItem('techy_attendance') || '[]');
@@ -2110,6 +2459,8 @@ function handleLocalDemoCall(action, rawData) {
   const todayStr = new Date().toISOString().split('T')[0];
 
   if (action === 'login') {
+    const loginErr = validateClientActionInput('login', data);
+    if (loginErr) return { success: false, statusCode: 400, errorCode: 'INVALID_INPUT', message: loginErr };
     const email = (data.email || '').toLowerCase().trim();
     const password = (data.password || '').trim();
 
@@ -2214,6 +2565,12 @@ function handleLocalDemoCall(action, rawData) {
     } else if (!canAccessEmployee(reqEmpId)) {
       return demoNotFound('Record not found.');
     }
+  }
+
+  // ── Input & Upload Validation (HTTP 400) ──
+  const demoInputErr = validateClientActionInput(action, data);
+  if (demoInputErr) {
+    return { success: false, statusCode: 400, errorCode: 'INVALID_INPUT', message: demoInputErr };
   }
 
   switch (action) {

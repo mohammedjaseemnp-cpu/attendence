@@ -218,9 +218,14 @@ function renderBackendHistory(history) {
 
   tbody.innerHTML = history.map((item) => {
     const depId = item.deploymentId || (normalizeAppsScriptUrl(item.url)?.deploymentId) || item.url || '—';
-    const label = escapeHtml(item.label || 'Previous Backend');
+    const rawLabel = item.label || 'Previous Backend';
+    const label = escapeHtml(rawLabel);
     const switchedAt = escapeHtml(item.switchedAt || '—');
-    const safeUrl = escapeHtml(item.url || '').replace(/'/g, "\\'");
+    const jsEsc = typeof escapeJsAttr === 'function'
+      ? escapeJsAttr
+      : (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/</g, '\\x3c').replace(/>/g, '\\x3e');
+    const safeJsUrl = jsEsc(item.url || '');
+    const safeJsLabel = jsEsc(rawLabel);
 
     return `
       <tr>
@@ -232,7 +237,7 @@ function renderBackendHistory(history) {
         </td>
         <td style="font-size: 0.84rem; color: #6B7280;">${switchedAt}</td>
         <td style="text-align: center;">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="restoreHistoryBackend('${safeUrl}', '${label.replace(/'/g, "\\'")}')" style="padding: 4px 12px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="restoreHistoryBackend('${safeJsUrl}', '${safeJsLabel}')" style="padding: 4px 12px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px;">
             ${typeof lucideIcon === 'function' ? lucideIcon('rotate-ccw', 13) : ''} Restore
           </button>
         </td>

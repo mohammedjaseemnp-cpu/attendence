@@ -1,13 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { fetchJsonWithTimeout, getGoogleMapsApiKey } from '@/lib/backend';
+import { fetchJsonWithTimeout, getGoogleMapsApiKey } from '../../../lib/backend.ts';
 
-export async function GET(req: NextRequest) {
+export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const query = (searchParams.get('q') || '').trim();
   const results: Array<{ address: string; lat: number; lng: number }> = [];
 
   if (query.length > 200) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, statusCode: 400, message: 'Search query must be 200 characters or fewer.' },
       { status: 400 }
     );
@@ -103,5 +102,5 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ success: true, data: results });
+  return Response.json({ success: true, data: results });
 }

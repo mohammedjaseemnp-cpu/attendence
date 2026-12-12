@@ -1,6 +1,5 @@
-import fs from 'fs';
-import path from 'path';
-import { NextRequest, NextResponse } from 'next/server';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   DEFAULT_APPS_SCRIPT_URL,
   extractDeploymentId,
@@ -10,7 +9,7 @@ import {
   saveBackendConfig,
   testAppsScriptUrl,
   verifySuperAdminToken,
-} from '@/lib/backend';
+} from '../../../lib/backend.ts';
 
 function readCodeGsFile(): { code: string; lineCount: number } {
   try {
@@ -23,17 +22,17 @@ function readCodeGsFile(): { code: string; lineCount: number } {
   }
 }
 
-export async function GET(req: NextRequest) {
+export async function GET(req: Request) {
   const token = extractRequestToken(req.headers.get('authorization'));
   const [isOk, authMsg, authStatus] = await verifySuperAdminToken(token);
   if (!isOk) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, statusCode: authStatus, message: authMsg },
       { status: authStatus, headers: { 'Cache-Control': 'no-store' } }
     );
   }
   const { code, lineCount } = readCodeGsFile();
-  return NextResponse.json(
+  return Response.json(
     {
       success: true,
       data: { code, lineCount },
@@ -42,16 +41,16 @@ export async function GET(req: NextRequest) {
   );
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   let body: any = {};
   try {
     const raw = await req.text();
     if (Buffer.byteLength(raw, 'utf-8') > 65536) {
-      return NextResponse.json({ success: false, message: 'Payload too large.' }, { status: 413 });
+      return Response.json({ success: false, message: 'Payload too large.' }, { status: 413 });
     }
     body = raw ? JSON.parse(raw) : {};
   } catch (_) {
-    return NextResponse.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
+    return Response.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
   }
 
   const action = String(body.action || 'get').trim();
@@ -65,7 +64,7 @@ export async function POST(req: NextRequest) {
     action === 'save' ? normCandidate : null
   );
   if (!isOk) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, statusCode: authStatus, message: authMsg },
       { status: authStatus, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -73,7 +72,7 @@ export async function POST(req: NextRequest) {
 
   if (action === 'getCodeGs') {
     const { code, lineCount } = readCodeGsFile();
-    return NextResponse.json(
+    return Response.json(
       {
         success: true,
         data: { code, lineCount },
@@ -87,7 +86,7 @@ export async function POST(req: NextRequest) {
   if (action === 'get') {
     const activeUrl = cfg.activeUrl || DEFAULT_APPS_SCRIPT_URL;
     const [ok, latencyMs, healthMsg] = await testAppsScriptUrl(activeUrl);
-    return NextResponse.json({
+    return Response.json({
       success: true,
       data: {
         activeUrl,
@@ -109,7 +108,7 @@ export async function POST(req: NextRequest) {
 
   if (action === 'test') {
     if (!normCandidate) {
-      return NextResponse.json(
+      return Response.json(
         {
           success: false,
           message:
@@ -119,7 +118,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const [ok, latencyMs, msg, details] = await testAppsScriptUrl(normCandidate);
-    return NextResponse.json({
+    return Response.json({
       success: ok,
       message: msg,
       data: {
@@ -133,7 +132,7 @@ export async function POST(req: NextRequest) {
 
   if (action === 'save') {
     if (!normCandidate) {
-      return NextResponse.json(
+      return Response.json(
         {
           success: false,
           message:
@@ -145,7 +144,7 @@ export async function POST(req: NextRequest) {
     if (!body.force) {
       const [ok, , msg] = await testAppsScriptUrl(normCandidate);
       if (!ok) {
-        return NextResponse.json(
+        return Response.json(
           {
             success: false,
             message: `Connection check failed (${msg}). Fix deployment access or use Test Connection first.`,
@@ -186,7 +185,7 @@ export async function POST(req: NextRequest) {
       history,
     };
     saveBackendConfig(newCfg);
-    return NextResponse.json({
+    return Response.json({
       success: true,
       message:
         'Backend switched successfully! All requests now route to the new Apps Script deployment.',
@@ -217,14 +216,14 @@ export async function POST(req: NextRequest) {
       history,
     };
     saveBackendConfig(newCfg);
-    return NextResponse.json({
+    return Response.json({
       success: true,
       message: 'Backend restored to default built-in deployment.',
       data: newCfg,
     });
   }
 
-  return NextResponse.json(
+  return Response.json(
     { success: false, message: 'Unsupported backend-config action.' },
     { status: 400 }
   );

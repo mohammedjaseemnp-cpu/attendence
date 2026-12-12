@@ -28,12 +28,19 @@ export default function AdminDashboardPage() {
   const handleInit = useCallback(() => {
     const w = window as any;
     w.viewAttendancePhoto = (url: string, title?: string, caption?: string) => {
+      const s = String(url || '').trim();
+      const isSafe =
+        Boolean(s) &&
+        !/[\u0000-\u001F\u007F]/.test(s) &&
+        (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ||
+          /^https?:\/\/[^\s"'<>`]+$/i.test(s));
+      if (!isSafe) return;
       const modal = document.getElementById('attendancePhotoModal');
       const img = document.getElementById('photoModalImg') as HTMLImageElement | null;
       const t = document.getElementById('photoModalTitle');
       const c = document.getElementById('photoModalCaption');
       if (modal && img) {
-        img.src = url;
+        img.src = s;
         if (t) t.textContent = title || 'Selfie Verification Proof';
         if (c) c.textContent = caption || '';
         modal.style.display = 'flex';

@@ -1,22 +1,21 @@
-import { NextRequest, NextResponse } from 'next/server';
 import {
   extractRequestToken,
   googleReverseGeocode,
   loadBackendConfig,
   saveBackendConfig,
   verifyAdminSessionToken,
-} from '@/lib/backend';
+} from '../../../lib/backend.ts';
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   let body: any = {};
   try {
     const raw = await req.text();
     if (Buffer.byteLength(raw, 'utf-8') > 16384) {
-      return NextResponse.json({ success: false, message: 'Payload too large.' }, { status: 413 });
+      return Response.json({ success: false, message: 'Payload too large.' }, { status: 413 });
     }
     body = raw ? JSON.parse(raw) : {};
   } catch (_) {
-    return NextResponse.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
+    return Response.json({ success: false, message: 'Invalid JSON payload.' }, { status: 400 });
   }
 
   const action = String(body.action || 'get').trim();
@@ -24,7 +23,7 @@ export async function POST(req: NextRequest) {
 
   const authCheck = await verifyAdminSessionToken(token, false);
   if (!authCheck.ok) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, statusCode: authCheck.status, message: authCheck.message },
       { status: authCheck.status, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -40,7 +39,7 @@ export async function POST(req: NextRequest) {
         : curKey
           ? '••••'
           : '';
-    return NextResponse.json({
+    return Response.json({
       success: true,
       data: {
         configured: Boolean(curKey),
@@ -54,7 +53,7 @@ export async function POST(req: NextRequest) {
     const newKey = String(body.apiKey || '').trim();
     cfg.googleMapsApiKey = newKey;
     saveBackendConfig(cfg);
-    return NextResponse.json({
+    return Response.json({
       success: true,
       message: newKey ? 'Google Maps API Key saved!' : 'Google Maps API Key cleared.',
     });
@@ -63,13 +62,13 @@ export async function POST(req: NextRequest) {
   if (action === 'test') {
     const testKey = String(body.apiKey || cfg.googleMapsApiKey || '').trim();
     if (!testKey) {
-      return NextResponse.json(
+      return Response.json(
         { success: false, message: 'Please enter a Google Maps API Key first.' },
         { status: 400 }
       );
     }
     const addr = await googleReverseGeocode(11.2588, 75.7804, testKey);
-    return NextResponse.json({
+    return Response.json({
       success: Boolean(addr),
       message: addr
         ? 'Google Maps Geocoding API verified!'
@@ -84,7 +83,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json(
+  return Response.json(
     { success: false, message: 'Unsupported maps-config action.' },
     { status: 400 }
   );

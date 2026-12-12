@@ -93,7 +93,16 @@ export default function StudentTasksPage() {
         return;
       }
 
-      const esc = typeof w.escapeHtml === 'function' ? w.escapeHtml : (s: any) => String(s || '');
+      const esc =
+        typeof w.escapeHtml === 'function'
+          ? w.escapeHtml
+          : (s: unknown) =>
+              String(s ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
       const iconFlame = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>';
       const iconZap = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
       const iconWarn = '<svg class="ui-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
@@ -150,7 +159,7 @@ export default function StudentTasksPage() {
                   </div>
                   <div class="task-card-meta-row">
                     <span style="color: #6B7280;">Due Date:</span>
-                    <strong style="color: ${isOverdue ? '#DC2626' : '#1F2937'}; display:inline-flex; align-items:center; gap:4px;">${t.dueDate || '—'} ${isOverdue ? `${iconWarn}Overdue` : ''}</strong>
+                    <strong style="color: ${isOverdue ? '#DC2626' : '#1F2937'}; display:inline-flex; align-items:center; gap:4px;">${esc(t.dueDate || '—')} ${isOverdue ? `${iconWarn}Overdue` : ''}</strong>
                   </div>
                   <div class="task-card-meta-row" style="margin-top: 6px;">
                     <span style="color: #6B7280;">Status:</span>
@@ -186,18 +195,18 @@ export default function StudentTasksPage() {
                     : ''
                 }
 
-                <div style="display: flex; gap: 8px;">
+                <div class="task-card-actions">
                   ${
                     (t.status || 'pending').toLowerCase() === 'pending'
                       ? `
-                    <button class="btn btn-secondary" style="flex: 0 0 auto; padding: 8px 12px; display:inline-flex; align-items:center;" onclick="quickStartStudentTask('${t.taskId}')" title="Start working on this task">
-                      ${iconPlay}Start
+                    <button class="btn btn-secondary task-action-btn" onclick="quickStartStudentTask('${esc(t.taskId)}')" title="Start working on this task">
+                      ${iconPlay}<span>Start Task</span>
                     </button>
                   `
                       : ''
                   }
-                  <button class="btn btn-primary" style="flex: 1; display:inline-flex; align-items:center; justify-content: center;" onclick="openStudentTaskModal('${t.taskId}')">
-                    ${iconEdit}Update Progress &amp; Daily Report
+                  <button class="btn btn-primary task-action-btn" onclick="openStudentTaskModal('${esc(t.taskId)}')">
+                    ${iconEdit}<span>Update Progress &amp; Daily Report</span>
                   </button>
                 </div>
               </div>

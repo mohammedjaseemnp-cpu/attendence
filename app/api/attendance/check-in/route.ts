@@ -1,16 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server';
 import {
   decodeTokenClaims,
   extractRequestToken,
   fetchJsonWithTimeout,
   getActiveAppsScriptUrl,
   resolveHttpStatusFromBackendPayload,
-} from '@/lib/backend';
+} from '../../../../lib/backend.ts';
 import {
   AttendanceSubmissionSchema,
   classifyBrowserLocationAccuracy,
   normalizeLocationTimestamp,
-} from '@/lib/officeIpVerify';
+} from '../../../../lib/officeIpVerify.ts';
 
 /**
  * ============================================================
@@ -23,12 +22,19 @@ import {
  *    authoritative HTTP 401/403/404/200 status codes back to client.
  */
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   let rawBody: unknown;
   try {
-    rawBody = await req.json();
+    const rawText = await req.text();
+    if (Buffer.byteLength(rawText, 'utf-8') > 8 * 1024 * 1024) {
+      return Response.json(
+        { success: false, message: 'Payload Too Large: Maximum 8MB allowed.' },
+        { status: 413 }
+      );
+    }
+    rawBody = rawText ? JSON.parse(rawText) : {};
   } catch (_) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, message: 'Invalid JSON request body.' },
       { status: 400 }
     );
@@ -36,12 +42,15 @@ export async function POST(req: NextRequest) {
 
   const parsed = AttendanceSubmissionSchema.safeParse(rawBody);
   if (!parsed.success) {
-    return NextResponse.json(
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    const firstPhotoErr = fieldErrors.photoBase64?.[0];
+    return Response.json(
       {
         success: false,
         message:
+          firstPhotoErr ||
           'Valid browser geolocation (latitude, longitude, accuracy in meters, and timestamp) is required to check in.',
-        errors: parsed.error.flatten().fieldErrors,
+        errors: fieldErrors,
       },
       { status: 400 }
     );
@@ -50,7 +59,7 @@ export async function POST(req: NextRequest) {
   const input = parsed.data;
   const token = extractRequestToken(req.headers.get('authorization'), input.token);
   if (!token) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         statusCode: 401,
@@ -62,7 +71,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (token.startsWith('demo-token-')) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         statusCode: 401,
@@ -76,7 +85,7 @@ export async function POST(req: NextRequest) {
   // Fast-block non-admin identity spoofing (authoritative HMAC verification still occurs in Apps Script)
   const [tokenUid, tokenRole] = decodeTokenClaims(token);
   if (!tokenUid) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         statusCode: 401,
@@ -97,7 +106,7 @@ export async function POST(req: NextRequest) {
     input.empId &&
     String(input.empId).trim().toUpperCase() !== tokenUid.toUpperCase()
   ) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         statusCode: 403,
@@ -185,7 +194,7 @@ export async function POST(req: NextRequest) {
     if (remoteResult && typeof remoteResult === 'object') {
       const httpStatus = resolveHttpStatusFromBackendPayload(remoteResult);
       if (!remoteResult.success) {
-        return NextResponse.json(
+        return Response.json(
           {
             success: false,
             statusCode: httpStatus,
@@ -196,7 +205,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      return NextResponse.json(
+      return Response.json(
         {
           ...remoteResult,
           remoteResult,
@@ -220,7 +229,7 @@ export async function POST(req: NextRequest) {
     }
   } catch (_) {}
 
-  return NextResponse.json(
+  return Response.json(
     {
       success: false,
       message: 'Attendance service temporarily unreachable. Please try again.',

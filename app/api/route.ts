@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
 import {
   extractRequestToken,
   fetchJsonWithTimeout,
   getActiveAppsScriptUrl,
   resolveHttpStatusFromBackendPayload,
   stripSpoofableClientFields,
-} from '@/lib/backend';
+} from '../../lib/backend.ts';
+import { sanitizeJsonPayload, validateApiActionPayload } from '../../lib/inputValidation.ts';
 
 const MAX_REQUEST_BODY = 8 * 1024 * 1024;
 
@@ -17,7 +17,7 @@ export async function GET() {
       { headers: { 'User-Agent': 'Techythrone-Secure-Proxy/2.0' } },
       45000
     );
-    return new NextResponse(text, {
+    return new Response(text, {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
@@ -25,25 +25,25 @@ export async function GET() {
       },
     });
   } catch (_) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, message: 'Backend communication error.' },
       { status: 502 }
     );
   }
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   let rawText = '';
   try {
     rawText = await req.text();
     if (Buffer.byteLength(rawText, 'utf-8') > MAX_REQUEST_BODY) {
-      return NextResponse.json(
+      return Response.json(
         { success: false, message: 'Payload Too Large: Maximum 8MB allowed.' },
         { status: 413 }
       );
     }
   } catch (_) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, message: 'Failed to read request body.' },
       { status: 400 }
     );
@@ -53,13 +53,13 @@ export async function POST(req: NextRequest) {
   try {
     parsedBody = rawText ? JSON.parse(rawText) : {};
     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-      return NextResponse.json(
+      return Response.json(
         { success: false, message: 'Invalid JSON object payload.' },
         { status: 400 }
       );
     }
   } catch (_) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, message: 'Invalid JSON request body.' },
       { status: 400 }
     );
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
 
   const action = String(parsedBody.action || '').trim();
   if (!action) {
-    return NextResponse.json(
+    return Response.json(
       { success: false, message: 'Action is required.' },
       { status: 400 }
     );
@@ -78,9 +78,9 @@ export async function POST(req: NextRequest) {
     parsedBody.token || (parsedBody.data && parsedBody.data.token)
   );
 
-  // Fast-fail unauthenticated calls for every protected action at the Next.js boundary
+  // Fast-fail unauthenticated calls for every protected action at the API boundary
   if (action !== 'login' && !token) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         statusCode: 401,
@@ -91,14 +91,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Strip client-spoofable callerId, callerRole, _auth, allowMultipleLogin before forwarding
-  const sanitizedTop = stripSpoofableClientFields(parsedBody);
-  if (parsedBody.data && typeof parsedBody.data === 'object' && !Array.isArray(parsedBody.data)) {
-    sanitizedTop.data = stripSpoofableClientFields(parsedBody.data);
+  // Strip prototype-pollution keys and NUL bytes recursively, then strip spoofable identity fields
+  const cleanBody = sanitizeJsonPayload(parsedBody);
+  const sanitizedTop = stripSpoofableClientFields(cleanBody);
+  if (cleanBody.data && typeof cleanBody.data === 'object' && !Array.isArray(cleanBody.data)) {
+    sanitizedTop.data = stripSpoofableClientFields(cleanBody.data);
   }
   sanitizedTop.action = action;
   if (token) {
     sanitizedTop.token = token;
+  }
+
+  // Server-side input & upload validation before forwarding to Apps Script
+  const validation = validateApiActionPayload(action, sanitizedTop);
+  if (!validation.valid) {
+    return Response.json(
+      {
+        success: false,
+        statusCode: 400,
+        errorCode: 'INVALID_INPUT',
+        message: validation.message || 'Invalid request input.',
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
   try {
@@ -124,7 +139,7 @@ export async function POST(req: NextRequest) {
       httpStatus = 502;
     }
 
-    return new NextResponse(text, {
+    return new Response(text, {
       status: httpStatus,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
@@ -132,7 +147,7 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (_) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         message: 'Backend communication error. Please try again.',
@@ -143,19 +158,19 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT() {
-  return NextResponse.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
+  return Response.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
 }
 
 export async function PATCH() {
-  return NextResponse.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
+  return Response.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
 }
 
 export async function DELETE() {
-  return NextResponse.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
+  return Response.json({ success: false, message: 'Method Not Allowed.' }, { status: 405 });
 }
 
 export async function OPTIONS() {
-  return new NextResponse(null, {
+  return new Response(null, {
     status: 200,
     headers: {
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',

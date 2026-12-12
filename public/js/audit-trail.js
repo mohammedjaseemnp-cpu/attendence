@@ -513,7 +513,10 @@ function exportAuditTrailCsv() {
   }
 
   const csvCell = (val) => {
-    const str = String(val === undefined || val === null ? '' : val);
+    let str = String(val === undefined || val === null ? '' : val).replace(/\u0000/g, '');
+    if (/^[\t\r\n]/.test(str) || /^[\s\t\r\n]*[=+\-@|]/.test(str)) {
+      str = "'" + str;
+    }
     return `"${str.replace(/"/g, '""')}"`;
   };
 

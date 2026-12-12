@@ -33,7 +33,9 @@ function showToast(message, type = 'info') {
     font-weight: 500; display: flex; align-items: center; justify-content: space-between;
     animation: fadeIn 0.3s ease;
   `;
-  toast.innerHTML = `<span>${message}</span>`;
+  const toastText = document.createElement('span');
+  toastText.textContent = String(message ?? '');
+  toast.appendChild(toastText);
   container.appendChild(toast);
 
   setTimeout(() => {
@@ -1040,63 +1042,73 @@ async function loadStaffAttendanceHistory(userId) {
       return;
     }
 
+    const _escJs = typeof escapeJsAttr === 'function' ? escapeJsAttr : (v) => escapeHtml(String(v ?? ''));
+    const _safeImg = typeof sanitizeImageUrl === 'function' ? sanitizeImageUrl : (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+    const _safeCoord = typeof formatSafeCoord === 'function' ? formatSafeCoord : (v, m = 180) => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) <= m ? n : null; };
+
     const sorted = [...records].reverse();
     tbody.innerHTML = sorted.map(r => {
       const formattedDate = formatDate(r.date);
 
       let inPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-      if (r.checkInPhotoUrl) {
-        inPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkInPhotoUrl}', 'Check-In Verification (${formattedDate})', 'Checked in at ${formatTime(r.checkInTime)} - ${r.checkInAddress || ''}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
+      const validInUrl = _safeImg(r.checkInPhotoUrl);
+      if (validInUrl) {
+        inPhoto = `<button type="button" onclick="viewAttendancePhoto('${_escJs(validInUrl)}', '${_escJs(`Check-In Verification (${formattedDate})`)}', '${_escJs(`Checked in at ${formatTime(r.checkInTime)} - ${r.checkInAddress || ''}`)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
           ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
         </button>`;
       }
 
       let inLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-      if (r.checkInLat && r.checkInLng) {
+      const inLatNum = _safeCoord(r.checkInLat, 90);
+      const inLngNum = _safeCoord(r.checkInLng, 180);
+      if (inLatNum !== null && inLngNum !== null) {
         inLoc = `<div>
-          <div style="font-size:0.8rem; color:#374151;">${r.checkInAddress || 'Coordinates logged'}</div>
-          <a href="https://www.openstreetmap.org/?mlat=${r.checkInLat}&mlon=${r.checkInLng}#map=17/${r.checkInLat}/${r.checkInLng}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
-            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${r.checkInLat.toFixed(4)}, ${r.checkInLng.toFixed(4)})
+          <div style="font-size:0.8rem; color:#374151;">${escapeHtml(r.checkInAddress || 'Coordinates logged')}</div>
+          <a href="https://www.openstreetmap.org/?mlat=${inLatNum}&mlon=${inLngNum}#map=17/${inLatNum}/${inLngNum}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
+            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${inLatNum.toFixed(4)}, ${inLngNum.toFixed(4)})
           </a>
         </div>`;
       } else if (r.checkInAddress) {
-        inLoc = `<span style="font-size:0.8rem; color:#374151;">${r.checkInAddress}</span>`;
+        inLoc = `<span style="font-size:0.8rem; color:#374151;">${escapeHtml(r.checkInAddress)}</span>`;
       }
 
       let outPhoto = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-      if (r.checkOutPhotoUrl) {
-        outPhoto = `<button type="button" onclick="viewAttendancePhoto('${r.checkOutPhotoUrl}', 'Check-Out Verification (${formattedDate})', 'Checked out at ${formatTime(r.checkOutTime)} - ${r.checkOutAddress || ''}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
+      const validOutUrl = _safeImg(r.checkOutPhotoUrl);
+      if (validOutUrl) {
+        outPhoto = `<button type="button" onclick="viewAttendancePhoto('${_escJs(validOutUrl)}', '${_escJs(`Check-Out Verification (${formattedDate})`)}', '${_escJs(`Checked out at ${formatTime(r.checkOutTime)} - ${r.checkOutAddress || ''}`)}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
           ${typeof lucideIcon === 'function' ? lucideIcon('camera', 14) : ''} View Photo
         </button>`;
       }
 
       let outLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-      if (r.checkOutLat && r.checkOutLng) {
+      const outLatNum = _safeCoord(r.checkOutLat, 90);
+      const outLngNum = _safeCoord(r.checkOutLng, 180);
+      if (outLatNum !== null && outLngNum !== null) {
         outLoc = `<div>
-          <div style="font-size:0.8rem; color:#374151;">${r.checkOutAddress || 'Coordinates logged'}</div>
-          <a href="https://www.openstreetmap.org/?mlat=${r.checkOutLat}&mlon=${r.checkOutLng}#map=17/${r.checkOutLat}/${r.checkOutLng}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
-            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${r.checkOutLat.toFixed(4)}, ${r.checkOutLng.toFixed(4)})
+          <div style="font-size:0.8rem; color:#374151;">${escapeHtml(r.checkOutAddress || 'Coordinates logged')}</div>
+          <a href="https://www.openstreetmap.org/?mlat=${outLatNum}&mlon=${outLngNum}#map=17/${outLatNum}/${outLngNum}" target="_blank" rel="noopener noreferrer" class="ui-icon-inline" style="font-size:0.75rem; color:#2563EB; text-decoration:none;">
+            ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${outLatNum.toFixed(4)}, ${outLngNum.toFixed(4)})
           </a>
         </div>`;
       } else if (r.checkOutAddress) {
-        outLoc = `<span style="font-size:0.8rem; color:#374151;">${r.checkOutAddress}</span>`;
+        outLoc = `<span style="font-size:0.8rem; color:#374151;">${escapeHtml(r.checkOutAddress)}</span>`;
       }
 
       return `
         <tr>
-          <td><strong>${formattedDate}</strong></td>
-          <td><span class="badge ${getStatusBadgeClass(r.status)}">${r.status || 'Present'}</span></td>
+          <td><strong>${escapeHtml(formattedDate)}</strong></td>
+          <td><span class="badge ${getStatusBadgeClass(r.status)}">${escapeHtml(r.status || 'Present')}</span></td>
           <td>
-            <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkInTime)}</div>
+            <div style="font-weight:600; color:#1F2937;">${escapeHtml(formatTime(r.checkInTime))}</div>
             <div style="margin-top:2px;">${inPhoto}</div>
           </td>
           <td>${inLoc}</td>
           <td>
-            <div style="font-weight:600; color:#1F2937;">${formatTime(r.checkOutTime)}</div>
+            <div style="font-weight:600; color:#1F2937;">${escapeHtml(formatTime(r.checkOutTime))}</div>
             <div style="margin-top:2px;">${outPhoto}</div>
           </td>
           <td>${outLoc}</td>
-          <td><strong>${r.totalHours ? r.totalHours + ' hrs' : '-'}</strong></td>
+          <td><strong>${r.totalHours ? escapeHtml(r.totalHours) + ' hrs' : '-'}</strong></td>
         </tr>
       `;
     }).join('');
@@ -1663,20 +1675,29 @@ async function loadMyStaffAttendance() {
             ? formatPhase5StatusBadgeHtml(outMeta)
             : '';
 
+          const _escJs = typeof escapeJsAttr === 'function' ? escapeJsAttr : (v) => escapeHtml(String(v ?? ''));
+          const _safeImg = typeof sanitizeImageUrl === 'function' ? sanitizeImageUrl : (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+          const _safeCoord = typeof formatSafeCoord === 'function' ? formatSafeCoord : (v, m = 180) => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) <= m ? n : null; };
+
           let inPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
-          if (firstS.checkInPhotoUrl) {
-            const safeInPhoto = String(firstS.checkInPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-            inPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeInPhoto}', 'My Check-In Photo (${formattedDate})', 'Session #1 checked in at ${formatTime(firstS.checkInTime)} - ${escapeHtml(safeInAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
+          const validInPhoto = _safeImg(firstS.checkInPhotoUrl);
+          if (validInPhoto) {
+            const safeInPhoto = _escJs(validInPhoto);
+            const safeInTitle = _escJs(`My Check-In Photo (${formattedDate})`);
+            const safeInCap = _escJs(`Session #1 checked in at ${formatTime(firstS.checkInTime)} - ${safeInAddr}`);
+            inPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeInPhoto}', '${safeInTitle}', '${safeInCap}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
               ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Photo #1' : 'View Photo'}
             </button>`;
           }
 
           let inLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (firstS.checkInLat && firstS.checkInLng) {
+          const inLatNum = _safeCoord(firstS.checkInLat, 90);
+          const inLngNum = _safeCoord(firstS.checkInLng, 180);
+          if (inLatNum !== null && inLngNum !== null) {
             inLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${firstS.checkInLat}&mlon=${firstS.checkInLng}#map=17/${firstS.checkInLat}/${firstS.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(firstS.checkInLat).toFixed(4)}, ${Number(firstS.checkInLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${inLatNum}&mlon=${inLngNum}#map=17/${inLatNum}/${inLngNum}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${inLatNum.toFixed(4)}, ${inLngNum.toFixed(4)})
               </a>
               ${inBadgeHtml}
             </div>`;
@@ -1685,19 +1706,24 @@ async function loadMyStaffAttendance() {
           }
 
           let outPhoto = '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
-          if (outRef.checkOutPhotoUrl) {
-            const safeOutPhoto = String(outRef.checkOutPhotoUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-            outPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeOutPhoto}', 'My Check-Out Photo (${formattedDate})', 'Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)} - ${escapeHtml(safeOutAddr).replace(/'/g, "\\'")}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
+          const validOutPhoto = _safeImg(outRef.checkOutPhotoUrl);
+          if (validOutPhoto) {
+            const safeOutPhoto = _escJs(validOutPhoto);
+            const safeOutTitle = _escJs(`My Check-Out Photo (${formattedDate})`);
+            const safeOutCap = _escJs(`Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)} - ${safeOutAddr}`);
+            outPhoto = `<button type="button" onclick="viewAttendancePhoto('${safeOutPhoto}', '${safeOutTitle}', '${safeOutCap}')" style="background:none; border:none; padding:0; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;">
               ${typeof lucideIcon === 'function' ? lucideIcon('camera', 13) : ''} ${isMulti ? 'Latest Out Photo' : 'View Photo'}
             </button>`;
           }
 
           let outLoc = '<span style="color:#9CA3AF; font-size:0.8rem;">—</span>';
-          if (outRef.checkOutLat && outRef.checkOutLng) {
+          const outLatNum = _safeCoord(outRef.checkOutLat, 90);
+          const outLngNum = _safeCoord(outRef.checkOutLng, 180);
+          if (outLatNum !== null && outLngNum !== null) {
             outLoc = `<div>
               <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-              <a href="https://www.openstreetmap.org/?mlat=${outRef.checkOutLat}&mlon=${outRef.checkOutLng}#map=17/${outRef.checkOutLat}/${outRef.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${Number(outRef.checkOutLat).toFixed(4)}, ${Number(outRef.checkOutLng).toFixed(4)})
+              <a href="https://www.openstreetmap.org/?mlat=${outLatNum}&mlon=${outLngNum}#map=17/${outLatNum}/${outLngNum}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+                ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} View Map (${outLatNum.toFixed(4)}, ${outLngNum.toFixed(4)})
               </a>
               ${outBadgeHtml}
             </div>`;
@@ -2033,29 +2059,37 @@ async function loadAdminAttendance() {
       const outRef = grp.latestCompleted || latestS;
       const isMulti = grp.checkInCount > 1;
 
+      const _escJs = typeof escapeJsAttr === 'function' ? escapeJsAttr : (v) => escapeHtml(String(v ?? ''));
+      const _safeImg = typeof sanitizeImageUrl === 'function' ? sanitizeImageUrl : (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+      const _safeCoord = typeof formatSafeCoord === 'function' ? formatSafeCoord : (v, m = 180) => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) <= m ? n : null; };
+
       const toThumbUrl = (url) => {
-        if (!url) return '';
-        const s = String(url).trim();
-        if (s.startsWith('data:image/')) return s;
-        const m = s.match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
-        if (m && s.includes('drive.google.com')) {
+        const cleanUrl = _safeImg(url);
+        if (!cleanUrl) return '';
+        if (cleanUrl.startsWith('data:image/')) return cleanUrl;
+        const m = cleanUrl.match(/(?:\/d\/|[?&]id=)([a-zA-Z0-9_-]{10,})/);
+        if (m && cleanUrl.includes('drive.google.com')) {
           return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w200`;
         }
-        return s;
+        return cleanUrl;
       };
 
       const renderPhotoBtn = (url, titleText, captionText, labelText) => {
-        if (!url) return '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
-        const thumb = toThumbUrl(url);
-        const safeUrl = String(url).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        return `<button type="button" onclick="viewAttendancePhoto('${safeUrl}', '${titleText}', '${captionText}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:8px; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:5px; margin-top:4px;">
-            <img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:24px; height:24px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">
-            <span>${labelText || 'View Photo'}</span>
+        const validUrl = _safeImg(url);
+        if (!validUrl) return '<span style="color:#9CA3AF; font-size:0.78rem;">—</span>';
+        const thumb = toThumbUrl(validUrl);
+        const safeUrl = _escJs(validUrl);
+        const safeTitle = _escJs(titleText || '');
+        const safeCaption = _escJs(captionText || '');
+        return `<button type="button" onclick="viewAttendancePhoto('${safeUrl}', '${safeTitle}', '${safeCaption}')" style="background:#F5F3FF; border:1px solid #DDD6FE; padding:3px 8px 3px 4px; border-radius:8px; cursor:pointer; color:var(--primary); font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:5px; margin-top:4px;">
+            ${thumb ? `<img src="${escapeHtml(thumb)}" alt="Photo" loading="lazy" style="width:24px; height:24px; border-radius:5px; object-fit:cover; background:#E5E7EB;" onerror="this.style.display='none'">` : ''}
+            <span>${escapeHtml(labelText || 'View Photo')}</span>
           </button>`;
       };
 
-      const checkInPhoto = renderPhotoBtn(firstS.checkInPhotoUrl, `${safeName} Check-In Proof`, `Session #1 checked in at ${formatTime(firstS.checkInTime)}`, isMulti ? 'Photo #1' : 'View Photo');
-      const checkOutPhoto = renderPhotoBtn(outRef.checkOutPhotoUrl, `${safeName} Check-Out Proof`, `Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)}`, isMulti ? 'Latest Out Photo' : 'View Photo');
+      const rawDisplayName = String(r.name || 'Staff');
+      const checkInPhoto = renderPhotoBtn(firstS.checkInPhotoUrl, `${rawDisplayName} Check-In Proof`, `Session #1 checked in at ${formatTime(firstS.checkInTime)}`, isMulti ? 'Photo #1' : 'View Photo');
+      const checkOutPhoto = renderPhotoBtn(outRef.checkOutPhotoUrl, `${rawDisplayName} Check-Out Proof`, `Session #${outRef.sessionNumber || 1} checked out at ${formatTime(outRef.checkOutTime)}`, isMulti ? 'Latest Out Photo' : 'View Photo');
 
       const formatLocMetaBadge = (cls, acc, ver, extra = {}) => {
         if (typeof formatPhase5StatusBadgeHtml === 'function') {
@@ -2108,11 +2142,13 @@ async function loadAdminAttendance() {
         ? sanitizeLegacyLocationAddress(outRef.checkOutAddress, { ...outExtra, classification: outRef.checkOutClassification, accuracy: outRef.checkOutAccuracy, verification: outRef.checkOutVerification })
         : (outRef.checkOutAddress || 'Coordinates logged');
 
-      const checkInLoc = (firstS.checkInLat && firstS.checkInLng)
+      const adminInLat = _safeCoord(firstS.checkInLat, 90);
+      const adminInLng = _safeCoord(firstS.checkInLng, 180);
+      const checkInLoc = (adminInLat !== null && adminInLng !== null)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${firstS.checkInLat}&mlon=${firstS.checkInLng}#map=17/${firstS.checkInLat}/${firstS.checkInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(firstS.checkInLat).toFixed(4)}, ${Number(firstS.checkInLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${adminInLat}&mlon=${adminInLng}#map=17/${adminInLat}/${adminInLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${adminInLat.toFixed(4)}, ${adminInLng.toFixed(4)})
             </a>
             ${formatLocMetaBadge(firstS.checkInClassification, firstS.checkInAccuracy, firstS.checkInVerification, inExtra)}
           </div>`
@@ -2120,11 +2156,13 @@ async function loadAdminAttendance() {
             ? `<span style="font-size:0.82rem; color:#374151;">${escapeHtml(safeInAddr)}</span>${formatLocMetaBadge(firstS.checkInClassification, firstS.checkInAccuracy, firstS.checkInVerification, inExtra)}`
             : '<span style="font-size:0.82rem; color:#9CA3AF;">—</span>');
 
-      const checkOutLoc = (outRef.checkOutLat && outRef.checkOutLng)
+      const adminOutLat = _safeCoord(outRef.checkOutLat, 90);
+      const adminOutLng = _safeCoord(outRef.checkOutLng, 180);
+      const checkOutLoc = (adminOutLat !== null && adminOutLng !== null)
         ? `<div>
             <div style="font-size:0.82rem; color:#374151;">${escapeHtml(safeOutAddr)}</div>
-            <a href="https://www.openstreetmap.org/?mlat=${outRef.checkOutLat}&mlon=${outRef.checkOutLng}#map=17/${outRef.checkOutLat}/${outRef.checkOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
-              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${Number(outRef.checkOutLat).toFixed(4)}, ${Number(outRef.checkOutLng).toFixed(4)})
+            <a href="https://www.openstreetmap.org/?mlat=${adminOutLat}&mlon=${adminOutLng}#map=17/${adminOutLat}/${adminOutLng}" target="_blank" rel="noopener noreferrer" class="loc-badge ui-icon-inline">
+              ${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 12) : ''} Map (${adminOutLat.toFixed(4)}, ${adminOutLng.toFixed(4)})
             </a>
             ${formatLocMetaBadge(outRef.checkOutClassification, outRef.checkOutAccuracy, outRef.checkOutVerification, outExtra)}
           </div>`
@@ -3138,7 +3176,8 @@ function getRoleBadge(role) {
     trainee: 'Trainee',
     student: 'Trainee'
   };
-  return `<span class="badge badge-${clean}">${labels[clean] || role}</span>`;
+  const safeClass = String(clean || '').replace(/[^a-z0-9_-]/gi, '');
+  return `<span class="badge badge-${safeClass}">${escapeHtml(labels[clean] || role || '')}</span>`;
 }
 
 let currentUsersSession = null;
@@ -3163,7 +3202,7 @@ function populateDepartmentDropdowns(selectedValue) {
   }
 
   deptSelect.innerHTML = options.map(d => `
-    <option value="${d}" ${d === selectedValue ? 'selected' : ''}>${d}</option>
+    <option value="${escapeHtml(d)}" ${d === selectedValue ? 'selected' : ''}>${escapeHtml(d)}</option>
   `).join('');
 }
 
@@ -3179,7 +3218,7 @@ function populateRoleDropdown(selectEl, selectedValue) {
   }
 
   selectEl.innerHTML = eligibleRoles.map(r => `
-    <option value="${r.id}" ${r.id === selectedValue ? 'selected' : ''}>${r.name} (Tier ${r.tier})</option>
+    <option value="${escapeHtml(r.id)}" ${r.id === selectedValue ? 'selected' : ''}>${escapeHtml(r.name)} (Tier ${Number(r.tier) || 0})</option>
   `).join('');
 }
 
@@ -3219,7 +3258,7 @@ function populateBranchDropdowns() {
   if (branchSelect) {
     const activeBranches = allBranchesList.filter(b => (b.status || 'active').toLowerCase() === 'active');
     branchSelect.innerHTML = '<option value="">— No Branch —</option>' + activeBranches.map(b => `
-      <option value="${b.branchName || b.name}">${b.branchName || b.name} (${b.branchCode || b.code || '-'})</option>
+      <option value="${escapeHtml(b.branchName || b.name)}">${escapeHtml(b.branchName || b.name)} (${escapeHtml(b.branchCode || b.code || '-')})</option>
     `).join('');
   }
 }
@@ -4037,7 +4076,7 @@ async function initRolesManagementPage() {
           <div style="display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 16px; background: #FEF2F2; color: #DC2626; margin-bottom: 1rem;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 32) : ''}</div>
           <h2 style="color: #DC2626; margin-bottom: 0.5rem; font-size: 1.6rem;">Access Denied</h2>
           <p style="color: #4B5563; font-size: 0.95rem; margin-bottom: 0.75rem;">
-            Your role (<strong>${session.userRole || 'User'}</strong>) does not have the <strong>System Configuration</strong> permission required to manage system roles and permissions.
+            Your role (<strong>${escapeHtml(session.userRole || 'User')}</strong>) does not have the <strong>System Configuration</strong> permission required to manage system roles and permissions.
           </p>
           <p style="color: #6B7280; font-size: 0.85rem; margin-bottom: 1.75rem;">
             Please contact your Super Administrator to request permission.
@@ -4164,14 +4203,18 @@ function renderRoleCards() {
       tierBadgeHtml = `<span class="ui-icon-inline" style="font-size:.7rem; padding:2px 8px; border-radius:9999px; font-weight:600; background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; margin-top:4px;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 11) : ''} Tier ${cardTier} (Locked)</span>`;
     }
 
+    const safeRoleJs = typeof escapeJsAttr === 'function' ? escapeJsAttr(def.id) : escapeHtml(def.id);
+    const safeRoleAttr = escapeHtml(def.id);
+    const safeRoleNameAttr = escapeHtml(def.name);
+
     const cardActionsHtml = isManageable ? `
       <div class="role-card-actions" onclick="event.stopPropagation()">
         <button
           type="button"
           class="icon-edit-btn icon-edit-btn-sm"
-          onclick="selectRole('${def.id}'); openEditRoleModal();"
-          title="Edit ${def.name}"
-          aria-label="Edit ${def.name}"
+          onclick="selectRole('${safeRoleJs}'); openEditRoleModal();"
+          title="Edit ${safeRoleNameAttr}"
+          aria-label="Edit ${safeRoleNameAttr}"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M13.5 5H5.5C4.12 5 3 6.12 3 7.5V18.5C3 19.88 4.12 21 5.5 21H16.5C17.88 21 19 19.88 19 18.5V10.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -4183,9 +4226,9 @@ function renderRoleCards() {
         <button
           type="button"
           class="icon-delete-btn icon-delete-btn-sm"
-          onclick="confirmDeleteRole('${def.id}')"
-          title="Delete ${def.name}"
-          aria-label="Delete ${def.name}"
+          onclick="confirmDeleteRole('${safeRoleJs}')"
+          title="Delete ${safeRoleNameAttr}"
+          aria-label="Delete ${safeRoleNameAttr}"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1"/>
@@ -4200,7 +4243,7 @@ function renderRoleCards() {
     ` : '';
 
     return `
-      <div class="role-card${isSelected ? ' selected' : ''}" data-role-id="${def.id}" onclick="selectRole('${def.id}')">
+      <div class="role-card${isSelected ? ' selected' : ''}" data-role-id="${safeRoleAttr}" onclick="selectRole('${safeRoleJs}')">
         <div class="role-card-icon" style="background: #F5F3FF; color: #5B21B6; border: 1px solid #DDD6FE;">
           ${typeof lucideIcon === 'function' ? lucideIcon(def.icon, 22) : ''}
         </div>
@@ -4573,27 +4616,28 @@ function renderRoleMembers(roleId, myTier, targetTier, canEdit) {
     // 3. User must have canEdit authority on this role
     const canChangeMember = !isSuperAdminUser && (memberTier > myTier) && canEdit;
 
+    const safeMemberIdJs = typeof escapeJsAttr === 'function' ? escapeJsAttr(m.id) : escapeHtml(m.id);
     return `
       <tr>
         <td>
-          <div class="member-avatar">${initial}</div>
+          <div class="member-avatar">${escapeHtml(initial)}</div>
         </td>
         <td>
-          <div style="font-weight: 700; color: #1F2937;">${m.name || '-'}</div>
-          <div style="font-size: .82rem; color: #6B7280;">${m.email || '-'}</div>
+          <div style="font-weight: 700; color: #1F2937;">${escapeHtml(m.name || '-')}</div>
+          <div style="font-size: .82rem; color: #6B7280;">${escapeHtml(m.email || '-')}</div>
         </td>
         <td>
           ${m.branch ? `<span class="badge ui-icon-inline" style="background:#EDE9FE; color:#5B21B6; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('building', 12) : ''} ${escapeHtml(m.branch)}</span>` : '<span class="text-muted" style="font-size:.8rem;">—</span>'}
         </td>
-        <td>${formatDate(m.joiningDate)}</td>
+        <td>${escapeHtml(formatDate(m.joiningDate))}</td>
         <td>
           ${isSuperAdminUser ? `
             <span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.78rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master Super Admin</span>
           ` : (!canChangeMember ? `
             <span class="badge ui-icon-inline" style="background: rgba(107, 114, 128, 0.12); color: #6B7280; font-size:.78rem; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Tier ${memberTier} Protected</span>
           ` : `
-            <select onchange="handleInlineRoleChange('${m.id}', this.value)" style="padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: .8rem; cursor: pointer;">
-              ${assignableRoles.map(d => `<option value="${d.id}" ${d.id === roleId ? 'selected' : ''}>Change to ${d.name}</option>`).join('')}
+            <select onchange="handleInlineRoleChange('${safeMemberIdJs}', this.value)" style="padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: .8rem; cursor: pointer;">
+              ${assignableRoles.map(d => `<option value="${escapeHtml(d.id)}" ${d.id === roleId ? 'selected' : ''}>Change to ${escapeHtml(d.name)}</option>`).join('')}
             </select>
           `)}
         </td>
@@ -4670,7 +4714,7 @@ function openAssignMemberModal() {
     select.innerHTML = '<option value="">No eligible lower-tier members available to assign</option>';
   } else {
     select.innerHTML = '<option value="">— Select an employee —</option>' + candidates.map(c => `
-      <option value="${c.id}">${c.name} (${c.id} • Current: ${c.role || 'trainee'})</option>
+      <option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.id)} • Current: ${escapeHtml(c.role || 'trainee')})</option>
     `).join('');
   }
 
