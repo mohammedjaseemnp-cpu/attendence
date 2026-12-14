@@ -199,7 +199,7 @@ async function initStudentDashboard() {
   await loadDashboardStats(session.userId);
 }
 
-async function refreshTodayStatus(userId) {
+async function refreshTodayStatus(userId, options = {}) {
   const statusBadge = document.getElementById('statusBadge');
   const checkInTimeEl = document.getElementById('checkInTimeDisplay');
   const checkOutTimeEl = document.getElementById('checkOutTimeDisplay');
@@ -210,8 +210,9 @@ async function refreshTodayStatus(userId) {
   const actionContainer = document.getElementById('actionContainer');
 
   try {
-    const res = await getTodayAttendance(userId);
-    const att = res.success && res.data ? res.data : null;
+    const res = await getTodayAttendance(userId, options);
+    const att = res && res.success && res.data ? res.data : null;
+    clearStudentLocationErrorBanner();
 
     let noticeEl = document.getElementById('studentAttendanceCompleteNotice');
     if (!noticeEl && actionContainer) {
@@ -328,8 +329,10 @@ async function refreshTodayStatus(userId) {
         }
       }
     }
+    return att;
   } catch (err) {
     console.error('Error refreshing today status:', err);
+    return null;
   }
 }
 
@@ -430,8 +433,34 @@ function getStatusBadgeClass(status) {
   return 'badge-present';
 }
 
+function isStudentAttendanceStateMismatch(msg) {
+  const m = String(msg || '').toLowerCase();
+  return (
+    m.includes('active session') ||
+    m.includes('currently checked in') ||
+    m.includes('already checked in') ||
+    m.includes('already checked out') ||
+    m.includes('no check-in record')
+  );
+}
+
+function isStudentLocationError(msg) {
+  const m = String(msg || '').toLowerCase();
+  return (
+    m.includes('location') ||
+    m.includes('gps') ||
+    m.includes('geofence') ||
+    m.includes('permission') ||
+    m.includes('timeout') ||
+    m.includes('timed out') ||
+    m.includes('coordinates') ||
+    m.includes('accuracy') ||
+    m.includes('radius')
+  );
+}
+
 /**
- * Render a clear location error banner with Retry action on the student attendance card
+ * Render an error banner with an appropriate action button on the student attendance card
  */
 function showStudentLocationErrorWithRetry(errorMessage, retryActionName) {
   const actionContainer = document.getElementById('actionContainer');
@@ -442,13 +471,25 @@ function showStudentLocationErrorWithRetry(errorMessage, retryActionName) {
     banner.id = 'studentLocationErrorBanner';
     actionContainer.appendChild(banner);
   }
-  const safeMsg = escapeHtml(errorMessage || 'Unable to fetch your current location from the browser Geolocation API.');
-  const retryHandler = retryActionName === 'checkOut' ? 'handleCheckOut()' : 'handleCheckIn()';
+  const rawMsg = errorMessage || 'Unable to fetch your current location from the browser Geolocation API.';
+  const safeMsg = escapeHtml(rawMsg);
+  const isStateErr = isStudentAttendanceStateMismatch(rawMsg);
+  const isLocErr = !isStateErr && isStudentLocationError(rawMsg);
+
+  let btnLabel = 'Try Again';
+  let clickHandler = retryActionName === 'checkOut' ? 'handleCheckOut()' : 'handleCheckIn()';
+  if (isStateErr) {
+    btnLabel = 'Refresh Status';
+    clickHandler = 'refreshTodayStatus((getSession() || {}).userId, { force: true })';
+  } else if (isLocErr) {
+    btnLabel = 'Retry Location';
+  }
+
   banner.innerHTML = `
     <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
       <span class="ui-icon-inline" style="font-size:0.84rem;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 15) : ''} ${safeMsg}</span>
-      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
-        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} Retry Location
+      <button type="button" class="btn btn-sm btn-primary" onclick="${clickHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
+        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} ${btnLabel}
       </button>
     </div>
   `;
@@ -466,6 +507,7 @@ async function handleCheckIn() {
 
   const btn = document.getElementById('checkInBtn');
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
+  let cardUpdated = false;
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Opening camera...`;
@@ -476,7 +518,6 @@ async function handleCheckIn() {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
 
     let modalProgressCb = null;
-    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -486,7 +527,6 @@ async function handleCheckIn() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves silently in background
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,
@@ -509,7 +549,6 @@ async function handleCheckIn() {
       return;
     }
 
-    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
@@ -526,7 +565,6 @@ async function handleCheckIn() {
       return;
     }
 
-    // Submit attendance with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting attendance...', 'info');
     const result = await checkIn(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
@@ -537,7 +575,7 @@ async function handleCheckIn() {
       statusLabel: loc.statusLabel
     });
 
-    if (result.success) {
+    if (result && result.success) {
       clearStudentLocationErrorBanner();
       showToast('Check-in recorded successfully!', 'success');
       if (result.data) {
@@ -553,21 +591,34 @@ async function handleCheckIn() {
         const inBtn = document.getElementById('checkInBtn');
         const outBtn = document.getElementById('checkOutBtn');
         if (inBtn) inBtn.style.display = 'none';
-        if (outBtn) outBtn.style.display = 'inline-flex';
+        if (outBtn) {
+          outBtn.style.display = 'inline-flex';
+          outBtn.disabled = false;
+        }
+        cardUpdated = true;
       }
-      refreshTodayStatus(session.userId).catch(() => {});
+      refreshTodayStatus(session.userId, { force: true }).catch(() => {});
       loadDashboardStats(session.userId).catch(() => {});
     } else {
-      const failMsg = result.message || 'Check-in failed. Please try again.';
-      showStudentLocationErrorWithRetry(failMsg, 'checkIn');
+      const failMsg = (result && result.message) || 'Check-in failed. Please try again.';
       showToast(failMsg, 'error');
+      if (isStudentAttendanceStateMismatch(failMsg)) {
+        const synced = await refreshTodayStatus(session.userId, { force: true });
+        if (synced && synced.checkInTime) {
+          cardUpdated = true;
+        } else {
+          showStudentLocationErrorWithRetry(failMsg, 'checkIn');
+        }
+      } else {
+        showStudentLocationErrorWithRetry(failMsg, 'checkIn');
+      }
     }
   } catch (err) {
     console.error(err);
     showStudentLocationErrorWithRetry(err.message || 'An error occurred during check-in.', 'checkIn');
     showToast('An error occurred during check-in: ' + err.message, 'error');
   } finally {
-    if (btn) {
+    if (btn && !cardUpdated) {
       btn.disabled = false;
       btn.innerHTML = originalBtnHtml;
     }
@@ -581,6 +632,7 @@ async function handleCheckOut() {
 
   const btn = document.getElementById('checkOutBtn');
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out Now`;
+  let cardUpdated = false;
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Opening camera...`;
@@ -591,7 +643,6 @@ async function handleCheckOut() {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
 
     let modalProgressCb = null;
-    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -601,7 +652,6 @@ async function handleCheckOut() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves silently in background
     let selectedLoc = null;
     const photoBase64 = await openCameraModal({
       locationPromise: locPromise,
@@ -624,7 +674,6 @@ async function handleCheckOut() {
       return;
     }
 
-    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
@@ -641,7 +690,6 @@ async function handleCheckOut() {
       return;
     }
 
-    // Submit check-out with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting check-out...', 'info');
     const result = await checkOut(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
@@ -652,7 +700,7 @@ async function handleCheckOut() {
       statusLabel: loc.statusLabel
     });
 
-    if (result.success) {
+    if (result && result.success) {
       clearStudentLocationErrorBanner();
       showToast('Check-out recorded successfully! Have a great evening!', 'success');
       if (result.data) {
@@ -669,20 +717,30 @@ async function handleCheckOut() {
         const outBtn = document.getElementById('checkOutBtn');
         if (inBtn) inBtn.style.display = 'none';
         if (outBtn) outBtn.style.display = 'none';
+        cardUpdated = true;
       }
-      refreshTodayStatus(session.userId).catch(() => {});
+      refreshTodayStatus(session.userId, { force: true }).catch(() => {});
       loadDashboardStats(session.userId).catch(() => {});
     } else {
-      const failMsg = result.message || 'Check-out failed. Please try again.';
-      showStudentLocationErrorWithRetry(failMsg, 'checkOut');
+      const failMsg = (result && result.message) || 'Check-out failed. Please try again.';
       showToast(failMsg, 'error');
+      if (isStudentAttendanceStateMismatch(failMsg)) {
+        const synced = await refreshTodayStatus(session.userId, { force: true });
+        if (synced !== null || failMsg.toLowerCase().includes('no check-in record')) {
+          cardUpdated = true;
+        } else {
+          showStudentLocationErrorWithRetry(failMsg, 'checkOut');
+        }
+      } else {
+        showStudentLocationErrorWithRetry(failMsg, 'checkOut');
+      }
     }
   } catch (err) {
     console.error(err);
     showStudentLocationErrorWithRetry(err.message || 'An error occurred during check-out.', 'checkOut');
     showToast('An error occurred during check-out: ' + err.message, 'error');
   } finally {
-    if (btn) {
+    if (btn && !cardUpdated) {
       btn.disabled = false;
       btn.innerHTML = originalBtnHtml;
     }

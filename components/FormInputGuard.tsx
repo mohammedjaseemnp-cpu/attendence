@@ -28,6 +28,7 @@ const EXEMPT_ELEMENT_IDS = new Set([
   'codeGsTextarea',
   'gmapsApiKeyInput',
   'googleMapsApiKeyInput',
+  'settingGoogleMapsKey',
 ]);
 
 export const PASSWORD_DISALLOWED_GLOBAL_RE = /[-,"']/g;

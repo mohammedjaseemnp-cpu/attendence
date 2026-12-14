@@ -356,7 +356,7 @@ export function validateApiActionPayload(
     }
 
     case 'changePassword': {
-      const newPw = String(f.newPassword || '');
+      const newPw = String(f.newPassword ?? f.newPass ?? '');
       if (newPw.length < 6 || newPw.length > 128) {
         return { valid: false, message: 'New password must be between 6 and 128 characters.' };
       }
@@ -408,14 +408,14 @@ export function validateApiActionPayload(
     }
 
     case 'updateLeave': {
-      if (!String(f.leaveId || '').trim()) {
+      if (!String(f.leaveId || f.requestId || '').trim()) {
         return { valid: false, message: 'Leave ID is required.' };
       }
       const status = String(f.status || '').trim().toLowerCase();
       if (!VALID_LEAVE_STATUSES.has(status)) {
         return { valid: false, message: 'Leave status must be Approved, Rejected, or Pending.' };
       }
-      const notesErr = checkText(f.adminNotes ?? f.adminReply, 1000, 'Admin notes');
+      const notesErr = checkText(f.adminNotes ?? f.adminReply ?? f.notes, 1000, 'Admin notes');
       if (notesErr) return notesErr;
       return { valid: true };
     }
@@ -689,6 +689,24 @@ export function validateApiActionPayload(
     }
 
     case 'saveCalendarBatch': {
+      if (Array.isArray(f.events) && f.events.length > 0 && !f.startDate) {
+        for (const ev of f.events) {
+          if (!ev || typeof ev !== 'object') {
+            return { valid: false, message: 'Invalid calendar event item.' };
+          }
+          const evObj = ev as Record<string, unknown>;
+          if (!isValidIsoDate(String(evObj.date || '').trim())) {
+            return { valid: false, message: 'Valid calendar date (YYYY-MM-DD) is required.' };
+          }
+          if (evObj.type !== undefined && !VALID_CALENDAR_TYPES.has(String(evObj.type).trim().toLowerCase())) {
+            return { valid: false, message: 'Invalid calendar event type.' };
+          }
+          const evErr =
+            checkText(evObj.title, 120, 'Event title') || checkText(evObj.notes, 500, 'Event notes');
+          if (evErr) return evErr;
+        }
+        return { valid: true };
+      }
       if (
         !isValidIsoDate(String(f.startDate || '').trim()) ||
         (f.endDate && !isValidIsoDate(String(f.endDate).trim()))

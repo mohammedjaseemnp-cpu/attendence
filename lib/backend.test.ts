@@ -451,4 +451,232 @@ test('Role Deletion: deletes editable roles, reassigns members to trainee, filte
   assert.equal(apiMod.getDeletedRoleIds().includes('instructor'), false);
 });
 
+test('Code.gs handleGetTodayAttendance returns valid non-circular JSON and prefers open session', () => {
+  const gsCode = fs.readFileSync('./google-apps-script/Code.gs', 'utf-8');
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const attendanceRows = [
+    ['recordId', 'empId', 'date', 'checkInTime', 'checkOutTime', 'totalHours', 'status'],
+    ['ATT001', 'EMP001', todayStr, '09:00:00', '', '', 'Present'],
+    ['ATT002', 'EMP001', todayStr, '13:00:00', '14:00:00', '1.00', 'Present'],
+  ];
+
+  const makeSheet = (rows: any[][]) => ({
+    getDataRange: () => ({ getValues: () => rows }),
+    getLastRow: () => rows.length,
+    getLastColumn: () => rows[0].length,
+  });
+
+  const sandbox: Record<string, any> = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    RegExp,
+    parseFloat,
+    parseInt,
+    isNaN,
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: () => null,
+        setProperty: () => {},
+      }),
+    },
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (txt: string) => ({
+        _text: txt,
+        setMimeType() { return this; },
+        getContent() { return this._text; },
+      }),
+    },
+    SpreadsheetApp: {
+      openById: () => ({
+        getSheetByName: (name: string) => {
+          if (name === 'Attendance') return makeSheet(attendanceRows);
+          if (name === 'Employees') {
+            return makeSheet([
+              ['id', 'name', 'email', 'role', 'status', 'allowMultipleLogin'],
+              ['EMP001', 'Super Admin', 'admin@techythrone.com', 'superadmin', 'active', true],
+            ]);
+          }
+          return makeSheet([['key', 'value']]);
+        },
+      }),
+      getActiveSpreadsheet: () => ({
+        getSheetByName: (name: string) => {
+          if (name === 'Attendance') return makeSheet(attendanceRows);
+          if (name === 'Employees') {
+            return makeSheet([
+              ['id', 'name', 'email', 'role', 'status', 'allowMultipleLogin'],
+              ['EMP001', 'Super Admin', 'admin@techythrone.com', 'superadmin', 'active', true],
+            ]);
+          }
+          return makeSheet([['key', 'value']]);
+        },
+      }),
+    },
+  };
+
+  vm.runInNewContext(gsCode, sandbox);
+  const res = sandbox.handleGetTodayAttendance({
+    empId: 'EMP001',
+    _auth: { userId: 'EMP001', role: 'superadmin' },
+  });
+  const parsed = JSON.parse(res.getContent());
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.recordId, 'ATT001'); // prefers open session without checkOutTime
+  assert.equal(parsed.data.checkOutTime, '');
+  assert.equal(parsed.data.sessionCount, 2);
+  assert.equal(parsed.data.checkOutCount, 1);
+  assert.equal(Array.isArray(parsed.data.todaySessions), true);
+  assert.equal(parsed.data.todaySessions.length, 2);
+  assert.equal(parsed.data.todaySessions[0].todaySessions, undefined);
+});
+
+test('api.js getTodayAttendance recovers open session via getAttendance when remote getTodayAttendance fails (502) and checkIn does not double-submit on rejection', async () => {
+  const code = fs.readFileSync('./public/js/api.js', 'utf-8');
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: (k: string, v: string) => { store[k] = String(v); },
+    removeItem: (k: string) => { delete store[k]; },
+  };
+
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const liveToken = Buffer.from('EMP001|superadmin|1900000000::fakesig').toString('base64');
+  mockStorage.setItem('userToken', liveToken);
+  mockStorage.setItem('userId', 'EMP001');
+  mockStorage.setItem('userRole', 'superadmin');
+
+  const fetchCalls: string[] = [];
+  const mockFetch = async (url: string, opts: any = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : {};
+    const tag = `${url}:${body.action || 'route'}`;
+    fetchCalls.push(tag);
+
+    if (url === '/api/attendance/check-in') {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          success: false,
+          statusCode: 200,
+          message: 'You have an active session open today. Please check out before checking in again.',
+          data: {
+            recordId: 'ATT100',
+            empId: 'EMP001',
+            date: todayStr,
+            checkInTime: '09:15:00',
+            checkOutTime: '',
+            status: 'Present',
+          },
+          remoteResult: {
+            success: false,
+            message: 'You have an active session open today. Please check out before checking in again.',
+            data: {
+              recordId: 'ATT100',
+              empId: 'EMP001',
+              date: todayStr,
+              checkInTime: '09:15:00',
+              checkOutTime: '',
+              status: 'Present',
+            },
+          },
+        }),
+      };
+    }
+
+    if (body.action === 'getTodayAttendance') {
+      // Simulate older Apps Script circular JSON crash -> 502
+      return {
+        ok: false,
+        status: 502,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ success: false, message: 'TypeError: Converting circular structure to JSON' }),
+      };
+    }
+
+    if (body.action === 'getAttendance') {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          success: true,
+          data: [
+            {
+              recordId: 'ATT100',
+              empId: 'EMP001',
+              date: todayStr,
+              checkInTime: '09:15:00',
+              checkOutTime: '',
+              checkInAddress: 'Tech Park Office',
+              status: 'Present',
+            },
+          ],
+        }),
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, data: null }),
+    };
+  };
+
+  const sandbox: Record<string, any> = {
+    localStorage: mockStorage,
+    sessionStorage: mockStorage,
+    fetch: mockFetch,
+    window: { location: { origin: 'https://attendance.techythrone.com', hostname: 'attendance.techythrone.com', pathname: '/admin/dashboard' } },
+    document: { querySelector: () => null },
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Promise,
+    Set,
+    Map,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(code, sandbox);
+
+  // 1) getTodayAttendance must recover the open session via getAttendance when remote getTodayAttendance returns 502
+  const recovered = await sandbox.getTodayAttendance('EMP001');
+  assert.equal(recovered.success, true);
+  assert.equal(recovered.recoveredFromHistory, true);
+  assert.equal(recovered.data.recordId, 'ATT100');
+  assert.equal(recovered.data.checkInTime, '09:15:00');
+  assert.equal(recovered.data.checkOutTime, '');
+
+  // 2) checkIn rejection from /api/attendance/check-in must return cleanly WITHOUT double-calling /api
+  fetchCalls.length = 0;
+  const dupRes = await sandbox.checkIn('EMP001', '', 11.2588, 75.7804, 'Tech Park Office', {
+    accuracy: 20,
+    timestamp: Date.now(),
+  });
+  assert.equal(dupRes.success, false);
+  assert.equal(dupRes.message, 'You have an active session open today. Please check out before checking in again.');
+  assert.equal(fetchCalls.filter((c) => c.includes('/api/attendance/check-in')).length, 1);
+  assert.equal(fetchCalls.filter((c) => c.endsWith(':checkIn')).length, 0);
+});
+
+
 

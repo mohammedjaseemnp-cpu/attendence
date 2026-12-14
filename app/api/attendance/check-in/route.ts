@@ -200,6 +200,9 @@ export async function POST(req: Request) {
             statusCode: httpStatus,
             errorCode: remoteResult.errorCode,
             message: remoteResult.message || 'Check-in rejected by server.',
+            data: remoteResult.data ?? null,
+            remoteResult,
+            locationVerification: locationRecord,
           },
           { status: httpStatus, headers: { 'Cache-Control': 'no-store' } }
         );

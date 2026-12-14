@@ -583,7 +583,33 @@ async function initStaffAttendanceWidget(session) {
 /**
  * Refresh current staff member's check-in status from backend
  */
-async function refreshStaffAttendanceStatus(userId) {
+function isAttendanceStateMismatchMessage(msg) {
+  const m = String(msg || '').toLowerCase();
+  return (
+    m.includes('active session') ||
+    m.includes('currently checked in') ||
+    m.includes('already checked in') ||
+    m.includes('already checked out') ||
+    m.includes('no check-in record')
+  );
+}
+
+function isAttendanceLocationErrorMessage(msg) {
+  const m = String(msg || '').toLowerCase();
+  return (
+    m.includes('location') ||
+    m.includes('gps') ||
+    m.includes('geofence') ||
+    m.includes('permission') ||
+    m.includes('timeout') ||
+    m.includes('timed out') ||
+    m.includes('coordinates') ||
+    m.includes('accuracy') ||
+    m.includes('radius')
+  );
+}
+
+function renderStaffAttendanceCard(att, userId) {
   const statusBadge = document.getElementById('staffStatusBadge');
   const checkInTimeEl = document.getElementById('staffCheckInTimeDisplay');
   const checkOutTimeEl = document.getElementById('staffCheckOutTimeDisplay');
@@ -592,175 +618,188 @@ async function refreshStaffAttendanceStatus(userId) {
   const workHoursEl = document.getElementById('staffWorkHoursDisplay');
   const checkInBtn = document.getElementById('staffCheckInBtn');
   const checkOutBtn = document.getElementById('staffCheckOutBtn');
-  const msgEl = document.getElementById('staffAttendanceMsg');
+  const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
 
-  try {
-    const res = await getTodayAttendance(userId);
-    const att = (res && res.success && res.data) ? res.data : null;
+  if (!att || !att.checkInTime) {
+    if (window.__staffWorkTimer) {
+      clearInterval(window.__staffWorkTimer);
+      window.__staffWorkTimer = null;
+    }
+    if (statusBadge) {
+      statusBadge.style.background = '#FEE2E2';
+      statusBadge.style.color = '#DC2626';
+      statusBadge.textContent = 'Not Checked In';
+    }
+    if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
+    if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
+    if (checkInLocEl) checkInLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked in yet</span>`;
+    if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked out yet</span>`;
+    if (workHoursEl) workHoursEl.textContent = '--';
+    if (checkInBtn) {
+      checkInBtn.style.display = 'inline-flex';
+      checkInBtn.disabled = false;
+      checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
+    }
+    if (checkOutBtn) checkOutBtn.style.display = 'none';
+    if (msgEl) msgEl.textContent = 'Please check in when your work begins.';
+  } else if (att.checkInTime && !att.checkOutTime) {
+    const isLate = (att.status || '').toLowerCase() === 'late';
+    const inCnt = att.checkInCount || att.sessionCount || 1;
+    const outCnt = att.checkOutCount !== undefined ? att.checkOutCount : Math.max(0, inCnt - 1);
+    const sessionSuffix = inCnt > 1 ? ` · Session #${inCnt} (${inCnt} In / ${outCnt} Out)` : '';
+    if (statusBadge) {
+      statusBadge.style.background = isLate ? '#FEF3C7' : '#D1FAE5';
+      statusBadge.style.color = isLate ? '#D97706' : '#059669';
+      statusBadge.textContent = (isLate ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
+    }
+    if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
+    if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
+    if (checkInLocEl) {
+      const metaObj = {
+        accuracy: att.checkInAccuracy,
+        classification: att.checkInClassification,
+        lat: att.checkInLat,
+        lng: att.checkInLng,
+        timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
+        errorMessage: att.checkInErrorMessage
+      };
+      const addr = (typeof sanitizeLegacyLocationAddress === 'function')
+        ? sanitizeLegacyLocationAddress(att.checkInAddress, metaObj)
+        : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
+      const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+        ? formatPhase5StatusBadgeHtml(metaObj)
+        : '';
+      checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${badgeHtml}</div>`;
+    }
+    if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Pending check-out</span>`;
 
-    if (!att || !att.checkInTime) {
-      // Not checked in yet
-      if (window.__staffWorkTimer) {
-        clearInterval(window.__staffWorkTimer);
-        window.__staffWorkTimer = null;
-      }
-      if (statusBadge) {
-        statusBadge.style.background = '#FEE2E2';
-        statusBadge.style.color = '#DC2626';
-        statusBadge.textContent = 'Not Checked In';
-      }
-      if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
-      if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
-      if (checkInLocEl) checkInLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked in yet</span>`;
-      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Not checked out yet</span>`;
-      if (workHoursEl) workHoursEl.textContent = '--';
+    if (workHoursEl) {
+      workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, null, null);
+    }
+    if (window.__staffWorkTimer) clearInterval(window.__staffWorkTimer);
+    window.__staffWorkTimer = setInterval(() => {
+      const el = document.getElementById('staffWorkHoursDisplay');
+      if (el) el.textContent = computeWorkingHoursDisplay(att.checkInTime, null, null);
+    }, 30000);
+
+    if (checkInBtn) checkInBtn.style.display = 'none';
+    if (checkOutBtn) {
+      checkOutBtn.style.display = 'inline-flex';
+      checkOutBtn.disabled = false;
+      checkOutBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out (Selfie &amp; GPS)`;
+    }
+    if (msgEl) msgEl.textContent = inCnt > 1
+      ? `Active Session #${inCnt} today (${inCnt} Check-Ins · ${outCnt} Check-Outs). Click Check Out when leaving.`
+      : 'Checked in successfully. Click Check Out when leaving.';
+  } else {
+    if (window.__staffWorkTimer) {
+      clearInterval(window.__staffWorkTimer);
+      window.__staffWorkTimer = null;
+    }
+    const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
+    const sessionNum = att.checkInCount || att.sessionCount || 1;
+    const outNum = att.checkOutCount !== undefined ? att.checkOutCount : sessionNum;
+    if (statusBadge) {
+      statusBadge.style.background = '#ECFDF5';
+      statusBadge.style.color = '#047857';
+      statusBadge.textContent = multiAllowed
+        ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
+        : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
+    }
+    if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
+    if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
+    if (checkInLocEl) {
+      const inMetaObj = {
+        accuracy: att.checkInAccuracy,
+        classification: att.checkInClassification,
+        lat: att.checkInLat,
+        lng: att.checkInLng,
+        timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
+        errorMessage: att.checkInErrorMessage
+      };
+      const addr = (typeof sanitizeLegacyLocationAddress === 'function')
+        ? sanitizeLegacyLocationAddress(att.checkInAddress, inMetaObj)
+        : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
+      const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+        ? formatPhase5StatusBadgeHtml(inMetaObj)
+        : '';
+      checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${inBadgeHtml}</div>`;
+    }
+    if (checkOutLocEl) {
+      const outMetaObj = {
+        accuracy: att.checkOutAccuracy,
+        classification: att.checkOutClassification,
+        lat: att.checkOutLat,
+        lng: att.checkOutLng,
+        timestamp: att.checkOutTimestamp || att.checkOutGpsTimestamp,
+        errorMessage: att.checkOutErrorMessage
+      };
+      const outAddr = (typeof sanitizeLegacyLocationAddress === 'function')
+        ? sanitizeLegacyLocationAddress(att.checkOutAddress, outMetaObj)
+        : (att.checkOutAddress || (att.checkOutLat && att.checkOutLng ? `${Number(att.checkOutLat).toFixed(5)}, ${Number(att.checkOutLng).toFixed(5)}` : 'Location recorded'));
+      const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
+        ? formatPhase5StatusBadgeHtml(outMetaObj)
+        : '';
+      checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(outAddr, 35))}</span>${outBadgeHtml}</div>`;
+    }
+    if (workHoursEl) {
+      workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, att.checkOutTime, att.totalHours);
+    }
+    if (multiAllowed) {
       if (checkInBtn) {
         checkInBtn.style.display = 'inline-flex';
         checkInBtn.disabled = false;
-        checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
+        checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Again (New Session)`;
       }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
-      if (msgEl) msgEl.textContent = 'Please check in when your work begins.';
-    } else if (att.checkInTime && !att.checkOutTime) {
-      // Checked in, not checked out yet
-      const isLate = (att.status || '').toLowerCase() === 'late';
-      const inCnt = att.checkInCount || att.sessionCount || 1;
-      const outCnt = att.checkOutCount !== undefined ? att.checkOutCount : Math.max(0, inCnt - 1);
-      const sessionSuffix = inCnt > 1 ? ` · Session #${inCnt} (${inCnt} In / ${outCnt} Out)` : '';
-      if (statusBadge) {
-        statusBadge.style.background = isLate ? '#FEF3C7' : '#D1FAE5';
-        statusBadge.style.color = isLate ? '#D97706' : '#059669';
-        statusBadge.textContent = (isLate ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
+      if (msgEl) {
+        msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>`;
       }
-      if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
-      if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
-      if (checkInLocEl) {
-        const metaObj = {
-          accuracy: att.checkInAccuracy,
-          classification: att.checkInClassification,
-          lat: att.checkInLat,
-          lng: att.checkInLng,
-          timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
-          errorMessage: att.checkInErrorMessage
-        };
-        const addr = (typeof sanitizeLegacyLocationAddress === 'function')
-          ? sanitizeLegacyLocationAddress(att.checkInAddress, metaObj)
-          : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
-        const badgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
-          ? formatPhase5StatusBadgeHtml(metaObj)
-          : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${badgeHtml}</div>`;
-      }
-      if (checkOutLocEl) checkOutLocEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:#9CA3AF;">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} Pending check-out</span>`;
-      
-      // Calculate and display accurate live working hours
-      if (workHoursEl) {
-        workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, null, null);
-      }
-      if (window.__staffWorkTimer) clearInterval(window.__staffWorkTimer);
-      window.__staffWorkTimer = setInterval(() => {
-        const el = document.getElementById('staffWorkHoursDisplay');
-        if (el) el.textContent = computeWorkingHoursDisplay(att.checkInTime, null, null);
-      }, 30000);
-
-      if (checkInBtn) checkInBtn.style.display = 'none';
-      if (checkOutBtn) {
-        checkOutBtn.style.display = 'inline-flex';
-        checkOutBtn.disabled = false;
-      }
-      if (msgEl) msgEl.textContent = inCnt > 1
-        ? `Active Session #${inCnt} today (${inCnt} Check-Ins · ${outCnt} Check-Outs). Click Check Out when leaving.`
-        : 'Checked in successfully. Click Check Out when leaving.';
     } else {
-      // Checked out (completed)
-      if (window.__staffWorkTimer) {
-        clearInterval(window.__staffWorkTimer);
-        window.__staffWorkTimer = null;
-      }
-      const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
-      const sessionNum = att.checkInCount || att.sessionCount || 1;
-      const outNum = att.checkOutCount !== undefined ? att.checkOutCount : sessionNum;
-      if (statusBadge) {
-        statusBadge.style.background = '#ECFDF5';
-        statusBadge.style.color = '#047857';
-        statusBadge.textContent = multiAllowed
-          ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
-          : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
-      }
-      if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
-      if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
-      if (checkInLocEl) {
-        const inMetaObj = {
-          accuracy: att.checkInAccuracy,
-          classification: att.checkInClassification,
-          lat: att.checkInLat,
-          lng: att.checkInLng,
-          timestamp: att.checkInTimestamp || att.checkInGpsTimestamp,
-          errorMessage: att.checkInErrorMessage
-        };
-        const addr = (typeof sanitizeLegacyLocationAddress === 'function')
-          ? sanitizeLegacyLocationAddress(att.checkInAddress, inMetaObj)
-          : (att.checkInAddress || (att.checkInLat && att.checkInLng ? `${Number(att.checkInLat).toFixed(5)}, ${Number(att.checkInLng).toFixed(5)}` : 'Location recorded'));
-        const inBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
-          ? formatPhase5StatusBadgeHtml(inMetaObj)
-          : '';
-        checkInLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(addr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(addr, 35))}</span>${inBadgeHtml}</div>`;
-      }
-      if (checkOutLocEl) {
-        const outMetaObj = {
-          accuracy: att.checkOutAccuracy,
-          classification: att.checkOutClassification,
-          lat: att.checkOutLat,
-          lng: att.checkOutLng,
-          timestamp: att.checkOutTimestamp || att.checkOutGpsTimestamp,
-          errorMessage: att.checkOutErrorMessage
-        };
-        const outAddr = (typeof sanitizeLegacyLocationAddress === 'function')
-          ? sanitizeLegacyLocationAddress(att.checkOutAddress, outMetaObj)
-          : (att.checkOutAddress || (att.checkOutLat && att.checkOutLng ? `${Number(att.checkOutLat).toFixed(5)}, ${Number(att.checkOutLng).toFixed(5)}` : 'Location recorded'));
-        const outBadgeHtml = (typeof formatPhase5StatusBadgeHtml === 'function')
-          ? formatPhase5StatusBadgeHtml(outMetaObj)
-          : '';
-        checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(truncateText(outAddr, 35))}</span>${outBadgeHtml}</div>`;
-      }
-      // Accurate completed working hours
-      if (workHoursEl) {
-        workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, att.checkOutTime, att.totalHours);
-      }
-      if (multiAllowed) {
-        if (checkInBtn) {
-          checkInBtn.style.display = 'inline-flex';
-          checkInBtn.disabled = false;
-          checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Again (New Session)`;
-        }
-        if (checkOutBtn) checkOutBtn.style.display = 'none';
-        if (msgEl) {
-          msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>`;
-        }
-      } else {
-        if (checkInBtn) checkInBtn.style.display = 'none';
-        if (checkOutBtn) checkOutBtn.style.display = 'none';
-        if (msgEl) msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} You have completed your attendance for today. Great job!</span>`;
-      }
+      if (checkInBtn) checkInBtn.style.display = 'none';
+      if (checkOutBtn) checkOutBtn.style.display = 'none';
+      if (msgEl) msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} You have completed your attendance for today. Great job!</span>`;
     }
+  }
+}
+
+async function refreshStaffAttendanceStatus(userId, options = {}) {
+  try {
+    const res = await getTodayAttendance(userId, options);
+    const att = (res && res.success && res.data) ? res.data : null;
+    renderStaffAttendanceCard(att, userId);
+    return att;
   } catch (err) {
     console.error('Error refreshing staff attendance:', err);
+    return null;
   }
 }
 
 /**
- * Render a clear location error banner with Retry action on the staff attendance card
+ * Render an error banner on the staff attendance card with an appropriate action button
  */
 function showStaffLocationErrorWithRetry(errorMessage, retryActionName) {
   const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
   if (!msgEl) return;
-  const safeMsg = escapeHtml(errorMessage || 'Unable to fetch your current location from the browser Geolocation API.');
-  const retryHandler = retryActionName === 'checkOut' ? 'handleStaffCheckOut()' : 'handleStaffCheckIn()';
+  const rawMsg = errorMessage || 'Unable to fetch your current location from the browser Geolocation API.';
+  const safeMsg = escapeHtml(rawMsg);
+  const isStateErr = isAttendanceStateMismatchMessage(rawMsg);
+  const isLocErr = !isStateErr && isAttendanceLocationErrorMessage(rawMsg);
+
+  let btnLabel = 'Try Again';
+  let clickHandler = retryActionName === 'checkOut' ? 'handleStaffCheckOut()' : 'handleStaffCheckIn()';
+  if (isStateErr) {
+    btnLabel = 'Refresh Status';
+    clickHandler = 'refreshStaffAttendanceStatus((getSession() || {}).userId, { force: true })';
+  } else if (isLocErr) {
+    btnLabel = 'Retry Location';
+  }
+
   msgEl.innerHTML = `
     <div style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:10px 14px;border-radius:8px;margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;">
       <span class="ui-icon-inline" style="font-size:0.84rem;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('alert-triangle', 15) : ''} ${safeMsg}</span>
-      <button type="button" class="btn btn-sm btn-primary" onclick="${retryHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
-        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} Retry Location
+      <button type="button" class="btn btn-sm btn-primary" onclick="${clickHandler}" style="padding:5px 12px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;">
+        ${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 13) : ''} ${btnLabel}
       </button>
     </div>
   `;
@@ -779,6 +818,7 @@ async function handleStaffCheckIn() {
   const btn = document.getElementById('staffCheckInBtn');
   const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Now`;
+  let cardUpdated = false;
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
@@ -791,7 +831,6 @@ async function handleStaffCheckIn() {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
 
     let modalProgressCb = null;
-    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -801,7 +840,6 @@ async function handleStaffCheckIn() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves
     showToast('Fetching location...', 'info');
     if (typeof openCameraModal !== 'function') {
       throw new Error('Camera module is not loaded');
@@ -829,7 +867,6 @@ async function handleStaffCheckIn() {
       return;
     }
 
-    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
@@ -846,7 +883,6 @@ async function handleStaffCheckIn() {
       return;
     }
 
-    // Submit attendance with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting attendance...', 'info');
     const result = await checkIn(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
@@ -860,7 +896,11 @@ async function handleStaffCheckIn() {
     if (result && result.success) {
       const statusText = (result.data && result.data.status) ? result.data.status : 'Present';
       showToast('Check-in recorded successfully! Status: ' + statusText, 'success');
-      refreshStaffAttendanceStatus(session.userId).catch(() => {});
+      if (result.data && result.data.checkInTime) {
+        renderStaffAttendanceCard(result.data, session.userId);
+        cardUpdated = true;
+      }
+      refreshStaffAttendanceStatus(session.userId, { force: true }).catch(() => {});
       reloadDashboardLiveStats().catch(() => {});
       const historySec = document.getElementById('staffHistorySection');
       if (historySec && historySec.style.display !== 'none') {
@@ -868,15 +908,28 @@ async function handleStaffCheckIn() {
       }
     } else {
       const failMsg = (result && result.message) || 'Check-in failed. Please try again.';
-      showStaffLocationErrorWithRetry(failMsg, 'checkIn');
       showToast(failMsg, 'error');
+      if (isAttendanceStateMismatchMessage(failMsg)) {
+        if (result && result.data && result.data.checkInTime) {
+          renderStaffAttendanceCard(result.data, session.userId);
+          cardUpdated = true;
+        }
+        const synced = await refreshStaffAttendanceStatus(session.userId, { force: true });
+        if (synced && synced.checkInTime) {
+          cardUpdated = true;
+        } else {
+          showStaffLocationErrorWithRetry(failMsg, 'checkIn');
+        }
+      } else {
+        showStaffLocationErrorWithRetry(failMsg, 'checkIn');
+      }
     }
   } catch (err) {
     console.error('Check-in error:', err);
     showStaffLocationErrorWithRetry(err.message || 'An error occurred during check-in.', 'checkIn');
     showToast('An error occurred during check-in: ' + err.message, 'error');
   } finally {
-    if (btn) {
+    if (btn && !cardUpdated) {
       btn.disabled = false;
       btn.innerHTML = originalBtnHtml;
     }
@@ -894,8 +947,9 @@ async function handleStaffCheckOut() {
   }
 
   const btn = document.getElementById('staffCheckOutBtn');
-  const msgEl = document.getElementById('staffAttendanceMessage');
+  const msgEl = document.getElementById('staffAttendanceMsg') || document.getElementById('staffAttendanceMessage');
   const originalBtnHtml = btn ? btn.innerHTML : `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out Now`;
+  let cardUpdated = false;
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('loader', 16) : ''} Fetching location...`;
@@ -908,7 +962,6 @@ async function handleStaffCheckOut() {
     let activePolicy = (typeof getLocationPolicy === 'function') ? getLocationPolicy() : {};
 
     let modalProgressCb = null;
-    // Immediately request fresh location via navigator.geolocation.getCurrentPosition()
     const startFreshGeo = () => (typeof getCurrentLocation === 'function')
       ? getCurrentLocation({
           forceFresh: true,
@@ -918,7 +971,6 @@ async function handleStaffCheckOut() {
 
     const locPromise = startFreshGeo();
 
-    // Open Camera Modal while fresh browser geolocation resolves
     showToast('Fetching location...', 'info');
     if (typeof openCameraModal !== 'function') {
       throw new Error('Camera module is not loaded');
@@ -946,7 +998,6 @@ async function handleStaffCheckOut() {
       return;
     }
 
-    // Await fresh Browser Geolocation result
     let loc = selectedLoc;
     if (!loc) {
       try {
@@ -963,7 +1014,6 @@ async function handleStaffCheckOut() {
       return;
     }
 
-    // Submit check-out with Latitude, Longitude, Accuracy in meters, and Location timestamp
     showToast('Submitting check-out...', 'info');
     const result = await checkOut(session.userId, photoBase64, loc.lat, loc.lng, loc.address, {
       accuracy: loc.accuracy,
@@ -977,7 +1027,11 @@ async function handleStaffCheckOut() {
     if (result && result.success) {
       const hoursText = (result.data && result.data.totalHours) ? ` (${result.data.totalHours} hrs)` : '';
       showToast('Check-out recorded successfully!' + hoursText, 'success');
-      refreshStaffAttendanceStatus(session.userId).catch(() => {});
+      if (result.data && result.data.checkOutTime) {
+        renderStaffAttendanceCard(result.data, session.userId);
+        cardUpdated = true;
+      }
+      refreshStaffAttendanceStatus(session.userId, { force: true }).catch(() => {});
       reloadDashboardLiveStats().catch(() => {});
       const historySec = document.getElementById('staffHistorySection');
       if (historySec && historySec.style.display !== 'none') {
@@ -985,15 +1039,28 @@ async function handleStaffCheckOut() {
       }
     } else {
       const failMsg = (result && result.message) || 'Check-out failed. Please try again.';
-      showStaffLocationErrorWithRetry(failMsg, 'checkOut');
       showToast(failMsg, 'error');
+      if (isAttendanceStateMismatchMessage(failMsg)) {
+        if (result && result.data && result.data.checkInTime) {
+          renderStaffAttendanceCard(result.data, session.userId);
+          cardUpdated = true;
+        }
+        const synced = await refreshStaffAttendanceStatus(session.userId, { force: true });
+        if (synced !== null || failMsg.toLowerCase().includes('no check-in record')) {
+          cardUpdated = true;
+        } else {
+          showStaffLocationErrorWithRetry(failMsg, 'checkOut');
+        }
+      } else {
+        showStaffLocationErrorWithRetry(failMsg, 'checkOut');
+      }
     }
   } catch (err) {
     console.error('Check-out error:', err);
     showStaffLocationErrorWithRetry(err.message || 'An error occurred during check-out.', 'checkOut');
     showToast('An error occurred during check-out: ' + err.message, 'error');
   } finally {
-    if (btn) {
+    if (btn && !cardUpdated) {
       btn.disabled = false;
       btn.innerHTML = originalBtnHtml;
     }
@@ -2907,32 +2974,37 @@ async function initSettingsPage() {
         const res = await getSettings();
         if (res.success && res.data) {
           const s = res.data;
-          if (s.companyName) document.getElementById('settingCompanyName').value = s.companyName;
-          if (s.officeStartTime) document.getElementById('settingOfficeStart').value = s.officeStartTime;
-          if (s.officeEndTime) document.getElementById('settingOfficeEnd').value = s.officeEndTime;
-          if (s.lateThreshold !== undefined) document.getElementById('settingLateThreshold').value = s.lateThreshold;
+          const setElVal = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.value = val;
+          };
+          if (s.companyName) setElVal('settingCompanyName', s.companyName);
+          if (s.officeStartTime) setElVal('settingOfficeStart', s.officeStartTime);
+          if (s.officeEndTime) setElVal('settingOfficeEnd', s.officeEndTime);
+          if (s.lateThreshold !== undefined) setElVal('settingLateThreshold', s.lateThreshold);
 
-          if (s.remoteStartTime) document.getElementById('settingRemoteStart').value = s.remoteStartTime;
-          if (s.remoteEndTime) document.getElementById('settingRemoteEnd').value = s.remoteEndTime;
-          if (s.remoteLateThreshold !== undefined) document.getElementById('settingRemoteLateThreshold').value = s.remoteLateThreshold;
+          if (s.remoteStartTime) setElVal('settingRemoteStart', s.remoteStartTime);
+          if (s.remoteEndTime) setElVal('settingRemoteEnd', s.remoteEndTime);
+          if (s.remoteLateThreshold !== undefined) setElVal('settingRemoteLateThreshold', s.remoteLateThreshold);
 
-          if (s.hybridStartTime) document.getElementById('settingHybridStart').value = s.hybridStartTime;
-          if (s.hybridEndTime) document.getElementById('settingHybridEnd').value = s.hybridEndTime;
-          if (s.hybridLateThreshold !== undefined) document.getElementById('settingHybridLateThreshold').value = s.hybridLateThreshold;
+          if (s.hybridStartTime) setElVal('settingHybridStart', s.hybridStartTime);
+          if (s.hybridEndTime) setElVal('settingHybridEnd', s.hybridEndTime);
+          if (s.hybridLateThreshold !== undefined) setElVal('settingHybridLateThreshold', s.hybridLateThreshold);
 
-          if (s.internStartTime) document.getElementById('settingInternStart').value = s.internStartTime;
-          if (s.internEndTime) document.getElementById('settingInternEnd').value = s.internEndTime;
-          if (s.internLateThreshold !== undefined) document.getElementById('settingInternLateThreshold').value = s.internLateThreshold;
+          if (s.internStartTime) setElVal('settingInternStart', s.internStartTime);
+          if (s.internEndTime) setElVal('settingInternEnd', s.internEndTime);
+          if (s.internLateThreshold !== undefined) setElVal('settingInternLateThreshold', s.internLateThreshold);
 
-          if (s.officeLat !== undefined && document.getElementById('settingOfficeLat')) document.getElementById('settingOfficeLat').value = s.officeLat;
-          if (s.officeLng !== undefined && document.getElementById('settingOfficeLng')) document.getElementById('settingOfficeLng').value = s.officeLng;
-          if (s.officeRadiusMeters !== undefined && document.getElementById('settingOfficeRadius')) document.getElementById('settingOfficeRadius').value = s.officeRadiusMeters;
-          if (s.gpsGoodMeters !== undefined && document.getElementById('settingGpsGood')) document.getElementById('settingGpsGood').value = s.gpsGoodMeters;
-          if (s.gpsAcceptableMeters !== undefined && document.getElementById('settingGpsAcceptable')) document.getElementById('settingGpsAcceptable').value = s.gpsAcceptableMeters;
-          if (s.gpsMaxWaitSec !== undefined && document.getElementById('settingGpsMaxWait')) document.getElementById('settingGpsMaxWait').value = s.gpsMaxWaitSec;
-          if (s.maxJumpSpeedKmh !== undefined && document.getElementById('settingMaxJumpSpeed')) document.getElementById('settingMaxJumpSpeed').value = s.maxJumpSpeedKmh;
-          if (document.getElementById('settingAllowUnverifiedGps')) {
-            document.getElementById('settingAllowUnverifiedGps').checked = s.allowUnverifiedGps === undefined || s.allowUnverifiedGps === ''
+          if (s.officeLat !== undefined) setElVal('settingOfficeLat', s.officeLat);
+          if (s.officeLng !== undefined) setElVal('settingOfficeLng', s.officeLng);
+          if (s.officeRadiusMeters !== undefined) setElVal('settingOfficeRadius', s.officeRadiusMeters);
+          if (s.gpsGoodMeters !== undefined) setElVal('settingGpsGood', s.gpsGoodMeters);
+          if (s.gpsAcceptableMeters !== undefined) setElVal('settingGpsAcceptable', s.gpsAcceptableMeters);
+          if (s.gpsMaxWaitSec !== undefined) setElVal('settingGpsMaxWait', s.gpsMaxWaitSec);
+          if (s.maxJumpSpeedKmh !== undefined) setElVal('settingMaxJumpSpeed', s.maxJumpSpeedKmh);
+          const allowGpsEl = document.getElementById('settingAllowUnverifiedGps');
+          if (allowGpsEl) {
+            allowGpsEl.checked = s.allowUnverifiedGps === undefined || s.allowUnverifiedGps === ''
               ? true
               : String(s.allowUnverifiedGps).toLowerCase() === 'true';
           }
@@ -2942,25 +3014,26 @@ async function initSettingsPage() {
       }
 
       const form = document.getElementById('settingsForm');
-      if (form) {
+      if (form && !form.dataset.boundSettings) {
+        form.dataset.boundSettings = 'true';
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
-          const companyName = document.getElementById('settingCompanyName').value.trim();
-          const officeStartTime = document.getElementById('settingOfficeStart').value;
-          const officeEndTime = document.getElementById('settingOfficeEnd').value;
-          const lateThreshold = parseInt(document.getElementById('settingLateThreshold').value, 10);
+          const companyName = (document.getElementById('settingCompanyName')?.value || '').trim();
+          const officeStartTime = document.getElementById('settingOfficeStart')?.value || '09:00';
+          const officeEndTime = document.getElementById('settingOfficeEnd')?.value || '18:00';
+          const lateThreshold = parseInt(document.getElementById('settingLateThreshold')?.value || '15', 10);
 
-          const remoteStartTime = document.getElementById('settingRemoteStart').value;
-          const remoteEndTime = document.getElementById('settingRemoteEnd').value;
-          const remoteLateThreshold = parseInt(document.getElementById('settingRemoteLateThreshold').value, 10);
+          const remoteStartTime = document.getElementById('settingRemoteStart')?.value || '09:30';
+          const remoteEndTime = document.getElementById('settingRemoteEnd')?.value || '18:30';
+          const remoteLateThreshold = parseInt(document.getElementById('settingRemoteLateThreshold')?.value || '15', 10);
 
-          const hybridStartTime = document.getElementById('settingHybridStart').value;
-          const hybridEndTime = document.getElementById('settingHybridEnd').value;
-          const hybridLateThreshold = parseInt(document.getElementById('settingHybridLateThreshold').value, 10);
+          const hybridStartTime = document.getElementById('settingHybridStart')?.value || '09:30';
+          const hybridEndTime = document.getElementById('settingHybridEnd')?.value || '18:30';
+          const hybridLateThreshold = parseInt(document.getElementById('settingHybridLateThreshold')?.value || '15', 10);
 
-          const internStartTime = document.getElementById('settingInternStart').value;
-          const internEndTime = document.getElementById('settingInternEnd').value;
-          const internLateThreshold = parseInt(document.getElementById('settingInternLateThreshold').value, 10);
+          const internStartTime = document.getElementById('settingInternStart')?.value || '10:00';
+          const internEndTime = document.getElementById('settingInternEnd')?.value || '17:00';
+          const internLateThreshold = parseInt(document.getElementById('settingInternLateThreshold')?.value || '15', 10);
 
           const payload = {
             companyName,

@@ -282,7 +282,7 @@ export default function StudentTasksPage() {
       const notesEl = document.getElementById('modalCompletionNotes') as HTMLTextAreaElement | null;
       if (!notesEl) return;
       const todayStr = new Date().toISOString().split('T')[0];
-      const prefix = `[${todayStr}] `;
+      const prefix = `${todayStr} - `;
       if (notesEl.value.trim()) {
         notesEl.value = notesEl.value.trim() + '\n' + prefix;
       } else {

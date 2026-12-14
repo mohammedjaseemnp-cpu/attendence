@@ -1520,26 +1520,16 @@ async function apiCall(action, data = {}) {
           localStorage.setItem('techy_employees', JSON.stringify(emps));
         } else if (action === 'getTodayAttendance') {
           const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
-          const multiAllowed = isUserMultiLoginAllowed(empId);
           const extraSessions = getExtraDailySessionsForToday(empId);
           const baseSessions = (result.data && Array.isArray(result.data.todaySessions))
             ? result.data.todaySessions
             : (result.data ? [result.data] : []);
           const mergedToday = mergeUniqueAttendanceSessions(baseSessions, extraSessions);
           if (mergedToday.length > 0) {
-            const latest = mergedToday[mergedToday.length - 1];
-            const outCount = mergedToday.filter(s => s && s.checkOutTime && String(s.checkOutTime).trim() !== '').length;
-            const totalHrs = mergedToday.reduce((sum, s) => sum + parseHoursNumeric(s.totalHours, s.checkInTime, s.checkOutTime, s.checkInServerTime, s.checkOutServerTime), 0);
-            result.data = {
-              ...latest,
-              sessionNumber: mergedToday.length,
-              sessionCount: mergedToday.length,
-              checkInCount: mergedToday.length,
-              checkOutCount: outCount,
-              totalDailyHours: Math.round(totalHrs * 100) / 100,
-              todaySessions: mergedToday.map((s, idx) => ({ ...s, sessionNumber: idx + 1, totalSessions: mergedToday.length })),
-              allowMultipleLogin: multiAllowed
-            };
+            result.data = buildTodayAttendancePayload(mergedToday, empId);
+            saveTodayAttendanceMirror(empId, result.data);
+          } else {
+            clearTodayAttendanceMirrorIfEmpty(empId);
           }
         } else if (action === 'getAttendance') {
           const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
@@ -1704,7 +1694,16 @@ async function apiCall(action, data = {}) {
     }
     return result;
   } catch (error) {
-    console.warn(`[API] Remote call failed for "${action}", attempting local fallback:`, error);
+    console.warn(`[API] Remote call failed for "${action}", attempting fallback:`, error);
+    const isLiveRemoteSession = Boolean(activeToken && !String(activeToken).startsWith('demo-token-'));
+    if (isLiveRemoteSession && action !== 'login') {
+      return {
+        success: false,
+        statusCode: 502,
+        errorCode: 'REMOTE_ERROR',
+        message: (error && error.message) ? `Backend request failed: ${error.message}` : 'Backend communication error. Please try again.'
+      };
+    }
     const fallbackRes = handleLocalDemoCall(action, enrichedData);
     if (fallbackRes && fallbackRes.success) {
       recordAuditForMutation(action, enrichedData, fallbackRes, auditSnap, false);
@@ -1775,13 +1774,176 @@ function isUserMultiLoginAllowed(empObjOrId) {
   return false;
 }
 
+function getLocalTodayDateString() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function normalizeAttendanceDateKey(val) {
+  if (!val) return '';
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return s.split('T')[0];
+}
+
+function stripLargePhotoData(rec) {
+  if (!rec || typeof rec !== 'object') return rec;
+  const copy = {};
+  Object.keys(rec).forEach(k => {
+    if (k === 'todaySessions') return;
+    const v = rec[k];
+    if (typeof v === 'string' && v.startsWith('data:image/') && v.length > 256) {
+      copy[k] = '';
+    } else {
+      copy[k] = v;
+    }
+  });
+  return copy;
+}
+
+function buildTodayAttendancePayload(sessionsList, empId) {
+  const cleanSessions = (Array.isArray(sessionsList) ? sessionsList : [])
+    .filter(s => s && typeof s === 'object' && s.checkInTime && String(s.checkInTime).trim() !== '')
+    .map((s, idx, arr) => {
+      const copy = {};
+      Object.keys(s).forEach(k => {
+        if (k !== 'todaySessions') copy[k] = s[k];
+      });
+      copy.date = normalizeAttendanceDateKey(copy.date) || getLocalTodayDateString();
+      copy.sessionNumber = idx + 1;
+      copy.totalSessions = arr.length;
+      return copy;
+    });
+
+  if (cleanSessions.length === 0) return null;
+
+  // Prefer the latest open session (no checkOutTime) so the UI never hides an active session behind a closed one
+  const openSession = [...cleanSessions].reverse().find(
+    s => !s.checkOutTime || String(s.checkOutTime).trim() === ''
+  );
+  const preferred = openSession || cleanSessions[cleanSessions.length - 1];
+  const outCount = cleanSessions.filter(
+    s => s.checkOutTime && String(s.checkOutTime).trim() !== ''
+  ).length;
+  const totalHrs = cleanSessions.reduce(
+    (sum, s) => sum + parseHoursNumeric(s.totalHours, s.checkInTime, s.checkOutTime, s.checkInServerTime, s.checkOutServerTime),
+    0
+  );
+
+  return {
+    ...preferred,
+    sessionNumber: preferred.sessionNumber || cleanSessions.length,
+    sessionCount: cleanSessions.length,
+    checkInCount: cleanSessions.length,
+    checkOutCount: outCount,
+    totalDailyHours: Math.round(totalHrs * 100) / 100,
+    todaySessions: cleanSessions,
+    allowMultipleLogin: isUserMultiLoginAllowed(empId || preferred.empId) || Boolean(preferred.allowMultipleLogin)
+  };
+}
+
+function saveTodayAttendanceMirror(empId, record) {
+  if (!empId || !record || typeof localStorage === 'undefined') return;
+  try {
+    const todayLocal = getLocalTodayDateString();
+    const empKey = String(empId).trim().toUpperCase();
+    const storeKey = `${empKey}_${todayLocal}`;
+    const rawStore = JSON.parse(localStorage.getItem('techy_today_attendance_mirror') || '{}') || {};
+    // Prune stale dates
+    const nextStore = {};
+    Object.keys(rawStore).forEach(k => {
+      if (k.endsWith(`_${todayLocal}`)) nextStore[k] = rawStore[k];
+    });
+
+    const incomingSessions = Array.isArray(record.todaySessions) && record.todaySessions.length > 0
+      ? record.todaySessions.map(stripLargePhotoData)
+      : [stripLargePhotoData(record)];
+
+    const existingList = Array.isArray(nextStore[storeKey]) ? nextStore[storeKey] : [];
+    const updatedList = [...existingList];
+
+    incomingSessions.forEach(inc => {
+      if (!inc || !inc.checkInTime) return;
+      let matchIdx = -1;
+      if (inc.recordId) {
+        matchIdx = updatedList.findIndex(x => x && x.recordId && String(x.recordId) === String(inc.recordId));
+      }
+      if (matchIdx === -1 && inc.checkOutTime) {
+        matchIdx = updatedList.findIndex(x => x && (!x.checkOutTime || String(x.checkOutTime).trim() === ''));
+      }
+      if (matchIdx === -1) {
+        matchIdx = updatedList.findIndex(
+          x => x && String(x.checkInTime || '').trim().toLowerCase() === String(inc.checkInTime || '').trim().toLowerCase()
+        );
+      }
+      if (matchIdx !== -1) {
+        updatedList[matchIdx] = { ...updatedList[matchIdx], ...inc };
+      } else {
+        updatedList.push(inc);
+      }
+    });
+
+    nextStore[storeKey] = updatedList;
+    localStorage.setItem('techy_today_attendance_mirror', JSON.stringify(nextStore));
+  } catch (_) {}
+}
+
+function clearTodayAttendanceMirrorIfEmpty(empId) {
+  if (!empId || typeof localStorage === 'undefined') return;
+  try {
+    const todayLocal = getLocalTodayDateString();
+    const storeKey = `${String(empId).trim().toUpperCase()}_${todayLocal}`;
+    const rawStore = JSON.parse(localStorage.getItem('techy_today_attendance_mirror') || '{}') || {};
+    if (storeKey in rawStore) {
+      delete rawStore[storeKey];
+      localStorage.setItem('techy_today_attendance_mirror', JSON.stringify(rawStore));
+    }
+  } catch (_) {}
+}
+
+function getTodayAttendanceMirror(empId) {
+  if (!empId || typeof localStorage === 'undefined') return null;
+  try {
+    const todayLocal = getLocalTodayDateString();
+    const storeKey = `${String(empId).trim().toUpperCase()}_${todayLocal}`;
+    const rawStore = JSON.parse(localStorage.getItem('techy_today_attendance_mirror') || '{}') || {};
+    const list = Array.isArray(rawStore[storeKey]) ? rawStore[storeKey] : [];
+    if (list.length === 0) return null;
+    return buildTodayAttendancePayload(list, empId);
+  } catch (_) {
+    return null;
+  }
+}
+
 function getExtraDailySessionsForToday(empId) {
   if (!empId || typeof localStorage === 'undefined') return [];
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayLocal = getLocalTodayDateString();
+    const todayUtc = new Date().toISOString().split('T')[0];
     const store = JSON.parse(localStorage.getItem('techy_extra_daily_sessions') || '{}') || {};
-    const key = `${empId}_${todayStr}`;
-    return Array.isArray(store[key]) ? store[key] : [];
+    const primary = Array.isArray(store[`${empId}_${todayLocal}`]) ? store[`${empId}_${todayLocal}`] : [];
+    if (todayUtc !== todayLocal && Array.isArray(store[`${empId}_${todayUtc}`])) {
+      return mergeUniqueAttendanceSessions(primary, store[`${empId}_${todayUtc}`]);
+    }
+    return primary;
   } catch (_) {
     return [];
   }
@@ -1790,9 +1952,9 @@ function getExtraDailySessionsForToday(empId) {
 function saveExtraDailySessionsForToday(empId, sessionsList) {
   if (!empId || typeof localStorage === 'undefined') return;
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayLocal = getLocalTodayDateString();
     const store = JSON.parse(localStorage.getItem('techy_extra_daily_sessions') || '{}') || {};
-    const key = `${empId}_${todayStr}`;
+    const key = `${empId}_${todayLocal}`;
     store[key] = Array.isArray(sessionsList) ? sessionsList : [];
     localStorage.setItem('techy_extra_daily_sessions', JSON.stringify(store));
   } catch (_) {}
@@ -2456,7 +2618,7 @@ function handleLocalDemoCall(action, rawData) {
   const attendance = JSON.parse(localStorage.getItem('techy_attendance') || '[]');
   const leaves = JSON.parse(localStorage.getItem('techy_leaves') || '[]');
   const settings = JSON.parse(localStorage.getItem('techy_settings') || '{}');
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalTodayDateString();
 
   if (action === 'login') {
     const loginErr = validateClientActionInput('login', data);
@@ -2576,42 +2738,38 @@ function handleLocalDemoCall(action, rawData) {
   switch (action) {
 
     case 'getTodayAttendance': {
-      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
-      const latestRecord = todayRecs.length > 0 ? todayRecs[todayRecs.length - 1] : null;
-      const multiAllowed = isUserMultiLoginAllowed(data.empId);
-      if (!latestRecord) {
-        return { success: true, data: null };
-      }
-      const outCount = todayRecs.filter(r => r.checkOutTime && String(r.checkOutTime).trim() !== '').length;
-      const sumHrs = todayRecs.reduce((s, r) => s + parseHoursNumeric(r.totalHours, r.checkInTime, r.checkOutTime, r.checkInServerTime, r.checkOutServerTime), 0);
-      return {
-        success: true,
-        data: {
-          ...latestRecord,
-          sessionNumber: todayRecs.length,
-          sessionCount: todayRecs.length,
-          checkInCount: todayRecs.length,
-          checkOutCount: outCount,
-          totalDailyHours: Math.round(sumHrs * 100) / 100,
-          todaySessions: todayRecs.map((r, i) => ({ ...r, sessionNumber: i + 1, totalSessions: todayRecs.length })),
-          allowMultipleLogin: multiAllowed
-        }
-      };
+      const targetIdUpper = String(data.empId || '').trim().toUpperCase();
+      const todayRecs = attendance.filter(
+        a => String(a.empId || '').trim().toUpperCase() === targetIdUpper && normalizeAttendanceDateKey(a.date) === todayStr
+      );
+      const payload = buildTodayAttendancePayload(todayRecs, data.empId);
+      return { success: true, data: payload };
     }
 
     case 'checkIn': {
-      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
-      const emp = employees.find(e => e.id === data.empId);
+      const targetIdUpper = String(data.empId || '').trim().toUpperCase();
+      const todayRecs = attendance.filter(
+        a => String(a.empId || '').trim().toUpperCase() === targetIdUpper && normalizeAttendanceDateKey(a.date) === todayStr
+      );
+      const emp = employees.find(e => String(e.id || '').trim().toUpperCase() === targetIdUpper);
       // Never trust client-supplied data.allowMultipleLogin; always check stored permission
       const multiAllowed = isUserMultiLoginAllowed(emp || data.empId);
 
       if (todayRecs.length > 0) {
-        const latestRec = todayRecs[todayRecs.length - 1];
-        if (!latestRec.checkOutTime) {
-          return { success: false, message: 'You are currently checked in. Please check out before starting a new session.' };
+        const openRec = [...todayRecs].reverse().find(r => !r.checkOutTime || String(r.checkOutTime).trim() === '');
+        if (openRec) {
+          return {
+            success: false,
+            data: buildTodayAttendancePayload(todayRecs, data.empId),
+            message: 'You have an active session open today. Please check out before checking in again.'
+          };
         }
         if (!multiAllowed) {
-          return { success: false, message: 'You have already checked in today.' };
+          return {
+            success: false,
+            data: buildTodayAttendancePayload(todayRecs, data.empId),
+            message: 'You have already checked in today.'
+          };
         }
       }
 
@@ -2697,16 +2855,23 @@ function handleLocalDemoCall(action, rawData) {
     }
 
     case 'checkOut': {
-      const todayRecs = attendance.filter(a => a.empId === data.empId && a.date === todayStr);
+      const targetIdUpper = String(data.empId || '').trim().toUpperCase();
+      const todayRecs = attendance.filter(
+        a => String(a.empId || '').trim().toUpperCase() === targetIdUpper && normalizeAttendanceDateKey(a.date) === todayStr
+      );
       if (todayRecs.length === 0) {
         return { success: false, message: 'No check-in record found for today.' };
       }
-      const rec = [...todayRecs].reverse().find(r => !r.checkOutTime);
+      const rec = [...todayRecs].reverse().find(r => !r.checkOutTime || String(r.checkOutTime).trim() === '');
       if (!rec) {
-        return { success: false, message: 'You have already checked out today.' };
+        return {
+          success: false,
+          data: buildTodayAttendancePayload(todayRecs, data.empId),
+          message: 'You have already checked out today.'
+        };
       }
 
-      const emp = employees.find(e => e.id === data.empId);
+      const emp = employees.find(e => String(e.id || '').trim().toUpperCase() === targetIdUpper);
       const workMode = (emp && emp.workMode) ? String(emp.workMode).toLowerCase().trim() : 'onsite';
       const locCheck = validateAttendanceLocationOnBackend(data, workMode, settings, rec);
       if (!locCheck.valid) {
@@ -4036,77 +4201,85 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
     return localRes;
   };
 
+  const isLocalDemoMode = !API_URL || API_URL === 'YOUR_GOOGLE_APPS_SCRIPT_URL' || API_URL.startsWith('YOUR_') || String(token).startsWith('demo-token-');
+
   let serverVerification = null;
-  try {
-    const res = await fetch('/api/attendance/check-in', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({
-        empId,
-        token,
-        photoBase64: photoBase64 || '',
-        latitude: nLat,
-        longitude: nLng,
-        accuracy: accuracyNum,
-        timestamp: timestampVal,
-        address: address || ''
-      })
-    });
-    if (res && (res.status === 401 || res.status === 403 || res.status === 404)) {
-      const errJson = await res.json().catch(() => ({ success: false, statusCode: res.status, message: 'Unauthorized or forbidden.' }));
-      return errJson;
-    }
-    if (res && res.ok) {
-      const json = await res.json();
-      if (json && json.locationVerification) {
-        serverVerification = json.locationVerification;
+  if (!isLocalDemoMode) {
+    try {
+      const res = await fetch('/api/attendance/check-in', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          empId,
+          token,
+          photoBase64: photoBase64 || '',
+          latitude: nLat,
+          longitude: nLng,
+          accuracy: accuracyNum,
+          timestamp: timestampVal,
+          address: address || ''
+        })
+      });
+      const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      const isJsonRes = ct.toLowerCase().includes('application/json');
+      const json = isJsonRes ? await res.json().catch(() => null) : null;
+
+      if (res && (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 413 || (res.status === 404 && json))) {
+        return json || { success: false, statusCode: res.status, message: 'Check-in request rejected.' };
       }
-      if (json && json.remoteResult && json.remoteResult.success) {
-        try {
-          handleLocalDemoCall('checkIn', {
-            empId,
-            photoBase64,
-            lat: nLat,
-            lng: nLng,
-            address,
-            accuracy: accuracyNum,
-            classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
-            gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
-            source: 'browser_geolocation',
-            statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
-            serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
-          });
-        } catch (_) {}
-        return {
-          ...json.remoteResult,
-          data: {
-            ...(json.remoteResult.data || {}),
+      if (res && res.ok && json) {
+        if (json.locationVerification) {
+          serverVerification = json.locationVerification;
+        }
+        const remote = (json.remoteResult && typeof json.remoteResult === 'object') ? json.remoteResult : json;
+        if (remote && remote.success) {
+          const mergedData = {
+            ...(remote.data || json.data || {}),
+            empId: (remote.data && remote.data.empId) || empId,
+            date: normalizeAttendanceDateKey((remote.data && remote.data.date) || getLocalTodayDateString()),
             checkInLat: nLat,
             checkInLng: nLng,
+            checkInAddress: (remote.data && remote.data.checkInAddress) || address || `${nLat}, ${nLng}`,
             checkInAccuracy: accuracyNum,
             checkInGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkInStatusLabel: serverVerification ? serverVerification.status_label : undefined,
             checkInSource: 'browser_geolocation',
             allowMultipleLogin: multiAllowed
-          },
+          };
+          saveTodayAttendanceMirror(empId, mergedData);
+          invalidateApiReadCache('checkIn');
+          return {
+            ...remote,
+            success: true,
+            data: mergedData,
+            locationVerification: serverVerification
+          };
+        }
+
+        // Handle authoritative backend rejection without double-submitting
+        const rejectMsg = String((remote && remote.message) || json.message || 'Check-in rejected by server.');
+        if (multiAllowed && rejectMsg.toLowerCase().includes('already checked in')) {
+          return recordLocalMultiSessionCheckIn(serverVerification);
+        }
+        const existingData = (remote && remote.data) || json.data || null;
+        if (existingData && existingData.checkInTime) {
+          saveTodayAttendanceMirror(empId, existingData);
+        }
+        invalidateApiReadCache('checkIn');
+        return {
+          ...remote,
+          success: false,
+          message: rejectMsg,
+          data: existingData,
           locationVerification: serverVerification
         };
       }
-      if (
-        multiAllowed &&
-        json &&
-        json.remoteResult &&
-        !json.remoteResult.success &&
-        String(json.remoteResult.message || '').toLowerCase().includes('already checked in')
-      ) {
-        return recordLocalMultiSessionCheckIn(serverVerification);
-      }
+    } catch (err) {
+      console.warn('[checkIn] Route handler fallback to apiCall:', err);
     }
-  } catch (err) {
-    console.warn('[checkIn] Route handler fallback to apiCall:', err);
   }
 
   const directRes = await apiCall('checkIn', {
@@ -4134,6 +4307,10 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
     return recordLocalMultiSessionCheckIn(serverVerification);
   }
 
+  if (directRes && directRes.data && directRes.data.checkInTime) {
+    saveTodayAttendanceMirror(empId, directRes.data);
+  }
+  invalidateApiReadCache('checkIn');
   return directRes;
 }
 
@@ -4207,6 +4384,8 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
       allowMultipleLogin: true
     };
     saveExtraDailySessionsForToday(empId, extraSessions);
+    saveTodayAttendanceMirror(empId, extraSessions[openIdx]);
+    invalidateApiReadCache('checkOut');
     return {
       success: true,
       message: 'Check-out recorded successfully!',
@@ -4221,71 +4400,85 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
     if (completed) return completed;
   }
 
+  const isLocalDemoMode = !API_URL || API_URL === 'YOUR_GOOGLE_APPS_SCRIPT_URL' || API_URL.startsWith('YOUR_') || String(token).startsWith('demo-token-');
+
   let serverVerification = null;
-  try {
-    const res = await fetch('/api/attendance/check-out', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({
-        empId,
-        token,
-        photoBase64: photoBase64 || '',
-        latitude: nLat,
-        longitude: nLng,
-        accuracy: accuracyNum,
-        timestamp: timestampVal,
-        address: address || ''
-      })
-    });
-    if (res && (res.status === 401 || res.status === 403 || res.status === 404)) {
-      const errJson = await res.json().catch(() => ({ success: false, statusCode: res.status, message: 'Unauthorized or forbidden.' }));
-      return errJson;
-    }
-    if (res && res.ok) {
-      const json = await res.json();
-      if (json && json.locationVerification) {
-        serverVerification = json.locationVerification;
+  if (!isLocalDemoMode) {
+    try {
+      const res = await fetch('/api/attendance/check-out', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          empId,
+          token,
+          photoBase64: photoBase64 || '',
+          latitude: nLat,
+          longitude: nLng,
+          accuracy: accuracyNum,
+          timestamp: timestampVal,
+          address: address || ''
+        })
+      });
+      const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      const isJsonRes = ct.toLowerCase().includes('application/json');
+      const json = isJsonRes ? await res.json().catch(() => null) : null;
+
+      if (res && (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 413 || (res.status === 404 && json))) {
+        return json || { success: false, statusCode: res.status, message: 'Check-out request rejected.' };
       }
-      if (json && json.remoteResult && json.remoteResult.success) {
-        try {
-          handleLocalDemoCall('checkOut', {
-            empId,
-            photoBase64,
-            lat: nLat,
-            lng: nLng,
-            address,
-            accuracy: accuracyNum,
-            classification: (serverVerification && serverVerification.classification) || (locMeta && locMeta.classification) || 'BROWSER_LOCATION',
-            gpsTimestamp: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
-            source: 'browser_geolocation',
-            statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
-            serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
-          });
-        } catch (_) {}
-        return {
-          ...json.remoteResult,
-          data: {
-            ...(json.remoteResult.data || {}),
+      if (res && res.ok && json) {
+        if (json.locationVerification) {
+          serverVerification = json.locationVerification;
+        }
+        const remote = (json.remoteResult && typeof json.remoteResult === 'object') ? json.remoteResult : json;
+        if (remote && remote.success) {
+          const mergedData = {
+            ...(remote.data || json.data || {}),
+            empId: (remote.data && remote.data.empId) || empId,
+            date: normalizeAttendanceDateKey((remote.data && remote.data.date) || getLocalTodayDateString()),
             checkOutLat: nLat,
             checkOutLng: nLng,
+            checkOutAddress: (remote.data && remote.data.checkOutAddress) || address || `${nLat}, ${nLng}`,
             checkOutAccuracy: accuracyNum,
             checkOutGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkOutStatusLabel: serverVerification ? serverVerification.status_label : undefined,
             checkOutSource: 'browser_geolocation',
             allowMultipleLogin: multiAllowed
-          },
+          };
+          saveTodayAttendanceMirror(empId, mergedData);
+          invalidateApiReadCache('checkOut');
+          return {
+            ...remote,
+            success: true,
+            data: mergedData,
+            locationVerification: serverVerification
+          };
+        }
+
+        // Authoritative backend rejection — return cleanly without double-submitting
+        const rejectMsg = String((remote && remote.message) || json.message || 'Check-out rejected by server.');
+        const existingData = (remote && remote.data) || json.data || null;
+        if (existingData && existingData.checkInTime) {
+          saveTodayAttendanceMirror(empId, existingData);
+        }
+        invalidateApiReadCache('checkOut');
+        return {
+          ...remote,
+          success: false,
+          message: rejectMsg,
+          data: existingData,
           locationVerification: serverVerification
         };
       }
+    } catch (err) {
+      console.warn('[checkOut] Route handler fallback to apiCall:', err);
     }
-  } catch (err) {
-    console.warn('[checkOut] Route handler fallback to apiCall:', err);
   }
 
-  return apiCall('checkOut', {
+  const directOutRes = await apiCall('checkOut', {
     empId,
     photoBase64,
     lat: nLat,
@@ -4300,6 +4493,12 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
     statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
     serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
   });
+
+  if (directOutRes && directOutRes.data && directOutRes.data.checkInTime) {
+    saveTodayAttendanceMirror(empId, directOutRes.data);
+  }
+  invalidateApiReadCache('checkOut');
+  return directOutRes;
 }
 
 async function getAttendance(empId, month, year) {
@@ -4314,8 +4513,74 @@ async function getAttendanceRatios(month, year) {
   return apiCall('getAttendanceRatios', { month, year });
 }
 
-async function getTodayAttendance(empId) {
-  return apiCall('getTodayAttendance', { empId });
+async function getTodayAttendance(empId, options = {}) {
+  if (options && options.force) {
+    invalidateApiReadCache('checkIn');
+  }
+  const primaryRes = await apiCall('getTodayAttendance', { empId });
+
+  // Return authoritative auth/scope errors directly
+  if (primaryRes && !primaryRes.success && (primaryRes.statusCode === 401 || primaryRes.statusCode === 403 || primaryRes.statusCode === 404)) {
+    return primaryRes;
+  }
+
+  // Happy path: remote returned an active/completed record for today
+  if (primaryRes && primaryRes.success && primaryRes.data && primaryRes.data.checkInTime) {
+    return primaryRes;
+  }
+
+  // Resilient recovery: if remote getTodayAttendance failed (e.g., older Apps Script circular JSON bug)
+  // OR returned empty during a forced refresh/state-mismatch sync, cross-check via getAttendance()
+  const primaryFailed = !primaryRes || !primaryRes.success;
+  const shouldCrossCheckHistory = primaryFailed || Boolean(options && options.force) || Boolean(getTodayAttendanceMirror(empId));
+
+  if (shouldCrossCheckHistory && empId) {
+    try {
+      const now = new Date();
+      const todayLocal = getLocalTodayDateString();
+      const todayUtc = now.toISOString().split('T')[0];
+      const histRes = await apiCall('getAttendance', {
+        empId,
+        month: now.getMonth() + 1,
+        year: now.getFullYear()
+      });
+      if (histRes && histRes.success && histRes.data) {
+        const list = Array.isArray(histRes.data)
+          ? histRes.data
+          : (Array.isArray(histRes.data.records) ? histRes.data.records : []);
+        const empUpper = String(empId).trim().toUpperCase();
+        let todayRows = list.filter(
+          r => r && String(r.empId || empId).trim().toUpperCase() === empUpper && normalizeAttendanceDateKey(r.date) === todayLocal
+        );
+        if (todayRows.length === 0 && todayUtc !== todayLocal) {
+          todayRows = list.filter(
+            r => r && String(r.empId || empId).trim().toUpperCase() === empUpper && normalizeAttendanceDateKey(r.date) === todayUtc
+          );
+        }
+        const extraSessions = getExtraDailySessionsForToday(empId);
+        const merged = mergeUniqueAttendanceSessions(todayRows, extraSessions);
+        if (merged.length > 0) {
+          const recovered = buildTodayAttendancePayload(merged, empId);
+          if (recovered) {
+            saveTodayAttendanceMirror(empId, recovered);
+            return { success: true, data: recovered, recoveredFromHistory: true };
+          }
+        }
+      }
+    } catch (recoverErr) {
+      console.warn('[getTodayAttendance] History recovery failed:', recoverErr);
+    }
+  }
+
+  // If primary failed and history recovery also failed, fall back to today's mirror if available
+  if (primaryFailed) {
+    const mirrored = getTodayAttendanceMirror(empId);
+    if (mirrored) {
+      return { success: true, data: mirrored, recoveredFromMirror: true };
+    }
+  }
+
+  return primaryRes;
 }
 
 async function submitLeave(empId, date, reason) {
@@ -5500,7 +5765,11 @@ async function getBackendConfigStatus() {
   const activeUrl = getActiveDirectUrl();
   const norm = normalizeAppsScriptUrl(activeUrl);
   const defNorm = normalizeAppsScriptUrl(DEFAULT_APPS_SCRIPT_URL);
-  const history = JSON.parse(localStorage.getItem('techy_backend_history') || '[]');
+  let history = [];
+  try {
+    const parsedHistory = JSON.parse(localStorage.getItem('techy_backend_history') || '[]');
+    if (Array.isArray(parsedHistory)) history = parsedHistory;
+  } catch (_) {}
   const testRes = await testBackendCandidate(activeUrl, true);
 
   return {

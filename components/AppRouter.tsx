@@ -184,6 +184,7 @@ export default function AppRouter() {
           <Route path="calendar" element={<StudentCalendarPage />} />
           <Route path="tasks" element={<StudentTasksPage />} />
           <Route path="leave" element={<StudentLeavePage />} />
+          <Route path="leaves" element={<Navigate to="/student/leave" replace />} />
           <Route path="profile" element={<StudentProfilePage />} />
         </Route>
 

@@ -1981,10 +1981,11 @@ function handleCheckIn(data) {
   var settings = getSettingsObject();
   var empWorkMode = 'onsite';
   var empAllowMultipleLogin = (String(data.empId || '').trim().toUpperCase() === 'EMP001');
+  var targetEmpIdUpper = String(data.empId || '').trim().toUpperCase();
   try {
     var empSheet = getSheet('Employees');
     var empRows = sheetDataToObjects(empSheet);
-    var empObj = empRows.find(function (e) { return String(e.id) === String(data.empId); });
+    var empObj = empRows.find(function (e) { return String(e.id || '').trim().toUpperCase() === targetEmpIdUpper; });
     if (empObj) {
       if (empObj.workMode) {
         empWorkMode = String(empObj.workMode).toLowerCase().trim();
@@ -2005,14 +2006,20 @@ function handleCheckIn(data) {
   var todaySessionsCount = 0;
   for (var i = 0; i < rows.length; i++) {
     var rDate = normalizeDateString(rows[i].date);
-    if (String(rows[i].empId).trim() === String(data.empId).trim() && rDate === today) {
+    if (String(rows[i].empId || '').trim().toUpperCase() === targetEmpIdUpper && rDate === today) {
       todaySessionsCount++;
       var hasCheckedOut = rows[i].checkOutTime && String(rows[i].checkOutTime).trim() !== '';
       if (!empAllowMultipleLogin) {
-        return jsonResponse(false, null, 'You have already checked in today.');
+        var existingCopy = {};
+        Object.keys(rows[i]).forEach(function (k) { existingCopy[k] = rows[i][k]; });
+        existingCopy.date = rDate;
+        return jsonResponse(false, existingCopy, 'You have already checked in today.');
       }
       if (!hasCheckedOut) {
-        return jsonResponse(false, null, 'You have an active session open today. Please check out before checking in again.');
+        var openCopy = {};
+        Object.keys(rows[i]).forEach(function (k) { openCopy[k] = rows[i][k]; });
+        openCopy.date = rDate;
+        return jsonResponse(false, openCopy, 'You have an active session open today. Please check out before checking in again.');
       }
     }
   }
@@ -2122,6 +2129,7 @@ function handleCheckOut(data) {
   var today = getTodayDateString();
 
   // ── Find today's latest record (prefer open session without checkOutTime) ──
+  var targetEmpIdUpper = String(data.empId || '').trim().toUpperCase();
   var allData = sheet.getDataRange().getValues();
   var targetRow = -1;
   var latestTodayRow = -1;
@@ -2129,7 +2137,7 @@ function handleCheckOut(data) {
   var targetSessionNumber = 0;
   for (var r = 1; r < allData.length; r++) { // skip header
     var cellDate = normalizeDateString(allData[r][colMap['date']]);
-    if (String(allData[r][colMap['empId']]).trim() === String(data.empId).trim() && cellDate === today) {
+    if (String(allData[r][colMap['empId']] || '').trim().toUpperCase() === targetEmpIdUpper && cellDate === today) {
       todayCount++;
       latestTodayRow = r + 1;
       var rowCheckOut = allData[r][colMap['checkOutTime']];
@@ -2151,17 +2159,26 @@ function handleCheckOut(data) {
   // Already checked out?
   var existingCheckOut = allData[targetRow - 1][colMap['checkOutTime']];
   if (existingCheckOut && String(existingCheckOut).trim() !== '') {
-    return jsonResponse(false, null, 'You have already checked out today.');
+    var completedSummary = {
+      recordId: colMap['recordId'] !== undefined ? allData[targetRow - 1][colMap['recordId']] : '',
+      empId: data.empId,
+      date: today,
+      checkInTime: colMap['checkInTime'] !== undefined ? allData[targetRow - 1][colMap['checkInTime']] : '',
+      checkOutTime: existingCheckOut,
+      totalHours: colMap['totalHours'] !== undefined ? allData[targetRow - 1][colMap['totalHours']] : '',
+      status: colMap['status'] !== undefined ? allData[targetRow - 1][colMap['status']] : 'Present'
+    };
+    return jsonResponse(false, completedSummary, 'You have already checked out today.');
   }
 
   // Look up employee workMode and settings for validation (Server-Authoritative)
   var settings = getSettingsObject();
   var empWorkMode = 'onsite';
-  var empAllowMultipleLogin = (String(data.empId || '').trim().toUpperCase() === 'EMP001');
+  var empAllowMultipleLogin = (targetEmpIdUpper === 'EMP001');
   try {
     var empSheet = getSheet('Employees');
     var empRows = sheetDataToObjects(empSheet);
-    var empObj = empRows.find(function (e) { return String(e.id) === String(data.empId); });
+    var empObj = empRows.find(function (e) { return String(e.id || '').trim().toUpperCase() === targetEmpIdUpper; });
     if (empObj) {
       if (empObj.workMode) empWorkMode = String(empObj.workMode).toLowerCase().trim();
       if (empObj.allowMultipleLogin === true || String(empObj.allowMultipleLogin).toLowerCase() === 'true') {
@@ -2295,23 +2312,43 @@ function handleGetTodayAttendance(data) {
   if (todayRecords.length > 0) {
     var checkOutCount = 0;
     var sumHours = 0;
+    var sessionsCopy = [];
+    var preferredRec = null;
     for (var j = 0; j < todayRecords.length; j++) {
-      todayRecords[j].sessionNumber = j + 1;
-      todayRecords[j].totalSessions = todayRecords.length;
-      if (todayRecords[j].checkOutTime && String(todayRecords[j].checkOutTime).trim() !== '') {
+      var sessionObj = {};
+      Object.keys(todayRecords[j]).forEach(function (key) {
+        if (key !== 'todaySessions') {
+          sessionObj[key] = todayRecords[j][key];
+        }
+      });
+      sessionObj.sessionNumber = j + 1;
+      sessionObj.totalSessions = todayRecords.length;
+      sessionsCopy.push(sessionObj);
+
+      var hasOut = sessionObj.checkOutTime && String(sessionObj.checkOutTime).trim() !== '';
+      if (hasOut) {
         checkOutCount++;
+      } else {
+        preferredRec = sessionObj;
       }
-      var hVal = parseFloat(todayRecords[j].totalHours);
+      var hVal = parseFloat(sessionObj.totalHours);
       if (!isNaN(hVal) && hVal > 0) sumHours += hVal;
     }
-    var latestRec = todayRecords[todayRecords.length - 1];
-    latestRec.sessionNumber = todayRecords.length;
-    latestRec.sessionCount = todayRecords.length;
-    latestRec.checkInCount = todayRecords.length;
-    latestRec.checkOutCount = checkOutCount;
-    latestRec.totalDailyHours = Math.round(sumHours * 100) / 100;
-    latestRec.todaySessions = todayRecords;
-    return jsonResponse(true, latestRec, 'Today\'s record found.');
+    if (!preferredRec) {
+      preferredRec = sessionsCopy[sessionsCopy.length - 1];
+    }
+
+    var resultRec = {};
+    Object.keys(preferredRec).forEach(function (key) {
+      resultRec[key] = preferredRec[key];
+    });
+    resultRec.sessionNumber = preferredRec.sessionNumber || todayRecords.length;
+    resultRec.sessionCount = todayRecords.length;
+    resultRec.checkInCount = todayRecords.length;
+    resultRec.checkOutCount = checkOutCount;
+    resultRec.totalDailyHours = Math.round(sumHours * 100) / 100;
+    resultRec.todaySessions = sessionsCopy;
+    return jsonResponse(true, resultRec, 'Today\'s record found.');
   }
 
   return jsonResponse(true, null, 'No attendance record for today.');
