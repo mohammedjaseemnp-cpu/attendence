@@ -4912,27 +4912,3 @@
   }
 }
 
-.form-input-guard-toast {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  z-index: 99999;
-  max-width: 380px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #1E1B4B;
-  color: #FFFFFF;
-  font-size: 0.84rem;
-  font-weight: 600;
-  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.form-input-guard-icon {
-  flex-shrink: 0;
-}
-

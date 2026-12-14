@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 
 export type InputFieldCategory = 'skip' | 'password' | 'email' | 'general';
 
@@ -129,45 +129,29 @@ function setNativeInputValue(
 }
 
 export default function FormInputGuard() {
-  const [notice, setNotice] = useState<string>('');
-  const timerRef = useRef<number | null>(null);
-
   useEffect(() => {
-    const showNotice = (msg: string) => {
-      setNotice(msg);
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
-      }
-      timerRef.current = window.setTimeout(() => {
-        setNotice('');
-        timerRef.current = null;
-      }, 2800);
-    };
-
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || typeof e.key !== 'string' || e.key.length !== 1) {
+        return;
+      }
       const { category, isTextarea } = classifyFormElement(e.target);
       if (category === 'skip') return;
 
       const cleaned = sanitizeFieldValue(e.key, category, isTextarea);
       if (cleaned !== e.key) {
         e.preventDefault();
-        showNotice(getDisallowedFeedbackMessage(category));
       }
     };
 
     const handleBeforeInput = (e: InputEvent) => {
-      const data = e.data;
+      const data = typeof e.data === 'string' ? e.data : '';
       if (!data) return;
       const { category, isTextarea } = classifyFormElement(e.target);
       if (category === 'skip') return;
 
       const cleaned = sanitizeFieldValue(data, category, isTextarea);
-      if (cleaned !== data) {
-        showNotice(getDisallowedFeedbackMessage(category));
-        if (cleaned.length === 0) {
-          e.preventDefault();
-        }
+      if (cleaned !== data && cleaned.length === 0) {
+        e.preventDefault();
       }
     };
 
@@ -177,7 +161,7 @@ export default function FormInputGuard() {
       if (category === 'skip') return;
 
       const el = target as HTMLInputElement | HTMLTextAreaElement;
-      const current = el.value;
+      const current = typeof el.value === 'string' ? el.value : '';
       const cleaned = sanitizeFieldValue(current, category, isTextarea);
 
       if (cleaned !== current) {
@@ -197,7 +181,6 @@ export default function FormInputGuard() {
           }
         }
 
-        showNotice(getDisallowedFeedbackMessage(category));
         // Notify React controlled inputs of the sanitized value
         el.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -213,14 +196,14 @@ export default function FormInputGuard() {
         if (category === 'skip') continue;
 
         const el = field as HTMLInputElement | HTMLTextAreaElement;
-        const cleaned = sanitizeFieldValue(el.value, category, isTextarea);
-        if (cleaned !== el.value) {
+        const current = typeof el.value === 'string' ? el.value : '';
+        const cleaned = sanitizeFieldValue(current, category, isTextarea);
+        if (cleaned !== current) {
           e.preventDefault();
           e.stopImmediatePropagation();
           setNativeInputValue(el, cleaned);
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.focus();
-          showNotice(getDisallowedFeedbackMessage(category));
           return;
         }
       }
@@ -236,37 +219,8 @@ export default function FormInputGuard() {
       document.removeEventListener('beforeinput', handleBeforeInput, true);
       document.removeEventListener('input', handleInput, true);
       document.removeEventListener('submit', handleSubmit, true);
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
-      }
     };
   }, []);
 
-  if (!notice) return null;
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="form-input-guard-toast"
-    >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="#FBBF24"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className="form-input-guard-icon"
-      >
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="8" x2="12" y2="12" />
-        <line x1="12" y1="16" x2="12.01" y2="16" />
-      </svg>
-      <span>{notice}</span>
-    </div>
-  );
+  return null;
 }
