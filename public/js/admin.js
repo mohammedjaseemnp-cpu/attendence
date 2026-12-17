@@ -64,7 +64,8 @@ function initAdminPortalCommon() {
       toggleSidebar();
     });
   }
-  if (typeof getSettings === 'function' && typeof configureLocationPolicy === 'function') {
+  const activeSession = typeof getSession === 'function' ? getSession() : null;
+  if (activeSession && activeSession.userToken && typeof getSettings === 'function' && typeof configureLocationPolicy === 'function') {
     getSettings().then((r) => {
       if (r && r.success && r.data) configureLocationPolicy(r.data);
     }).catch(() => {});
@@ -590,7 +591,9 @@ function isAttendanceStateMismatchMessage(msg) {
     m.includes('currently checked in') ||
     m.includes('already checked in') ||
     m.includes('already checked out') ||
-    m.includes('no check-in record')
+    m.includes('no check-in record') ||
+    m.includes('daily check-in limit') ||
+    m.includes('limit reached')
   );
 }
 
@@ -643,13 +646,31 @@ function renderStaffAttendanceCard(att, userId) {
     if (checkOutBtn) checkOutBtn.style.display = 'none';
     if (msgEl) msgEl.textContent = 'Please check in when your work begins.';
   } else if (att.checkInTime && !att.checkOutTime) {
+    const hasServerMultiActive = att && att.allowMultipleLogin !== undefined && att.allowMultipleLogin !== null && String(att.allowMultipleLogin).trim() !== '';
+    const multiAllowedActive = hasServerMultiActive
+      ? (att.allowMultipleLogin === true || String(att.allowMultipleLogin).trim().toLowerCase() === 'true')
+      : (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId));
+    if (hasServerMultiActive && typeof setUserMultiLoginPermission === 'function') {
+      setUserMultiLoginPermission(userId, multiAllowedActive);
+    }
+    const hasServerMaxActive = att && att.maxDailyLogins !== undefined && att.maxDailyLogins !== null && String(att.maxDailyLogins).trim() !== '';
+    const maxDailyActive = hasServerMaxActive
+      ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(att.maxDailyLogins) : Math.max(0, parseInt(att.maxDailyLogins, 10) || 0))
+      : ((typeof getUserMaxDailyLogins === 'function') ? getUserMaxDailyLogins(userId) : 0);
+    if (hasServerMaxActive && typeof setUserMaxDailyLogins === 'function') {
+      setUserMaxDailyLogins(userId, maxDailyActive);
+    }
+    const hasDailyCapActive = multiAllowedActive && maxDailyActive >= 2;
     const isLate = (att.status || '').toLowerCase() === 'late';
     const inCnt = att.checkInCount || att.sessionCount || 1;
     const outCnt = att.checkOutCount !== undefined ? att.checkOutCount : Math.max(0, inCnt - 1);
-    const sessionSuffix = inCnt > 1 ? ` · Session #${inCnt} (${inCnt} In / ${outCnt} Out)` : '';
+    const sessionSuffix = hasDailyCapActive
+      ? ` · Session #${inCnt} of ${maxDailyActive}`
+      : (inCnt > 1 ? ` · Session #${inCnt} (${inCnt} In / ${outCnt} Out)` : '');
     if (statusBadge) {
       statusBadge.style.background = isLate ? '#FEF3C7' : '#D1FAE5';
       statusBadge.style.color = isLate ? '#D97706' : '#059669';
+      statusBadge.style.fontVariantNumeric = 'tabular-nums';
       statusBadge.textContent = (isLate ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
     }
     if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
@@ -688,23 +709,57 @@ function renderStaffAttendanceCard(att, userId) {
       checkOutBtn.disabled = false;
       checkOutBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('log-out', 16) : ''} Check Out (Selfie &amp; GPS)`;
     }
-    if (msgEl) msgEl.textContent = inCnt > 1
-      ? `Active Session #${inCnt} today (${inCnt} Check-Ins · ${outCnt} Check-Outs). Click Check Out when leaving.`
-      : 'Checked in successfully. Click Check Out when leaving.';
+    if (msgEl) {
+      if (hasDailyCapActive) {
+        msgEl.textContent = `Active Session #${inCnt} of ${maxDailyActive} today. Click Check Out when leaving.`;
+      } else {
+        msgEl.textContent = inCnt > 1
+          ? `Active Session #${inCnt} today (${inCnt} Check-Ins · ${outCnt} Check-Outs). Click Check Out when leaving.`
+          : 'Checked in successfully. Click Check Out when leaving.';
+      }
+    }
   } else {
     if (window.__staffWorkTimer) {
       clearInterval(window.__staffWorkTimer);
       window.__staffWorkTimer = null;
     }
-    const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
+    const hasServerMulti = att && att.allowMultipleLogin !== undefined && att.allowMultipleLogin !== null && String(att.allowMultipleLogin).trim() !== '';
+    const multiAllowed = hasServerMulti
+      ? (att.allowMultipleLogin === true || String(att.allowMultipleLogin).trim().toLowerCase() === 'true')
+      : (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId));
+    if (hasServerMulti && typeof setUserMultiLoginPermission === 'function') {
+      setUserMultiLoginPermission(userId, multiAllowed);
+    }
+    const hasServerMax = att && att.maxDailyLogins !== undefined && att.maxDailyLogins !== null && String(att.maxDailyLogins).trim() !== '';
+    const maxDaily = hasServerMax
+      ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(att.maxDailyLogins) : Math.max(0, parseInt(att.maxDailyLogins, 10) || 0))
+      : ((typeof getUserMaxDailyLogins === 'function') ? getUserMaxDailyLogins(userId) : 0);
+    if (hasServerMax && typeof setUserMaxDailyLogins === 'function') {
+      setUserMaxDailyLogins(userId, maxDaily);
+    }
     const sessionNum = att.checkInCount || att.sessionCount || 1;
     const outNum = att.checkOutCount !== undefined ? att.checkOutCount : sessionNum;
+    const hasDailyCap = multiAllowed && maxDaily >= 2;
+    const limitReached = Boolean(att.dailyLimitReached) || (hasDailyCap && sessionNum >= maxDaily);
+    const remainingLogins = hasDailyCap ? Math.max(0, maxDaily - sessionNum) : null;
+
     if (statusBadge) {
-      statusBadge.style.background = '#ECFDF5';
-      statusBadge.style.color = '#047857';
-      statusBadge.textContent = multiAllowed
-        ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
-        : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
+      statusBadge.style.fontVariantNumeric = 'tabular-nums';
+      if (multiAllowed && limitReached) {
+        statusBadge.style.background = '#FEF3C7';
+        statusBadge.style.color = '#B45309';
+        statusBadge.textContent = `Limit Reached · ${sessionNum}/${maxDaily} Sessions`;
+      } else if (hasDailyCap) {
+        statusBadge.style.background = '#ECFDF5';
+        statusBadge.style.color = '#047857';
+        statusBadge.textContent = `Completed · ${sessionNum}/${maxDaily} Sessions`;
+      } else {
+        statusBadge.style.background = '#ECFDF5';
+        statusBadge.style.color = '#047857';
+        statusBadge.textContent = multiAllowed
+          ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
+          : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
+      }
     }
     if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
     if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
@@ -745,7 +800,7 @@ function renderStaffAttendanceCard(att, userId) {
     if (workHoursEl) {
       workHoursEl.textContent = computeWorkingHoursDisplay(att.checkInTime, att.checkOutTime, att.totalHours);
     }
-    if (multiAllowed) {
+    if (multiAllowed && !limitReached) {
       if (checkInBtn) {
         checkInBtn.style.display = 'inline-flex';
         checkInBtn.disabled = false;
@@ -753,7 +808,18 @@ function renderStaffAttendanceCard(att, userId) {
       }
       if (checkOutBtn) checkOutBtn.style.display = 'none';
       if (msgEl) {
-        msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>`;
+        if (hasDailyCap) {
+          const accentColor = remainingLogins === 1 ? '#B45309' : '#059669';
+          msgEl.innerHTML = `<span class="ui-icon-inline" style="color:${accentColor};font-weight:600;font-variant-numeric:tabular-nums;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed (${sessionNum} of ${maxDaily} daily check-ins used · ${remainingLogins} remaining today). Click Check In Again to start a new session.</span>`;
+        } else {
+          msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#059669;font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} Session completed. Multiple daily logins are enabled for your account — click Check In Again to start a new session.</span>`;
+        }
+      }
+    } else if (multiAllowed && limitReached) {
+      if (checkInBtn) checkInBtn.style.display = 'none';
+      if (checkOutBtn) checkOutBtn.style.display = 'none';
+      if (msgEl) {
+        msgEl.innerHTML = `<span class="ui-icon-inline" style="color:#B45309;font-weight:600;font-variant-numeric:tabular-nums;">${typeof lucideIcon === 'function' ? lucideIcon('alert-circle', 15) : ''} Daily check-in limit reached — ${sessionNum} of ${maxDaily} sessions completed today.</span>`;
       }
     } else {
       if (checkInBtn) checkInBtn.style.display = 'none';
@@ -2425,6 +2491,19 @@ async function initLeavesPage() {
     dateInput.min = new Date().toISOString().split('T')[0];
   }
 
+  // Restore active daily rate-limit banner if already reached today
+  const staffLeaveForm = document.getElementById('staffLeaveForm');
+  const staffLeaveBtn = document.getElementById('staffLeaveSubmitBtn');
+  if (staffLeaveForm && typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+    const existingLeaveLock = getClientFormRateLimitLock('submitLeave', session.userId);
+    if (existingLeaveLock) {
+      renderFormRateLimitBanner(staffLeaveForm, existingLeaveLock, staffLeaveBtn);
+      if (typeof syncFormRateLimitLock === 'function') {
+        syncFormRateLimitLock('submitLeave', session.userId, staffLeaveForm, staffLeaveBtn);
+      }
+    }
+  }
+
   // Determine starting tab
   const urlParams = new URLSearchParams(window.location.search);
   const paramTab = urlParams.get('tab');
@@ -2527,6 +2606,7 @@ async function handleStaffSubmitLeave(e) {
   const session = getSession();
   if (!session) return;
 
+  const staffForm = document.getElementById('staffLeaveForm');
   const dateInput = document.getElementById('staffLeaveDate');
   const reasonInput = document.getElementById('staffLeaveReason');
   const submitBtn = document.getElementById('staffLeaveSubmitBtn');
@@ -2548,11 +2628,25 @@ async function handleStaffSubmitLeave(e) {
   try {
     const res = await submitLeave(session.userId, dateVal, reasonVal);
     if (res && res.success) {
+      if (staffForm && typeof clearFormRateLimitBanner === 'function') {
+        clearFormRateLimitBanner(staffForm, submitBtn);
+      }
       showToast('Leave request submitted successfully!', 'success');
       reasonInput.value = '';
       dateInput.value = '';
       await loadMyStaffLeaves();
     } else {
+      if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+        const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'submitLeave') : null;
+        if (meta) {
+          if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+            saveClientFormRateLimitLock('submitLeave', session.userId, meta);
+          }
+          if (staffForm && typeof renderFormRateLimitBanner === 'function') {
+            renderFormRateLimitBanner(staffForm, meta, submitBtn);
+          }
+        }
+      }
       showToast((res && res.message) || 'Failed to submit leave application.', 'error');
     }
   } catch (err) {
@@ -2560,8 +2654,8 @@ async function handleStaffSubmitLeave(e) {
     showToast('Error: ' + err.message, 'error');
   } finally {
     if (submitBtn) {
-      submitBtn.disabled = false;
       submitBtn.textContent = 'Submit Leave Application';
+      submitBtn.disabled = false;
     }
   }
 }
@@ -2775,12 +2869,24 @@ async function initProfilePage() {
   // 3. Setup password change form handler
   const pwForm = document.getElementById('changePasswordForm');
   if (pwForm) {
+    const initSaveBtn = document.getElementById('savePasswordBtn');
+    if (typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+      const existingPwLock = getClientFormRateLimitLock('changePassword', session.userId);
+      if (existingPwLock) {
+        renderFormRateLimitBanner(pwForm, existingPwLock, initSaveBtn);
+        if (typeof syncFormRateLimitLock === 'function') {
+          syncFormRateLimitLock('changePassword', session.userId, pwForm, initSaveBtn);
+        }
+      }
+    }
+
     pwForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = document.getElementById('savePasswordBtn');
+
       const currentPassword = document.getElementById('currentPassword').value;
       const newPassword = document.getElementById('newPassword').value;
       const confirmPassword = document.getElementById('confirmPassword').value;
-      const submitBtn = document.getElementById('savePasswordBtn');
 
       if (!newPassword || newPassword.length < 6) {
         showToast('New password must be at least 6 characters long.', 'error');
@@ -2800,17 +2906,31 @@ async function initProfilePage() {
       try {
         const res = await changePassword(session.userId, currentPassword, newPassword);
         if (res && res.success) {
+          if (typeof clearFormRateLimitBanner === 'function') {
+            clearFormRateLimitBanner(pwForm, submitBtn);
+          }
           showToast('Password updated successfully! Keep it secure.', 'success');
           pwForm.reset();
         } else {
-          showToast(res.message || 'Failed to update password. Please check your current password.', 'error');
+          if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+            const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'changePassword') : null;
+            if (meta) {
+              if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+                saveClientFormRateLimitLock('changePassword', session.userId, meta);
+              }
+              if (typeof renderFormRateLimitBanner === 'function') {
+                renderFormRateLimitBanner(pwForm, meta, submitBtn);
+              }
+            }
+          }
+          showToast((res && res.message) || 'Failed to update password. Please check your current password.', 'error');
         }
       } catch (err) {
         showToast('Error changing password: ' + err.message, 'error');
       } finally {
         if (submitBtn) {
-          submitBtn.disabled = false;
           submitBtn.textContent = 'Update Password';
+          submitBtn.disabled = false;
         }
       }
     });
@@ -2925,12 +3045,24 @@ async function initSettingsPage() {
   // 2. Wire Password Change Form (Available to Everyone)
   const pwForm = document.getElementById('changePasswordForm');
   if (pwForm) {
+    const initUpdateBtn = document.getElementById('btnUpdatePassword');
+    if (typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+      const existingPwLock = getClientFormRateLimitLock('changePassword', session.userId);
+      if (existingPwLock) {
+        renderFormRateLimitBanner(pwForm, existingPwLock, initUpdateBtn);
+        if (typeof syncFormRateLimitLock === 'function') {
+          syncFormRateLimitLock('changePassword', session.userId, pwForm, initUpdateBtn);
+        }
+      }
+    }
+
     pwForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = document.getElementById('btnUpdatePassword');
+
       const currentPassword = document.getElementById('currentPassword').value;
       const newPassword = document.getElementById('newPassword').value;
       const confirmPassword = document.getElementById('confirmPassword').value;
-      const submitBtn = document.getElementById('btnUpdatePassword');
 
       if (!newPassword || newPassword.length < 6) {
         showToast('New password must be at least 6 characters long.', 'error');
@@ -2947,15 +3079,31 @@ async function initSettingsPage() {
       try {
         const res = await changePassword(session.userId, currentPassword, newPassword);
         if (res && res.success) {
+          if (typeof clearFormRateLimitBanner === 'function') {
+            clearFormRateLimitBanner(pwForm, submitBtn);
+          }
           showToast('Password updated successfully! Keep it secure.', 'success');
           pwForm.reset();
         } else {
-          showToast(res.message || 'Failed to update password. Please check your current password.', 'error');
+          if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+            const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'changePassword') : null;
+            if (meta) {
+              if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+                saveClientFormRateLimitLock('changePassword', session.userId, meta);
+              }
+              if (typeof renderFormRateLimitBanner === 'function') {
+                renderFormRateLimitBanner(pwForm, meta, submitBtn);
+              }
+            }
+          }
+          showToast((res && res.message) || 'Failed to update password. Please check your current password.', 'error');
         }
       } catch (err) {
         showToast('Error changing password: ' + err.message, 'error');
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
       }
     });
   }
@@ -3094,11 +3242,31 @@ async function loadGoogleMapsKeyStatus() {
   const maskEl = document.getElementById('gmapsCurrentMask');
   const session = getSession();
   if (!badge) return;
+  const cleanRole = String(session?.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const isAdminSession = Boolean(
+    session &&
+    session.userToken &&
+    (String(session.userId || '').trim().toUpperCase() === 'EMP001' ||
+      cleanRole === 'superadmin' ||
+      cleanRole === 'admin' ||
+      cleanRole === 'administrator' ||
+      (typeof getRoleTier === 'function' && getRoleTier(session.userRole) <= 2))
+  );
+  if (!isAdminSession) {
+    badge.innerHTML = '<span class="ui-icon-inline"><span class="ui-icon-dot" style="background:#9CA3AF;"></span> Free OSM Mode</span>';
+    badge.style.background = '#F3F4F6';
+    badge.style.color = '#4B5563';
+    if (maskEl) maskEl.style.display = 'none';
+    return;
+  }
   try {
     const res = await fetch('/api/maps-config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'get', token: session?.userToken || '', empId: session?.userId || '' })
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.userToken}`
+      },
+      body: JSON.stringify({ action: 'get', token: session.userToken, empId: session.userId || '' })
     });
     if (res.ok) {
       const json = await res.json();
@@ -3130,12 +3298,20 @@ async function handleSaveGoogleMapsKey() {
   const session = getSession();
   const apiKey = (input?.value || '').trim();
 
+  if (!session || !session.userToken) {
+    showToast('Please sign in with an admin account first.', 'error');
+    return;
+  }
+
   if (btn) btn.disabled = true;
   try {
     const res = await fetch('/api/maps-config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'save', apiKey, token: session?.userToken || '', empId: session?.userId || '' })
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.userToken}`
+      },
+      body: JSON.stringify({ action: 'save', apiKey, token: session.userToken, empId: session.userId || '' })
     });
     const json = await res.json();
     if (json && json.success) {
@@ -3159,12 +3335,20 @@ async function handleTestGoogleMapsKey() {
   const session = getSession();
   const apiKey = (input?.value || '').trim();
 
+  if (!session || !session.userToken) {
+    showToast('Please sign in with an admin account first.', 'error');
+    return;
+  }
+
   if (btn) { btn.disabled = true; btn.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('loader', 14) : ''} Testing...</span>`; }
   try {
     const res = await fetch('/api/maps-config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'test', apiKey, token: session?.userToken || '', empId: session?.userId || '' })
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.userToken}`
+      },
+      body: JSON.stringify({ action: 'test', apiKey, token: session.userToken, empId: session.userId || '' })
     });
     const json = await res.json();
     if (out) {
@@ -3436,7 +3620,9 @@ function filterUsers() {
     if (field === 'branch') return (u.branch || '').toLowerCase().includes(q);
     if (field === 'multilogin') {
       const isEnabled = (typeof isUserMultiLoginAllowed === 'function') ? isUserMultiLoginAllowed(u) : Boolean(u.allowMultipleLogin);
-      const label = isEnabled ? 'enabled yes true multi allowed' : 'disabled no false single';
+      const maxCap = (typeof getUserMaxDailyLogins === 'function') ? getUserMaxDailyLogins(u) : (parseInt(u.maxDailyLogins, 10) || 0);
+      const capLabel = !isEnabled ? '' : (maxCap >= 2 ? ` max ${maxCap}/day ${maxCap} limit capped` : ' unlimited');
+      const label = (isEnabled ? 'enabled yes true multi allowed' : 'disabled no false single') + capLabel;
       return label.includes(q);
     }
     if (field === 'id') return (u.id || '').toLowerCase().includes(q);
@@ -3471,10 +3657,31 @@ function renderUsersTable(users) {
     const userTier = getRoleTier(u.role);
     const isSelf = (u.id === currentUsersSession?.userId);
     const canManageUser = isCallerSuperAdmin || ((myTier < userTier) && !isTargetSuperAdmin);
-    const canToggleMultiLogin = isCallerSuperAdmin || canManageUser || isSelf;
+    const isCallerAdminLevel = isCallerSuperAdmin || myTier <= 2;
+    const canToggleMultiLogin = isCallerSuperAdmin || (isCallerAdminLevel && !isTargetSuperAdmin && (canManageUser || isSelf));
     const isMultiLoginEnabled = (typeof isUserMultiLoginAllowed === 'function')
       ? isUserMultiLoginAllowed(u)
       : (u.allowMultipleLogin === true || String(u.allowMultipleLogin).toLowerCase() === 'true');
+    const userMaxDailyLogins = (typeof getUserMaxDailyLogins === 'function')
+      ? getUserMaxDailyLogins(u)
+      : (parseInt(u.maxDailyLogins, 10) >= 2 ? parseInt(u.maxDailyLogins, 10) : 0);
+    const presetLimitOptions = [0, 2, 3, 4, 5, 6, 8, 10];
+    const limitOptions = (userMaxDailyLogins >= 2 && !presetLimitOptions.includes(userMaxDailyLogins))
+      ? [...presetLimitOptions, userMaxDailyLogins].sort((a, b) => a - b)
+      : presetLimitOptions;
+    const inlineLimitControlHtml = isMultiLoginEnabled
+      ? (canToggleMultiLogin
+          ? `<select
+               id="multiLoginLimit_${safeId}"
+               aria-label="Daily check-in limit for ${safeName}"
+               onchange="updateUserMaxDailyLogins('${safeId}', this.value)"
+               title="Maximum check-ins allowed per day"
+               style="margin-top:4px;padding:2px 6px;font-size:0.72rem;font-weight:600;border:1px solid #DDD6FE;border-radius:6px;background:#F5F3FF;color:#5B21B6;cursor:pointer;font-variant-numeric:tabular-nums;"
+             >
+               ${limitOptions.map(val => `<option value="${val}" ${userMaxDailyLogins === val ? 'selected' : ''}>${val === 0 ? 'Unlimited' : `Max ${val}/day`}</option>`).join('')}
+             </select>`
+          : `<div style="margin-top:3px;font-size:0.71rem;font-weight:600;color:#6D28D9;font-variant-numeric:tabular-nums;">${userMaxDailyLogins >= 2 ? `Max ${userMaxDailyLogins}/day` : 'Unlimited'}</div>`)
+      : '';
 
     const leaderIdVal = String(u.leaderId || '').trim();
     const leaderUser = leaderIdVal
@@ -3489,6 +3696,18 @@ function renderUsersTable(users) {
           ? `<span style="font-size: 0.78rem; color: #374151; font-weight: 600;" class="tabular-nums">${escapeHtml(leaderIdVal)}</span>`
           : '<span class="text-muted" style="font-size:.8rem;">—</span>');
 
+    const resetLimitBtnHtml = isCallerAdminLevel
+      ? `<button
+           type="button"
+           class="icon-reset-limit-btn"
+           onclick="resetUserRateLimitFromUsers('${safeId}', '${escapeHtml(u.email || '')}', '${escapeHtml(deleteNameParam)}', this)"
+           title="Reset Login & Form Rate Limit (0/3)"
+           aria-label="Reset Rate Limit for ${safeName}"
+         >
+           ${typeof lucideIcon === 'function' ? lucideIcon('unlock', 14) : 'Reset'}
+         </button>`
+      : '';
+
     let actionButtonsHtml = '';
     if (isCallerSuperAdmin) {
       if (isTargetSuperAdmin) {
@@ -3501,6 +3720,7 @@ function renderUsersTable(users) {
               <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
             </svg>
           </button>
+          ${resetLimitBtnHtml}
           <span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.72rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master</span>
         `;
       } else {
@@ -3513,6 +3733,7 @@ function renderUsersTable(users) {
               <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
             </svg>
           </button>
+          ${resetLimitBtnHtml}
           ${isActive ? `
             <button type="button" class="icon-deactivate-btn" onclick="toggleUserStatus('${safeId}', '${u.status}')" title="Deactivate User" aria-label="Deactivate User">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -3539,9 +3760,15 @@ function renderUsersTable(users) {
       }
     } else {
       if (isTargetSuperAdmin) {
-        actionButtonsHtml = `<span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.72rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master</span>`;
+        actionButtonsHtml = `
+          ${resetLimitBtnHtml}
+          <span class="badge ui-icon-inline" style="background:#F5F3FF; color:#5B21B6; border:1px solid #DDD6FE; font-size:.72rem; font-weight:700;">${typeof lucideIcon === 'function' ? lucideIcon('crown', 12) : ''} Master</span>
+        `;
       } else if (!canManageUser && !isSelf) {
-        actionButtonsHtml = `<span class="badge ui-icon-inline" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.72rem; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Tier ${userTier} Protected</span>`;
+        actionButtonsHtml = `
+          ${resetLimitBtnHtml}
+          <span class="badge ui-icon-inline" style="background: rgba(107,114,128,0.12); color: #6B7280; font-size:.72rem; font-weight:600;">${typeof lucideIcon === 'function' ? lucideIcon('lock', 12) : ''} Tier ${userTier} Protected</span>
+        `;
       } else {
         actionButtonsHtml = `
           <button type="button" class="icon-edit-btn" onclick="openEditUserModal('${safeId}')" title="Edit User" aria-label="Edit User">
@@ -3552,6 +3779,7 @@ function renderUsersTable(users) {
               <path d="M8.1 12.2L6.8 17.2L11.8 15.9L8.1 12.2Z" fill="currentColor"/>
             </svg>
           </button>
+          ${resetLimitBtnHtml}
           ${!isSelf ? `
             ${isActive ? `
               <button type="button" class="icon-deactivate-btn" onclick="toggleUserStatus('${safeId}', '${u.status}')" title="Deactivate User" aria-label="Deactivate User">
@@ -3614,17 +3842,20 @@ function renderUsersTable(users) {
           </span>
         </td>
         <td style="text-align: center; white-space: nowrap;">
-          <button
-            type="button"
-            id="multiLoginBtn_${safeId}"
-            class="multi-login-toggle-btn ${isMultiLoginEnabled ? 'is-enabled' : 'is-disabled'}"
-            onclick="toggleUserMultipleLogin('${safeId}')"
-            ${!canToggleMultiLogin ? 'disabled' : ''}
-            title="${isMultiLoginEnabled ? 'Multiple daily logins enabled — click to Disable' : 'Single daily login only — click to Enable Multiple Logins'}"
-          >
-            <span class="toggle-track"><span class="toggle-thumb"></span></span>
-            <span>${isMultiLoginEnabled ? 'Enabled' : 'Disabled'}</span>
-          </button>
+          <div style="display:inline-flex;flex-direction:column;align-items:center;">
+            <button
+              type="button"
+              id="multiLoginBtn_${safeId}"
+              class="multi-login-toggle-btn ${isMultiLoginEnabled ? 'is-enabled' : 'is-disabled'}"
+              onclick="toggleUserMultipleLogin('${safeId}')"
+              ${!canToggleMultiLogin ? 'disabled' : ''}
+              title="${isMultiLoginEnabled ? 'Multiple daily logins enabled — click to Disable' : 'Single daily login only — click to Enable Multiple Logins'}"
+            >
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <span>${isMultiLoginEnabled ? 'Enabled' : 'Disabled'}</span>
+            </button>
+            ${inlineLimitControlHtml}
+          </div>
         </td>
         <td style="white-space: nowrap;">
           <div style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; gap: 5px !important;">
@@ -3642,10 +3873,15 @@ async function toggleUserMultipleLogin(id) {
 
   const isCallerSuperAdmin = (currentUsersSession?.userId === 'EMP001') || ((currentUsersSession?.userRole || '').toLowerCase() === 'superadmin');
   const myTier = getRoleTier(currentUsersSession?.userRole);
+  const isCallerAdminLevel = isCallerSuperAdmin || myTier <= 2;
   const userTier = getRoleTier(u.role);
   const isTargetSuperAdmin = (u.id === 'EMP001' || (u.role || '').toLowerCase() === 'superadmin');
   const isSelf = (u.id === currentUsersSession?.userId);
 
+  if (!isCallerAdminLevel) {
+    showToast('Permission denied: Only Admins or Super Admins can change Multiple Daily Logins.', 'error');
+    return;
+  }
   if (!isCallerSuperAdmin && (isTargetSuperAdmin || (!isSelf && userTier <= myTier))) {
     showToast('Hierarchy violation: You cannot modify login permissions of a user at or above your level.', 'error');
     return;
@@ -3654,6 +3890,9 @@ async function toggleUserMultipleLogin(id) {
   const currentlyEnabled = (typeof isUserMultiLoginAllowed === 'function')
     ? isUserMultiLoginAllowed(u)
     : Boolean(u.allowMultipleLogin);
+  const currentMaxCap = (typeof getUserMaxDailyLogins === 'function')
+    ? getUserMaxDailyLogins(u)
+    : (parseInt(u.maxDailyLogins, 10) >= 2 ? parseInt(u.maxDailyLogins, 10) : 0);
   const nextEnabled = !currentlyEnabled;
 
   // Optimistically update local state and UI immediately
@@ -3665,29 +3904,173 @@ async function toggleUserMultipleLogin(id) {
   filterUsers();
 
   try {
-    const res = await updateEmployee(id, { allowMultipleLogin: nextEnabled });
+    const res = await updateEmployee(id, { allowMultipleLogin: nextEnabled, maxDailyLogins: currentMaxCap });
     if (res && res.success) {
+      const confirmedEnabled = (res.data && res.data.allowMultipleLogin !== undefined)
+        ? (res.data.allowMultipleLogin === true || String(res.data.allowMultipleLogin).trim().toLowerCase() === 'true')
+        : nextEnabled;
+      const confirmedMax = (res.data && res.data.maxDailyLogins !== undefined)
+        ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(res.data.maxDailyLogins) : (parseInt(res.data.maxDailyLogins, 10) || 0))
+        : currentMaxCap;
+      u.allowMultipleLogin = confirmedEnabled;
+      u.maxDailyLogins = confirmedMax;
+      if (typeof setUserMultiLoginPermission === 'function') {
+        setUserMultiLoginPermission(id, confirmedEnabled);
+      }
+      if (typeof setUserMaxDailyLogins === 'function') {
+        setUserMaxDailyLogins(id, confirmedMax);
+      }
+      updateUsersHeaderBadges();
+      filterUsers();
       showToast(
-        nextEnabled
-          ? `Multiple daily logins enabled for ${u.name || id}.`
+        confirmedEnabled
+          ? `Multiple daily logins enabled for ${u.name || id}${confirmedMax >= 2 ? ` (Max ${confirmedMax}/day)` : ' (Unlimited)'}.`
           : `Multiple daily logins disabled for ${u.name || id}.`,
         'success'
       );
     } else {
-      showToast(
-        nextEnabled
-          ? `Multiple daily logins enabled for ${u.name || id}.`
-          : `Multiple daily logins disabled for ${u.name || id}.`,
-        'info'
-      );
+      // Revert optimistic toggle if backend rejected the update
+      u.allowMultipleLogin = currentlyEnabled;
+      if (typeof setUserMultiLoginPermission === 'function') {
+        setUserMultiLoginPermission(id, currentlyEnabled);
+      }
+      updateUsersHeaderBadges();
+      filterUsers();
+      showToast((res && res.message) || `Failed to update multiple daily logins for ${u.name || id}.`, 'error');
     }
   } catch (err) {
-    console.warn('Multi-login toggle remote sync note:', err);
+    console.warn('Multi-login toggle remote sync error:', err);
+    u.allowMultipleLogin = currentlyEnabled;
+    if (typeof setUserMultiLoginPermission === 'function') {
+      setUserMultiLoginPermission(id, currentlyEnabled);
+    }
+    updateUsersHeaderBadges();
+    filterUsers();
+    showToast('Could not save multiple daily login setting. Please try again.', 'error');
   }
+}
+
+async function updateUserMaxDailyLogins(id, rawValue) {
+  const u = allUsersList.find(x => x.id === id);
+  if (!u) return;
+
+  const isCallerSuperAdmin = (currentUsersSession?.userId === 'EMP001') || ((currentUsersSession?.userRole || '').toLowerCase() === 'superadmin');
+  const myTier = getRoleTier(currentUsersSession?.userRole);
+  const isCallerAdminLevel = isCallerSuperAdmin || myTier <= 2;
+  const userTier = getRoleTier(u.role);
+  const isTargetSuperAdmin = (u.id === 'EMP001' || (u.role || '').toLowerCase() === 'superadmin');
+  const isSelf = (u.id === currentUsersSession?.userId);
+
+  if (!isCallerAdminLevel) {
+    showToast('Permission denied: Only Admins or Super Admins can change daily login limits.', 'error');
+    filterUsers();
+    return;
+  }
+  if (!isCallerSuperAdmin && (isTargetSuperAdmin || (!isSelf && userTier <= myTier))) {
+    showToast('Hierarchy violation: You cannot modify login limits of a user at or above your level.', 'error');
+    filterUsers();
+    return;
+  }
+
+  const prevCap = (typeof getUserMaxDailyLogins === 'function')
+    ? getUserMaxDailyLogins(u)
+    : (parseInt(u.maxDailyLogins, 10) >= 2 ? parseInt(u.maxDailyLogins, 10) : 0);
+  const nextCap = (typeof normalizeMaxDailyLogins === 'function')
+    ? normalizeMaxDailyLogins(rawValue)
+    : (parseInt(rawValue, 10) >= 2 ? Math.min(20, parseInt(rawValue, 10)) : 0);
+
+  if (nextCap === prevCap) return;
+
+  u.maxDailyLogins = nextCap;
+  if (typeof setUserMaxDailyLogins === 'function') {
+    setUserMaxDailyLogins(id, nextCap);
+  }
+
+  try {
+    const res = await updateEmployee(id, { allowMultipleLogin: true, maxDailyLogins: nextCap });
+    if (res && res.success) {
+      const confirmedCap = (res.data && res.data.maxDailyLogins !== undefined)
+        ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(res.data.maxDailyLogins) : nextCap)
+        : nextCap;
+      u.maxDailyLogins = confirmedCap;
+      if (typeof setUserMaxDailyLogins === 'function') {
+        setUserMaxDailyLogins(id, confirmedCap);
+      }
+      filterUsers();
+      showToast(
+        confirmedCap >= 2
+          ? `Daily check-in limit set to Max ${confirmedCap}/day for ${u.name || id}.`
+          : `Daily check-in limit set to Unlimited for ${u.name || id}.`,
+        'success'
+      );
+    } else {
+      u.maxDailyLogins = prevCap;
+      if (typeof setUserMaxDailyLogins === 'function') {
+        setUserMaxDailyLogins(id, prevCap);
+      }
+      filterUsers();
+      showToast((res && res.message) || `Failed to update daily check-in limit for ${u.name || id}.`, 'error');
+    }
+  } catch (err) {
+    console.warn('Max daily logins update error:', err);
+    u.maxDailyLogins = prevCap;
+    if (typeof setUserMaxDailyLogins === 'function') {
+      setUserMaxDailyLogins(id, prevCap);
+    }
+    filterUsers();
+    showToast('Could not save daily check-in limit. Please try again.', 'error');
+  }
+}
+
+function syncUserFormMultiLoginLimitPresetState() {
+  const inputEl = document.getElementById('userFormMaxDailyLogins');
+  const presetsWrap = document.getElementById('userFormMaxDailyLoginsPresets');
+  if (!presetsWrap) return;
+  const rawVal = inputEl ? String(inputEl.value || '').trim() : '';
+  const activeKey = (rawVal === '' || rawVal === '0') ? '' : rawVal;
+  const buttons = presetsWrap.querySelectorAll('button[data-max-login-preset]');
+  buttons.forEach(btn => {
+    const presetVal = btn.getAttribute('data-max-login-preset') || '';
+    const isActive = presetVal === activeKey;
+    btn.style.background = isActive ? '#6D28D9' : '#FFFFFF';
+    btn.style.color = isActive ? '#FFFFFF' : '#5B21B6';
+    btn.style.borderColor = isActive ? '#6D28D9' : '#C4B5FD';
+  });
+}
+
+function syncUserFormMultiLoginLimitVisibility() {
+  const multiEl = document.getElementById('userFormAllowMultipleLogin');
+  const wrapEl = document.getElementById('userFormMaxDailyLoginsWrap');
+  const inputEl = document.getElementById('userFormMaxDailyLogins');
+  const presetsWrap = document.getElementById('userFormMaxDailyLoginsPresets');
+  if (!wrapEl) return;
+  const isEnabled = Boolean(multiEl && multiEl.checked);
+  const isDisabled = Boolean(multiEl && multiEl.disabled);
+  wrapEl.style.display = isEnabled ? 'block' : 'none';
+  if (inputEl) inputEl.disabled = isDisabled;
+  if (presetsWrap) {
+    presetsWrap.querySelectorAll('button[data-max-login-preset]').forEach(btn => {
+      btn.disabled = isDisabled;
+      btn.style.opacity = isDisabled ? '0.6' : '1';
+      btn.style.cursor = isDisabled ? 'not-allowed' : 'pointer';
+    });
+  }
+  syncUserFormMultiLoginLimitPresetState();
+}
+
+function setUserFormMaxDailyLoginsPreset(val) {
+  const inputEl = document.getElementById('userFormMaxDailyLogins');
+  if (!inputEl || inputEl.disabled) return;
+  inputEl.value = val ? String(val) : '';
+  syncUserFormMultiLoginLimitPresetState();
 }
 
 if (typeof window !== 'undefined') {
   window.toggleUserMultipleLogin = toggleUserMultipleLogin;
+  window.updateUserMaxDailyLogins = updateUserMaxDailyLogins;
+  window.syncUserFormMultiLoginLimitVisibility = syncUserFormMultiLoginLimitVisibility;
+  window.syncUserFormMultiLoginLimitPresetState = syncUserFormMultiLoginLimitPresetState;
+  window.setUserFormMaxDailyLoginsPreset = setUserFormMaxDailyLoginsPreset;
 }
 
 function openAddUserModal() {
@@ -3720,7 +4103,16 @@ function openAddUserModal() {
   if (wmEl) wmEl.value = 'onsite';
 
   const multiEl = document.getElementById('userFormAllowMultipleLogin');
-  if (multiEl) multiEl.checked = false;
+  if (multiEl) {
+    multiEl.checked = false;
+    multiEl.disabled = false;
+  }
+  const maxLoginsEl = document.getElementById('userFormMaxDailyLogins');
+  if (maxLoginsEl) {
+    maxLoginsEl.value = '';
+    maxLoginsEl.disabled = false;
+  }
+  syncUserFormMultiLoginLimitVisibility();
 
   const delBtn = document.getElementById('userModalDeleteBtn');
   if (delBtn) delBtn.style.display = 'none';
@@ -3797,11 +4189,22 @@ function openEditUserModal(userId) {
   if (wmEl) wmEl.value = (u.workMode || 'onsite').toLowerCase();
 
   const multiEl = document.getElementById('userFormAllowMultipleLogin');
+  const maxLoginsEl = document.getElementById('userFormMaxDailyLogins');
+  const isCallerAdminLevel = isCallerSuperAdmin || myTier <= 2;
   if (multiEl) {
     multiEl.checked = (typeof isUserMultiLoginAllowed === 'function')
       ? isUserMultiLoginAllowed(u)
       : Boolean(u.allowMultipleLogin);
+    multiEl.disabled = !isCallerAdminLevel;
   }
+  if (maxLoginsEl) {
+    const existingCap = (typeof getUserMaxDailyLogins === 'function')
+      ? getUserMaxDailyLogins(u)
+      : (parseInt(u.maxDailyLogins, 10) >= 2 ? parseInt(u.maxDailyLogins, 10) : 0);
+    maxLoginsEl.value = existingCap >= 2 ? String(existingCap) : '';
+    maxLoginsEl.disabled = !isCallerAdminLevel;
+  }
+  syncUserFormMultiLoginLimitVisibility();
 
   // Render assigned company assets for this user
   const assetsSec = document.getElementById('userModalAssetsSection');
@@ -3871,6 +4274,25 @@ async function handleSaveUser(e) {
   const leaderId = leaderEl ? String(leaderEl.value || '').trim() : '';
   const multiEl = document.getElementById('userFormAllowMultipleLogin');
   const allowMultipleLogin = multiEl ? Boolean(multiEl.checked) : false;
+  const maxLoginsEl = document.getElementById('userFormMaxDailyLogins');
+  const rawMaxLogins = maxLoginsEl ? String(maxLoginsEl.value || '').trim() : '';
+  let maxDailyLogins = 0;
+  if (allowMultipleLogin && rawMaxLogins !== '' && rawMaxLogins !== '0') {
+    if (!/^\d+$/.test(rawMaxLogins)) {
+      showToast('Daily check-in limit must be a whole number between 2 and 20, or left blank for Unlimited.', 'error');
+      return;
+    }
+    const parsedCap = parseInt(rawMaxLogins, 10);
+    if (parsedCap < 2 || parsedCap > 20) {
+      showToast('Daily check-in limit must be between 2 and 20, or left blank for Unlimited.', 'error');
+      return;
+    }
+    maxDailyLogins = parsedCap;
+  } else if (!allowMultipleLogin && id) {
+    // Preserve existing configured cap when toggling Multiple Daily Logins off in the modal
+    const origUser = allUsersList.find(x => x.id === id);
+    maxDailyLogins = origUser && typeof getUserMaxDailyLogins === 'function' ? getUserMaxDailyLogins(origUser) : 0;
+  }
 
   const submitBtn = e.target.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
@@ -3909,7 +4331,8 @@ async function handleSaveUser(e) {
         branch,
         workMode,
         leaderId,
-        allowMultipleLogin
+        allowMultipleLogin,
+        maxDailyLogins
       };
       if (id !== 'EMP001') {
         updatePayload.role = role;
@@ -3945,7 +4368,7 @@ async function handleSaveUser(e) {
         if (submitBtn) submitBtn.disabled = false;
         return;
       }
-      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode, leaderId, allowMultipleLogin });
+      const res = await addEmployee({ name, email, password, department, phone, role, branch, workMode, leaderId, allowMultipleLogin, maxDailyLogins });
       if (res.success) {
         showToast('User created successfully!', 'success');
         closeUserModal();
@@ -5355,6 +5778,30 @@ async function confirmDeleteBranch(branchId, name) {
     showToast('Error: ' + err.message, 'error');
   }
 }
+async function resetUserRateLimitFromUsers(empId, email, name, triggerBtn) {
+  if (typeof unlockRateLimit !== 'function') {
+    showToast('Rate-limit reset service unavailable.', 'error');
+    return;
+  }
+  const primarySubject = String(email || empId || '').trim();
+  const altSubjectKey = email && empId ? String(empId).trim() : '';
+  if (!primarySubject) return;
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = await unlockRateLimit('all', primarySubject, altSubjectKey ? { altSubjectKey } : {});
+    if (res && res.success) {
+      showToast(`Reset login & form rate limits (0/3) for ${name || primarySubject}.`, 'success');
+    } else {
+      showToast((res && res.message) || 'Failed to reset rate limit.', 'error');
+    }
+  } finally {
+    if (triggerBtn && document.body.contains(triggerBtn)) {
+      triggerBtn.disabled = false;
+    }
+  }
+}
 
-
+if (typeof window !== 'undefined') {
+  window.resetUserRateLimitFromUsers = resetUserRateLimitFromUsers;
+}
 

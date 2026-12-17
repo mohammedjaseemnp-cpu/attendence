@@ -162,6 +162,7 @@ export function AdminSidebar({
   isPinned,
   onHoverChange,
   onTogglePin,
+  activeRateAlertsCount,
 }: {
   perms: SidebarPermissions;
   pageKey: string;
@@ -171,6 +172,7 @@ export function AdminSidebar({
   isPinned: boolean;
   onHoverChange: (hovered: boolean) => void;
   onTogglePin: () => void;
+  activeRateAlertsCount: number;
 }) {
   const isMgmtRoute = isManagementRoute(pageKey);
   const [mgmtOpen, setMgmtOpen] = useState<boolean>(true);
@@ -406,8 +408,24 @@ export function AdminSidebar({
                       <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
                       <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
                     </svg>
+                    {activeRateAlertsCount > 0 && perms.canAuditTrail && (
+                      <span
+                        className="nav-group-alert-dot"
+                        title={`${activeRateAlertsCount} active rate-limit ${activeRateAlertsCount === 1 ? 'alert' : 'alerts'}`}
+                      >
+                        {activeRateAlertsCount}
+                      </span>
+                    )}
                   </span>
                   <span className="nav-label-text nav-item-text">Management</span>
+                  {activeRateAlertsCount > 0 && perms.canAuditTrail && !mgmtOpen && (
+                    <span
+                      className="nav-alert-count"
+                      title={`${activeRateAlertsCount} repeat rate-limit ${activeRateAlertsCount === 1 ? 'alert' : 'alerts'}`}
+                    >
+                      {activeRateAlertsCount}
+                    </span>
+                  )}
                   <svg
                     className="nav-group-arrow"
                     viewBox="0 0 24 24"
@@ -599,6 +617,14 @@ export function AdminSidebar({
                         </svg>
                       </span>
                       <span className="nav-item-text">Audit Trail</span>
+                      {activeRateAlertsCount > 0 && (
+                        <span
+                          className="nav-alert-count"
+                          title={`${activeRateAlertsCount} repeat rate-limit ${activeRateAlertsCount === 1 ? 'alert' : 'alerts'}`}
+                        >
+                          {activeRateAlertsCount}
+                        </span>
+                      )}
                     </NavLink>
                   )}
 
@@ -825,8 +851,73 @@ export default function AdminLayout() {
   );
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
+  const [activeRateAlerts, setActiveRateAlerts] = useState<any[]>([]);
+  const [unlockingAlertKey, setUnlockingAlertKey] = useState<string>('');
+  const activeRateAlertsCount = activeRateAlerts.length;
 
   const isExpanded = isHovered || isPinned;
+
+  const enrichBannerAlert = useCallback((alert: any) => {
+    if (!alert || typeof alert !== 'object') return alert;
+    let emps: any[] = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+      if (Array.isArray(parsed)) emps = parsed;
+    } catch (_) {}
+    const isLogin = alert.formKey === 'login';
+    const rawSubj = String(alert.subjectKey || '').trim().toLowerCase();
+    const rawEmail = String(alert.email || (isLogin ? rawSubj : '') || '').trim().toLowerCase();
+    const rawUid = String(alert.userId || '').trim().toLowerCase();
+    const match = emps.find((e) => {
+      if (!e) return false;
+      const eid = String(e.id || '').trim().toLowerCase();
+      const ee = String(e.email || '').trim().toLowerCase();
+      return (rawUid && eid === rawUid) || (rawEmail && ee === rawEmail) || (rawSubj && (eid === rawSubj || ee === rawSubj));
+    });
+    const loginId = rawEmail || (match && match.email ? String(match.email).trim() : '') || (isLogin ? rawSubj : '');
+    const userId = String(alert.userId || (match && match.id) || (!isLogin ? rawSubj.toUpperCase() : '')).trim();
+    const resolvedRole = String((match && match.role) || alert.userRole || '').trim();
+    const displayName = (match && match.name)
+      || (alert.userName && (!loginId || String(alert.userName).trim().toLowerCase() !== loginId.toLowerCase()) ? alert.userName : '')
+      || (isLogin ? (loginId ? 'Unregistered Login' : 'Unknown User') : (userId || rawSubj || 'Unknown User'));
+    const altSubjectKey = isLogin ? userId : loginId;
+    return {
+      ...alert,
+      resolvedDisplayName: displayName,
+      resolvedLoginId: loginId,
+      resolvedUserId: userId,
+      resolvedRole,
+      resolvedAltSubjectKey: altSubjectKey,
+    };
+  }, []);
+
+  const refreshRateAlertBadge = useCallback((force = false) => {
+    if (typeof window === 'undefined') return;
+    const w = window as any;
+    const p = readAdminPermissions();
+    if (!p.canAuditTrail || typeof w.getRateLimitAlerts !== 'function') return;
+    const now = Date.now();
+    if (!force && w.__rateAlertsBadgeFetchedAt && (now - w.__rateAlertsBadgeFetchedAt) < 5000) {
+      return;
+    }
+    w.__rateAlertsBadgeFetchedAt = now;
+
+    const warmEmp =
+      typeof w.getEmployees === 'function' && !localStorage.getItem('techy_employees')
+        ? w.getEmployees().catch(() => null)
+        : Promise.resolve(null);
+
+    Promise.all([w.getRateLimitAlerts(false), warmEmp])
+      .then(([res]) => {
+        if (res && res.success && Array.isArray(res.data)) {
+          const active = res.data
+            .filter((a: any) => a && String(a.status || 'active').toLowerCase() === 'active')
+            .map(enrichBannerAlert);
+          setActiveRateAlerts(active);
+        }
+      })
+      .catch(() => {});
+  }, [enrichBannerAlert]);
 
   const refreshSidebarState = useCallback(() => {
     setPerms(readAdminPermissions());
@@ -841,31 +932,71 @@ export default function AdminLayout() {
     ensureScriptsLoaded(CORE_ADMIN_SCRIPTS)
       .then(() => {
         refreshSidebarState();
+        refreshRateAlertBadge(true);
       })
       .catch(() => {});
 
     const onStorageOrRolesUpdate = () => {
       refreshSidebarState();
     };
+    const onRateAlertsUpdated = () => {
+      refreshRateAlertBadge(true);
+    };
+    const onFocusRefresh = () => {
+      refreshRateAlertBadge(false);
+    };
     window.addEventListener('storage', onStorageOrRolesUpdate);
     window.addEventListener('techy_roles_updated', onStorageOrRolesUpdate);
+    window.addEventListener('techy_rate_alerts_updated', onRateAlertsUpdated);
+    window.addEventListener('focus', onFocusRefresh);
+
+    const pollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        refreshRateAlertBadge(false);
+      }
+    }, 20000);
 
     return () => {
       window.removeEventListener('storage', onStorageOrRolesUpdate);
       window.removeEventListener('techy_roles_updated', onStorageOrRolesUpdate);
+      window.removeEventListener('techy_rate_alerts_updated', onRateAlertsUpdated);
+      window.removeEventListener('focus', onFocusRefresh);
+      window.clearInterval(pollTimer);
     };
-  }, [refreshSidebarState]);
+  }, [refreshSidebarState, refreshRateAlertBadge]);
 
-  // Re-evaluate permissions and enforce page access whenever route changes
+  // Re-evaluate permissions, enforce page access, and refresh alerts whenever route changes
   useEffect(() => {
     refreshSidebarState();
+    refreshRateAlertBadge(false);
     if (typeof window !== 'undefined') {
       const w = window as any;
       if (typeof w.enforcePagePermission === 'function') {
         w.enforcePagePermission(pageKey);
       }
     }
-  }, [location.pathname, location.search, pageKey, refreshSidebarState]);
+  }, [location.pathname, location.search, pageKey, refreshSidebarState, refreshRateAlertBadge]);
+
+  const handleQuickUnlockAlert = useCallback(async (alert: any) => {
+    const w = window as any;
+    if (!alert || typeof w.unlockRateLimit !== 'function') return;
+    const key = `${alert.formKey}:${alert.subjectKey}`;
+    setUnlockingAlertKey(key);
+    try {
+      const extra = alert.resolvedAltSubjectKey ? { altSubjectKey: alert.resolvedAltSubjectKey } : {};
+      const res = await w.unlockRateLimit(alert.formKey, alert.subjectKey, extra);
+      if (res && res.success) {
+        if (typeof w.showToast === 'function') {
+          w.showToast(res.message || 'Permission granted: quota reset to 0/3 for today.', 'success');
+        }
+        refreshRateAlertBadge(true);
+      } else if (typeof w.showToast === 'function') {
+        w.showToast((res && res.message) || 'Failed to allow request again.', 'error');
+      }
+    } finally {
+      setUnlockingAlertKey('');
+    }
+  }, [refreshRateAlertBadge]);
 
   const handleLogout = useCallback(async () => {
     const w = window as any;
@@ -878,6 +1009,11 @@ export default function AdminLayout() {
       navigate('/');
     }
   }, [navigate]);
+
+  const showTopAlertBanner = perms.canAuditTrail && activeRateAlerts.length > 0 && pageKey !== 'audit-trail';
+  const primaryAlert = showTopAlertBanner ? activeRateAlerts[0] : null;
+  const primaryAlertKey = primaryAlert ? `${primaryAlert.formKey}:${primaryAlert.subjectKey}` : '';
+  const primaryRetryCount = primaryAlert ? Number(primaryAlert.repeatCount || 0) : 0;
 
   return (
     <div className={`app-layout ios-app-layout${isExpanded ? ' sidebar-expanded' : ' sidebar-collapsed'}`}>
@@ -895,9 +1031,51 @@ export default function AdminLayout() {
         isPinned={isPinned}
         onHoverChange={setIsHovered}
         onTogglePin={() => setIsPinned((prev) => !prev)}
+        activeRateAlertsCount={activeRateAlertsCount}
       />
       <AdminHeader userName={perms.userName} />
       <main className="main-content">
+        {showTopAlertBanner && primaryAlert && (
+          <div className="admin-rate-alert-banner" role="alert" id="adminTopRateAlertBanner">
+            <div className="admin-rate-alert-main">
+              <span className="admin-rate-alert-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  <line x1="12" y1="8" x2="12" y2="12"></line>
+                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+              </span>
+              <div className="admin-rate-alert-copy">
+                <div className="admin-rate-alert-title">
+                  Rate-Limit Alert ({activeRateAlertsCount} active)
+                </div>
+                <div className="admin-rate-alert-detail">
+                  <strong>{primaryAlert.resolvedDisplayName}</strong>
+                  {primaryAlert.resolvedRole ? ` (${primaryAlert.resolvedRole})` : ''}
+                  {primaryAlert.resolvedLoginId ? ` · Trying Login ID: ${primaryAlert.resolvedLoginId}` : (primaryAlert.resolvedUserId ? ` · ID: ${primaryAlert.resolvedUserId}` : '')}
+                  {` · ${primaryAlert.formLabel || primaryAlert.formKey}`}
+                  {primaryRetryCount > 0
+                    ? ` (${primaryRetryCount} blocked ${primaryRetryCount === 1 ? 'retry' : 'retries'})`
+                    : ' (3/3 daily limit reached)'}
+                  {activeRateAlertsCount > 1 ? ` · +${activeRateAlertsCount - 1} more` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="admin-rate-alert-actions">
+              <button
+                type="button"
+                className="audit-alert-btn-allow admin-rate-alert-btn"
+                disabled={unlockingAlertKey === primaryAlertKey}
+                onClick={() => handleQuickUnlockAlert(primaryAlert)}
+              >
+                {unlockingAlertKey === primaryAlertKey ? 'Resetting...' : 'Reset & Allow Again'}
+              </button>
+              <Link to="/admin/audit-trail" className="audit-alert-btn-dismiss admin-rate-alert-btn">
+                Review in Audit Trail
+              </Link>
+            </div>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

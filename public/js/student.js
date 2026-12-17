@@ -65,7 +65,8 @@ function initStudentPortalCommon() {
       toggleSidebar();
     });
   }
-  if (typeof getSettings === 'function' && typeof configureLocationPolicy === 'function') {
+  const activeSession = typeof getSession === 'function' ? getSession() : null;
+  if (activeSession && activeSession.userToken && typeof getSettings === 'function' && typeof configureLocationPolicy === 'function') {
     getSettings().then((r) => {
       if (r && r.success && r.data) configureLocationPolicy(r.data);
     }).catch(() => {});
@@ -242,11 +243,29 @@ async function refreshTodayStatus(userId, options = {}) {
       if (noticeEl) noticeEl.style.display = 'none';
     } else if (att.checkInTime && !att.checkOutTime) {
       // Checked in, not checked out
+      const hasServerMultiActive = att && att.allowMultipleLogin !== undefined && att.allowMultipleLogin !== null && String(att.allowMultipleLogin).trim() !== '';
+      const multiAllowedActive = hasServerMultiActive
+        ? (att.allowMultipleLogin === true || String(att.allowMultipleLogin).trim().toLowerCase() === 'true')
+        : (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId));
+      if (hasServerMultiActive && typeof setUserMultiLoginPermission === 'function') {
+        setUserMultiLoginPermission(userId, multiAllowedActive);
+      }
+      const hasServerMaxActive = att && att.maxDailyLogins !== undefined && att.maxDailyLogins !== null && String(att.maxDailyLogins).trim() !== '';
+      const maxDailyActive = hasServerMaxActive
+        ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(att.maxDailyLogins) : Math.max(0, parseInt(att.maxDailyLogins, 10) || 0))
+        : ((typeof getUserMaxDailyLogins === 'function') ? getUserMaxDailyLogins(userId) : 0);
+      if (hasServerMaxActive && typeof setUserMaxDailyLogins === 'function') {
+        setUserMaxDailyLogins(userId, maxDailyActive);
+      }
+      const hasDailyCapActive = multiAllowedActive && maxDailyActive >= 2;
       const sessionNum = att.checkInCount || att.sessionCount || 1;
       const outNum = att.checkOutCount !== undefined ? att.checkOutCount : Math.max(0, sessionNum - 1);
-      const sessionSuffix = sessionNum > 1 ? ` · Session #${sessionNum} (${sessionNum} In / ${outNum} Out)` : '';
+      const sessionSuffix = hasDailyCapActive
+        ? ` · Session #${sessionNum} of ${maxDailyActive}`
+        : (sessionNum > 1 ? ` · Session #${sessionNum} (${sessionNum} In / ${outNum} Out)` : '');
       if (statusBadge) {
         statusBadge.className = att.status === 'Late' ? 'badge badge-late' : 'badge badge-present';
+        statusBadge.style.fontVariantNumeric = 'tabular-nums';
         statusBadge.textContent = (att.status === 'Late' ? 'Checked In (Late)' : 'Checked In (Present)') + sessionSuffix;
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
@@ -271,14 +290,40 @@ async function refreshTodayStatus(userId, options = {}) {
       if (noticeEl) noticeEl.style.display = 'none';
     } else {
       // Checked out for current session today
-      const multiAllowed = (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId)) || Boolean(att.allowMultipleLogin);
+      const hasServerMulti = att && att.allowMultipleLogin !== undefined && att.allowMultipleLogin !== null && String(att.allowMultipleLogin).trim() !== '';
+      const multiAllowed = hasServerMulti
+        ? (att.allowMultipleLogin === true || String(att.allowMultipleLogin).trim().toLowerCase() === 'true')
+        : (typeof isUserMultiLoginAllowed === 'function' && isUserMultiLoginAllowed(userId));
+      if (hasServerMulti && typeof setUserMultiLoginPermission === 'function') {
+        setUserMultiLoginPermission(userId, multiAllowed);
+      }
+      const hasServerMax = att && att.maxDailyLogins !== undefined && att.maxDailyLogins !== null && String(att.maxDailyLogins).trim() !== '';
+      const maxDaily = hasServerMax
+        ? ((typeof normalizeMaxDailyLogins === 'function') ? normalizeMaxDailyLogins(att.maxDailyLogins) : Math.max(0, parseInt(att.maxDailyLogins, 10) || 0))
+        : ((typeof getUserMaxDailyLogins === 'function') ? getUserMaxDailyLogins(userId) : 0);
+      if (hasServerMax && typeof setUserMaxDailyLogins === 'function') {
+        setUserMaxDailyLogins(userId, maxDaily);
+      }
       const sessionNum = att.checkInCount || att.sessionCount || 1;
       const outNum = att.checkOutCount !== undefined ? att.checkOutCount : sessionNum;
+      const hasDailyCap = multiAllowed && maxDaily >= 2;
+      const limitReached = Boolean(att.dailyLimitReached) || (hasDailyCap && sessionNum >= maxDaily);
+      const remainingLogins = hasDailyCap ? Math.max(0, maxDaily - sessionNum) : null;
+
       if (statusBadge) {
-        statusBadge.className = 'badge badge-present';
-        statusBadge.textContent = multiAllowed
-          ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
-          : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
+        statusBadge.style.fontVariantNumeric = 'tabular-nums';
+        if (multiAllowed && limitReached) {
+          statusBadge.className = 'badge badge-late';
+          statusBadge.textContent = `Limit Reached · ${sessionNum}/${maxDaily} Sessions`;
+        } else if (hasDailyCap) {
+          statusBadge.className = 'badge badge-present';
+          statusBadge.textContent = `Completed · ${sessionNum}/${maxDaily} Sessions`;
+        } else {
+          statusBadge.className = 'badge badge-present';
+          statusBadge.textContent = multiAllowed
+            ? `Completed · ${sessionNum} In / ${outNum} Out · Multi-Login Active`
+            : (sessionNum > 1 ? `Completed · ${sessionNum} In / ${outNum} Out` : 'Completed (Checked Out)');
+        }
       }
       if (checkInTimeEl) checkInTimeEl.textContent = formatTime(att.checkInTime);
       if (checkOutTimeEl) checkOutTimeEl.textContent = formatTime(att.checkOutTime);
@@ -310,20 +355,34 @@ async function refreshTodayStatus(userId, options = {}) {
           : '';
         checkOutLocEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;"><span style="display:inline-flex;align-items:center;gap:4px;color:#059669;" title="${escapeHtml(outAddr)}">${typeof lucideIcon === 'function' ? lucideIcon('map-pin', 13) : ''} ${escapeHtml(outAddr.length > 35 ? outAddr.slice(0, 35) + '...' : outAddr)}</span>${outBadgeHtml}</div>`;
       }
-      if (multiAllowed) {
+      if (multiAllowed && !limitReached) {
         if (checkInBtn) {
           checkInBtn.style.display = 'inline-flex';
           checkInBtn.innerHTML = `${typeof lucideIcon === 'function' ? lucideIcon('camera', 16) : ''} Check In Again (New Session)`;
         }
         if (checkOutBtn) checkOutBtn.style.display = 'none';
         if (noticeEl) {
+          noticeEl.className = (hasDailyCap && remainingLogins === 1) ? 'alert alert-warning' : 'alert alert-success';
           noticeEl.style.display = 'block';
-          noticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 14) : ''} Session #${sessionNum} completed. Multiple daily logins enabled — you can check in again for a new session.</span>`;
+          if (hasDailyCap) {
+            noticeEl.innerHTML = `<span class="ui-icon-inline" style="font-variant-numeric:tabular-nums;">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 14) : ''} Session #${sessionNum} completed (${sessionNum} of ${maxDaily} daily check-ins used · ${remainingLogins} remaining today). You can check in again for a new session.</span>`;
+          } else {
+            noticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('refresh-cw', 14) : ''} Session #${sessionNum} completed. Multiple daily logins enabled — you can check in again for a new session.</span>`;
+          }
+        }
+      } else if (multiAllowed && limitReached) {
+        if (checkInBtn) checkInBtn.style.display = 'none';
+        if (checkOutBtn) checkOutBtn.style.display = 'none';
+        if (noticeEl) {
+          noticeEl.className = 'alert alert-warning';
+          noticeEl.style.display = 'block';
+          noticeEl.innerHTML = `<span class="ui-icon-inline" style="font-variant-numeric:tabular-nums;">${typeof lucideIcon === 'function' ? lucideIcon('alert-circle', 15) : ''} Daily check-in limit reached — ${sessionNum} of ${maxDaily} sessions completed today.</span>`;
         }
       } else {
         if (checkInBtn) checkInBtn.style.display = 'none';
         if (checkOutBtn) checkOutBtn.style.display = 'none';
         if (noticeEl) {
+          noticeEl.className = 'alert alert-success';
           noticeEl.style.display = 'block';
           noticeEl.innerHTML = `<span class="ui-icon-inline">${typeof lucideIcon === 'function' ? lucideIcon('check-circle', 15) : ''} You have completed attendance for today.</span>`;
         }
@@ -362,10 +421,22 @@ async function loadDashboardStats(userId) {
       return parseInt(parts[0], 10) === currentYear && parseInt(parts[1], 10) === currentMonth;
     });
 
+    // Deduplicate same-day multi-login sessions so multiple check-ins on one day count as 1 attendance day
+    const dayStatusMap = {};
+    records.forEach((r, idx) => {
+      const dateKey = r && r.date
+        ? (typeof normalizeAttendanceDateKey === 'function' ? normalizeAttendanceDateKey(r.date) : String(r.date).split('T')[0])
+        : `row_${idx}`;
+      const st = (r && r.status ? String(r.status) : '').toLowerCase();
+      if (!dayStatusMap[dateKey]) {
+        dayStatusMap[dateKey] = st === 'late' ? 'late' : 'present';
+      } else if (dayStatusMap[dateKey] === 'late' && st !== 'late') {
+        // Keep earliest/primary session status if already recorded; only count day once
+      }
+    });
     let present = 0, late = 0;
-    records.forEach(r => {
-      const st = (r.status || '').toLowerCase();
-      if (st === 'late') late++;
+    Object.keys(dayStatusMap).forEach(dk => {
+      if (dayStatusMap[dk] === 'late') late++;
       else present++;
     });
 
@@ -440,7 +511,9 @@ function isStudentAttendanceStateMismatch(msg) {
     m.includes('currently checked in') ||
     m.includes('already checked in') ||
     m.includes('already checked out') ||
-    m.includes('no check-in record')
+    m.includes('no check-in record') ||
+    m.includes('daily check-in limit') ||
+    m.includes('limit reached')
   );
 }
 
@@ -1233,8 +1306,21 @@ async function initLeavePage() {
   // Handle leave form submission
   const leaveForm = document.getElementById('leaveForm');
   if (leaveForm) {
+    const leaveSubmitBtn = leaveForm.querySelector('button[type="submit"]');
+    if (typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+      const existingLeaveLock = getClientFormRateLimitLock('submitLeave', session.userId);
+      if (existingLeaveLock) {
+        renderFormRateLimitBanner(leaveForm, existingLeaveLock, leaveSubmitBtn);
+        if (typeof syncFormRateLimitLock === 'function') {
+          syncFormRateLimitLock('submitLeave', session.userId, leaveForm, leaveSubmitBtn);
+        }
+      }
+    }
+
     leaveForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = leaveForm.querySelector('button[type="submit"]');
+
       const date = document.getElementById('leaveDate').value;
       const reason = document.getElementById('leaveReason').value.trim();
 
@@ -1243,22 +1329,37 @@ async function initLeavePage() {
         return;
       }
 
-      const submitBtn = leaveForm.querySelector('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = true;
 
       try {
         const res = await submitLeave(session.userId, date, reason);
         if (res.success) {
+          if (typeof clearFormRateLimitBanner === 'function') {
+            clearFormRateLimitBanner(leaveForm, submitBtn);
+          }
           showToast('Leave request submitted successfully!', 'success');
           leaveForm.reset();
           await loadMyLeaves(session.userId);
         } else {
+          if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+            const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'submitLeave') : null;
+            if (meta) {
+              if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+                saveClientFormRateLimitLock('submitLeave', session.userId, meta);
+              }
+              if (typeof renderFormRateLimitBanner === 'function') {
+                renderFormRateLimitBanner(leaveForm, meta, submitBtn);
+              }
+            }
+          }
           showToast(res.message || 'Failed to submit leave request', 'error');
         }
       } catch (err) {
         showToast('Error: ' + err.message, 'error');
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
       }
     });
   }
@@ -1447,8 +1548,21 @@ async function initProfilePage() {
   // Handle password change form
   const passForm = document.getElementById('passwordForm');
   if (passForm) {
+    const passSubmitBtn = passForm.querySelector('button[type="submit"]');
+    if (typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+      const existingPassLock = getClientFormRateLimitLock('changePassword', session.userId);
+      if (existingPassLock) {
+        renderFormRateLimitBanner(passForm, existingPassLock, passSubmitBtn);
+        if (typeof syncFormRateLimitLock === 'function') {
+          syncFormRateLimitLock('changePassword', session.userId, passForm, passSubmitBtn);
+        }
+      }
+    }
+
     passForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = passForm.querySelector('button[type="submit"]');
+
       const oldPass = document.getElementById('oldPassword').value;
       const newPass = document.getElementById('newPassword').value;
       const confirmPass = document.getElementById('confirmPassword').value;
@@ -1463,21 +1577,36 @@ async function initProfilePage() {
         return;
       }
 
-      const submitBtn = passForm.querySelector('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = true;
 
       try {
         const res = await changePassword(session.userId, oldPass, newPass);
         if (res.success) {
+          if (typeof clearFormRateLimitBanner === 'function') {
+            clearFormRateLimitBanner(passForm, submitBtn);
+          }
           showToast('Password changed successfully!', 'success');
           passForm.reset();
         } else {
+          if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+            const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'changePassword') : null;
+            if (meta) {
+              if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+                saveClientFormRateLimitLock('changePassword', session.userId, meta);
+              }
+              if (typeof renderFormRateLimitBanner === 'function') {
+                renderFormRateLimitBanner(passForm, meta, submitBtn);
+              }
+            }
+          }
           showToast(res.message || 'Failed to change password.', 'error');
         }
       } catch (err) {
         showToast('Error: ' + err.message, 'error');
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
       }
     });
   }

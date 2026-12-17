@@ -1,10 +1,20 @@
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ScriptRunner, { ensureScriptsLoaded } from '@/components/ScriptRunner';
 
 const LOGIN_SCRIPTS = ['/js/device-lock.js', '/js/api.js', '/js/auth.js'];
+
+interface LoginRateLimitNotice {
+  title: string;
+  accountId: string;
+  detail: string;
+  resetAt: string;
+  scope: string;
+  repeatCount?: number;
+  alertTriggered?: boolean;
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -13,6 +23,75 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [rateLimitNotice, setRateLimitNotice] = useState<LoginRateLimitNotice | null>(null);
+
+  const buildNoticeFromMeta = useCallback((meta: any, fallbackEmail?: string): LoginRateLimitNotice | null => {
+    if (!meta || !meta.resetAt) return null;
+    const isBurst = meta.scope === 'burst';
+    const resetClock = meta.resetClock || '12:00 AM';
+    const waitLabel = meta.waitLabel || 'a moment';
+    const accountId = String(meta.email || meta.subjectKey || fallbackEmail || '').trim().toLowerCase();
+    const repeatCount = Number(meta.repeatCount || 0);
+    return {
+      title: isBurst ? 'Too many login requests' : 'Daily login limit reached (3/3)',
+      accountId,
+      detail: isBurst
+        ? `Please wait ${waitLabel} before trying again.`
+        : `3 failed attempts reached today. Resets at ${resetClock} (in ${waitLabel}).`,
+      resetAt: meta.resetAt,
+      scope: meta.scope || 'daily',
+      repeatCount,
+      alertTriggered: Boolean(meta.alertTriggered),
+    };
+  }, []);
+
+  const syncSavedLoginLock = useCallback(
+    (emailVal: string) => {
+      const w = window as any;
+      const cleanEmail = (emailVal || '').trim().toLowerCase();
+      if (!cleanEmail || typeof w.getClientFormRateLimitLock !== 'function') {
+        setRateLimitNotice(null);
+        return;
+      }
+      const saved = w.getClientFormRateLimitLock('login', cleanEmail);
+      setRateLimitNotice(saved ? buildNoticeFromMeta(saved, cleanEmail) : null);
+      if (saved && typeof w.checkFormRateLimitStatus === 'function') {
+        w.checkFormRateLimitStatus('login', cleanEmail)
+          .then((res: any) => {
+            if (res && res.success && res.data) {
+              const unlocked = !res.data.locked || Number(res.data.unlockVersion || 0) > Number(saved.unlockVersion || 0);
+              if (unlocked) {
+                if (typeof w.clearClientFormRateLimitLock === 'function') {
+                  w.clearClientFormRateLimitLock('login', cleanEmail);
+                }
+                if ((emailRef.current?.value || '').trim().toLowerCase() === cleanEmail) {
+                  setRateLimitNotice(null);
+                }
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [buildNoticeFromMeta]
+  );
+
+  useEffect(() => {
+    if (!rateLimitNotice?.resetAt) return;
+    const resetMs = new Date(rateLimitNotice.resetAt).getTime();
+    if (!Number.isFinite(resetMs)) return;
+    const remainingMs = resetMs - Date.now();
+    if (remainingMs <= 0) {
+      setRateLimitNotice(null);
+      return;
+    }
+    if (remainingMs <= 120_000) {
+      const timer = window.setTimeout(() => {
+        setRateLimitNotice(null);
+      }, remainingMs + 250);
+      return () => window.clearTimeout(timer);
+    }
+  }, [rateLimitNotice]);
 
   const redirectByRole = useCallback(
     (role: string) => {
@@ -30,14 +109,20 @@ export default function LoginPage() {
     const w = window as any;
     if (typeof w.getSession === 'function') {
       const session = w.getSession();
-      if (session) {
+      if (session && session.userToken) {
         redirectByRole(session.userRole);
+      } else if (session && !session.userToken && typeof w.clearSession === 'function') {
+        w.clearSession();
       }
     }
-  }, [redirectByRole]);
+    if (emailRef.current?.value) {
+      syncSavedLoginLock(emailRef.current.value);
+    }
+  }, [redirectByRole, syncSavedLoginLock]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage('');
 
     const email = (emailRef.current?.value || '').trim();
@@ -68,15 +153,37 @@ export default function LoginPage() {
       }
       const response = await w.login(email, password);
       if (response && response.success && response.data) {
+        setRateLimitNotice(null);
+        if (typeof w.clearClientFormRateLimitLock === 'function') {
+          w.clearClientFormRateLimitLock('login', email);
+        }
         if (typeof w.saveSession === 'function') {
           w.saveSession(response.data);
         }
         redirectByRole(response.data.role);
       } else {
         setIsSubmitting(false);
-        setErrorMessage(
-          (response && response.message) || 'Invalid email or password. Please try again.'
-        );
+        if (typeof w.isRateLimitResponse === 'function' && w.isRateLimitResponse(response)) {
+          const meta = typeof w.extractRateLimitMeta === 'function'
+            ? w.extractRateLimitMeta(response, 'login')
+            : null;
+          if (meta && meta.scope !== 'burst' && typeof w.saveClientFormRateLimitLock === 'function') {
+            w.saveClientFormRateLimitLock('login', email, { ...meta, email: email.toLowerCase() });
+          }
+          const notice = buildNoticeFromMeta(meta, email);
+          if (notice) {
+            setRateLimitNotice(notice);
+            setErrorMessage('');
+          } else {
+            setErrorMessage(
+              (response && response.message) || `Daily login limit reached for ${email}. Please try again tomorrow.`
+            );
+          }
+        } else {
+          setErrorMessage(
+            (response && response.message) || 'Invalid email or password. Please try again.'
+          );
+        }
       }
     } catch (err) {
       setIsSubmitting(false);
@@ -84,6 +191,8 @@ export default function LoginPage() {
       console.error('[Login]', err);
     }
   };
+
+  const isSubmitDisabled = isSubmitting;
 
   return (
     <>
@@ -151,8 +260,9 @@ export default function LoginPage() {
                   id="email"
                   placeholder="Enter your email"
                   autoComplete="email"
-                  onChange={() => {
+                  onChange={(ev) => {
                     if (errorMessage) setErrorMessage('');
+                    syncSavedLoginLock(ev.target.value);
                   }}
                   required
                 />
@@ -228,13 +338,74 @@ export default function LoginPage() {
                 </button>
               </div>
 
+              {rateLimitNotice && (
+                <div
+                  role="alert"
+                  id="loginRateLimitNotice"
+                  style={{
+                    margin: '0 0 12px 0',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    color: '#991B1B',
+                    fontSize: '0.82rem',
+                    lineHeight: 1.45,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    fontVariantNumeric: 'tabular-nums',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span style={{ flexShrink: 0, marginTop: '1px', display: 'inline-flex' }}>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                      <line x1="12" y1="8" x2="12" y2="12"></line>
+                      <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                  </span>
+                  <div>
+                    <div style={{ fontWeight: 700 }}>{rateLimitNotice.title}</div>
+                    {rateLimitNotice.accountId && (
+                      <div style={{ fontWeight: 700, color: '#7F1D1D', marginTop: '2px', wordBreak: 'break-all' }}>
+                        Trying Login ID: {rateLimitNotice.accountId}
+                      </div>
+                    )}
+                    <div style={{ color: '#B91C1C', marginTop: '2px' }}>{rateLimitNotice.detail}</div>
+                    {rateLimitNotice.scope !== 'burst' && (
+                      <div style={{ color: '#991B1B', marginTop: '3px', fontSize: '0.76rem', fontWeight: 600 }}>
+                        {rateLimitNotice.repeatCount && rateLimitNotice.repeatCount > 0
+                          ? `Blocked retries after limit (${rateLimitNotice.repeatCount}) — Administrator alerted.`
+                          : 'Administrator notified. An Admin can reset this Login ID to allow sign-in again.'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="btn-signin"
+                className={`btn-signin${rateLimitNotice ? ' is-rate-limited' : ''}`}
                 id="btnSignIn"
-                disabled={isSubmitting}
+                disabled={isSubmitDisabled}
               >
-                <span id="btnText">{isSubmitting ? 'Signing in…' : 'Sign In'}</span>
+                <span id="btnText">
+                  {isSubmitting
+                    ? 'Signing in…'
+                    : rateLimitNotice
+                      ? 'Retry Sign In (Locked)'
+                      : 'Sign In'}
+                </span>
                 <div
                   className={`spinner${isSubmitting ? ' active' : ''}`}
                   id="spinner"

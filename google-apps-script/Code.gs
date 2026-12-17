@@ -52,28 +52,49 @@ function doGet(e) {
  * validates server-side role permissions, routes to handler, and returns JSON.
  */
 function doPost(e) {
+  var scriptLock = null;
   try {
-    var body = JSON.parse(e.postData.contents);
-    var action = body.action;
-    var rawData = (body.data && typeof body.data === 'object') ? body.data : body;
-    // Clone payload into a clean object and strip spoofable & prototype-pollution keys
-    var data = {};
-    var blockedKeys = { _auth: 1, callerId: 1, callerRole: 1, allowMultipleLogin: 1, __proto__: 1, constructor: 1, prototype: 1 };
-    if (rawData && typeof rawData === 'object') {
-      Object.keys(rawData).forEach(function (k) {
-        if (!blockedKeys[k]) {
-          var v = rawData[k];
-          data[k] = typeof v === 'string' ? v.replace(/\u0000/g, '') : v;
-        }
-      });
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse(false, null, 'Empty request body.', 400, 'BAD_REQUEST');
     }
-    var token = body.token || (rawData && rawData.token);
+    var body = JSON.parse(e.postData.contents);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse(false, null, 'Invalid JSON object payload.', 400, 'BAD_REQUEST');
+    }
+    var action = String(body.action || '').trim();
+    if (!action) {
+      return jsonResponse(false, null, 'Action is required.', 400, 'BAD_REQUEST');
+    }
+    // Clone payload into a clean object (merging top-level & nested body.data) and strip spoofable & prototype-pollution keys
+    var data = {};
+    var allowMultiField = (action === 'addEmployee' || action === 'updateEmployee');
+    var blockedKeys = { _auth: 1, callerId: 1, callerRole: 1, __proto__: 1, constructor: 1, prototype: 1 };
+    if (!allowMultiField) {
+      blockedKeys.allowMultipleLogin = 1;
+      blockedKeys.maxDailyLogins = 1;
+    }
+    var copyCleanFields = function (src) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+      Object.keys(src).forEach(function (k) {
+        if (k === 'data' || k === 'action' || k === 'token' || blockedKeys[k]) return;
+        var v = src[k];
+        data[k] = typeof v === 'string' ? v.replace(/\u0000/g, '') : v;
+      });
+    };
+    copyCleanFields(body);
+    if (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) {
+      copyCleanFields(body.data);
+    }
+    var token = body.token || (body.data && typeof body.data === 'object' ? body.data.token : '');
 
-    // ── 1. Public Endpoint: Login ──
+    // ── 1. Public Endpoint: Login & Login Rate-Limit Status ──
     if (action === 'login') {
       var loginCheck = validateActionInputServer('login', data);
       if (loginCheck) return jsonResponse(false, null, loginCheck, 400, 'INVALID_INPUT');
       return handleLogin(data);
+    }
+    if (action === 'checkFormRateLimitStatus' && String(data.formKey || '').trim() === 'login') {
+      return handleCheckFormRateLimitStatusServer(data);
     }
 
     // ── 2. Authenticate Session Token & Re-Verify Live Account Status/Role ──
@@ -150,8 +171,18 @@ function doPost(e) {
       return forbiddenResponse('Forbidden: System Settings privileges required.');
     }
 
-    if (action === 'getAuditLogs' && !isAdmin && !callerHasPerm('audit_trail')) {
+    if ((action === 'getAuditLogs' || action === 'getRateLimitAlerts') && !isAdmin && !callerHasPerm('audit_trail')) {
       return forbiddenResponse('Forbidden: Audit Trail privileges required.');
+    }
+
+    if ((action === 'unlockRateLimit' || action === 'dismissRateLimitAlert') && !isAdmin) {
+      return forbiddenResponse('Forbidden: Administrator privileges required to manage rate-limit permissions.');
+    }
+
+    if (action === 'checkFormRateLimitStatus') {
+      if (String(data.formKey || '').trim() !== 'login') {
+        data.subjectKey = userId; // Always bind status lookup to authenticated caller
+      }
     }
 
     var calendarWriteActions = ['saveCalendarEvent', 'saveCalendarBatch', 'deleteCalendarEvent', 'saveCalendarConfig'];
@@ -225,11 +256,30 @@ function doPost(e) {
       return jsonResponse(false, null, inputErr, 400, 'INVALID_INPUT');
     }
 
+    // ── 3.75 Concurrency Lock for Write Actions (prevents duplicate IDs / row races) ──
+    var readOnlyActions = {
+      getEmployees: 1, getProfile: 1, getTodayAttendance: 1, getAttendance: 1,
+      getAllAttendance: 1, getAttendanceRatios: 1, getDashboardStats: 1,
+      getLeaves: 1, getAllLeaves: 1, getRoles: 1, getBranches: 1,
+      getAssetCategories: 1, getAssets: 1, getAssetAssignments: 1,
+      getTasks: 1, getAuditLogs: 1, getRateLimitAlerts: 1,
+      checkFormRateLimitStatus: 1, getCalendarEvents: 1, getCalendarConfig: 1,
+      getSettings: 1
+    };
+    if (!readOnlyActions[action] && typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function') {
+      try {
+        scriptLock = LockService.getScriptLock();
+        scriptLock.waitLock(10000);
+      } catch (lockErr) {
+        scriptLock = null;
+      }
+    }
+
     // ── 4. Route to Action Handlers ──
     switch (action) {
       // ── Auth ──
       case 'login':                return handleLogin(data);
-      case 'logout':               return handleLogout(token);
+      case 'logout':               return handleLogout(token, data._auth);
 
       // ── Employees & Teams ──
       case 'getEmployees':         return handleGetEmployees(data);
@@ -289,9 +339,13 @@ function doPost(e) {
       case 'updateTaskStatus':     return handleUpdateTaskStatus(data);
       case 'deleteTask':           return handleDeleteTask(data);
 
-      // ── Audit Trail ──
-      case 'getAuditLogs':         return handleGetAuditLogs(data);
-      case 'logAuditEvent':        return handleLogAuditEvent(data);
+      // ── Audit Trail & Rate-Limit Alerts ──
+      case 'getAuditLogs':               return handleGetAuditLogs(data);
+      case 'logAuditEvent':              return handleLogAuditEvent(data);
+      case 'getRateLimitAlerts':         return handleGetRateLimitAlerts(data);
+      case 'unlockRateLimit':            return handleUnlockRateLimit(data);
+      case 'dismissRateLimitAlert':      return handleDismissRateLimitAlert(data);
+      case 'checkFormRateLimitStatus':   return handleCheckFormRateLimitStatusServer(data);
 
       // ── Company Calendar ──
       case 'getCalendarEvents':    return handleGetCalendarEvents(data);
@@ -309,7 +363,11 @@ function doPost(e) {
         return jsonResponse(false, null, 'Unknown action: ' + action, 400, 'BAD_REQUEST');
     }
   } catch (err) {
-    return jsonResponse(false, null, 'Server error: ' + err.message, 500, 'INTERNAL_ERROR');
+    return jsonResponse(false, null, 'Server error: ' + (err && err.message ? err.message : String(err)), 500, 'INTERNAL_ERROR');
+  } finally {
+    if (scriptLock) {
+      try { scriptLock.releaseLock(); } catch (lockReleaseErr) {}
+    }
   }
 }
 
@@ -359,7 +417,7 @@ function setupSheets() {
   // ── Employees ──
   var empHeaders = [
     'id', 'name', 'email', 'password', 'department',
-    'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin', 'leaderId'
+    'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin', 'maxDailyLogins', 'leaderId'
   ];
   var empSheet = createSheetIfMissing(ss, 'Employees', empHeaders);
 
@@ -374,6 +432,9 @@ function setupSheets() {
     }
     if (curEmpHeaders.indexOf('allowMultipleLogin') === -1) {
       empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('allowMultipleLogin').setFontWeight('bold');
+    }
+    if (curEmpHeaders.indexOf('maxDailyLogins') === -1) {
+      empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('maxDailyLogins').setFontWeight('bold');
     }
     if (curEmpHeaders.indexOf('leaderId') === -1) {
       empSheet.getRange(1, empSheet.getLastColumn() + 1).setValue('leaderId').setFontWeight('bold');
@@ -487,6 +548,9 @@ function setupSheets() {
     'targetType', 'targetId', 'targetName', 'summary', 'details'
   ];
   createSheetIfMissing(ss, 'AuditLogs', auditHeaders);
+
+  // ── RateLimitAlerts ──
+  createSheetIfMissing(ss, 'RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
 
   // ── Asset Categories ──
   var catHeaders = ['categoryId', 'name', 'icon', 'description'];
@@ -639,6 +703,7 @@ function setupSheets() {
       'Main Campus - Calicut',         // branch
       'onsite',                        // workMode
       true,                            // allowMultipleLogin
+      0,                               // maxDailyLogins (0 = Unlimited)
       ''                               // leaderId
     ]);
   }
@@ -677,9 +742,10 @@ function handleLogin(data) {
 
   var email = data.email.trim().toLowerCase();
 
-  // 1. Defend against brute force login attacks (Locks after 5 failed attempts for 15 minutes)
-  if (checkLoginRateLimit(email)) {
-    return jsonResponse(false, null, 'Too many failed login attempts. Account temporarily locked for 15 minutes.');
+  // 1. Defend against brute force login attacks (3 failed attempts per calendar day)
+  var loginLimitState = checkDailyFormRateLimitServer('login', email, DAILY_FORM_RATE_LIMIT);
+  if (!loginLimitState.allowed) {
+    return rateLimitedResponse('login', loginLimitState, { subjectKey: email, email: email });
   }
 
   var sheet = getSheet('Employees');
@@ -688,17 +754,21 @@ function handleLogin(data) {
   var legacyPw = legacyHashPassword(data.password);
 
   for (var i = 0; i < rows.length; i++) {
-    if (rows[i].email.toLowerCase() === email) {
+    var rowEmail = String(rows[i].email || '').trim().toLowerCase();
+    if (rowEmail === email) {
       // Check status first
-      if (rows[i].status !== 'active') {
+      if (String(rows[i].status || '').trim().toLowerCase() !== 'active') {
         return jsonResponse(false, null, 'Account is inactive. Contact admin.');
       }
 
       // Check password (supports salted SHA-256, legacy plain SHA-256, and initial raw password)
-      var storedPw = String(rows[i].password);
+      var storedPw = String(rows[i].password || '');
       var isMatch = (storedPw === saltedPw) || (storedPw === legacyPw) || (storedPw === data.password);
       if (!isMatch) {
-        recordFailedLogin(email);
+        var failedState = recordFailedLogin(email);
+        if (failedState && failedState.remaining === 0) {
+          return loginLimitReachedJsonResponse(email, failedState, 'Invalid email or password.');
+        }
         return jsonResponse(false, null, 'Invalid email or password.');
       }
 
@@ -706,8 +776,9 @@ function handleLogin(data) {
       if (storedPw !== saltedPw) {
         var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
         var pwCol = headers.indexOf('password') + 1;
-        if (pwCol > 0) {
-          sheet.getRange(i + 2, pwCol).setValue(saltedPw);
+        var empRowIdx = findRowIndex(sheet, 1, rows[i].id);
+        if (pwCol > 0 && empRowIdx !== -1) {
+          sheet.getRange(empRowIdx, pwCol).setValue(saltedPw);
         }
       }
 
@@ -717,6 +788,28 @@ function handleLogin(data) {
       // Issue cryptographically signed tamper-proof HMAC session token
       var resolvedRole = (rows[i].id === 'EMP001') ? 'superadmin' : (rows[i].role || 'trainee');
       var signedToken = generateSignedToken(rows[i].id, resolvedRole);
+
+      // Record sign-in in AuditLogs for every user across all roles
+      var loginAudit = appendAuditLogServer({
+        actorId: String(rows[i].id || ''),
+        actorName: String(rows[i].name || rows[i].id || ''),
+        actorRole: resolvedRole,
+        module: 'Authentication',
+        action: 'USER_LOGIN',
+        actionLabel: 'User Logged In',
+        severity: 'success',
+        targetType: 'Session',
+        targetId: String(rows[i].id || ''),
+        targetName: String(rows[i].name || rows[i].id || ''),
+        summary: String(rows[i].name || rows[i].id) + ' (' + rows[i].id + ') logged in (' + resolvedRole + ').',
+        details: {
+          userId: String(rows[i].id || ''),
+          email: String(rows[i].email || ''),
+          role: resolvedRole,
+          department: String(rows[i].department || ''),
+          branch: String(rows[i].branch || '')
+        }
+      });
 
       // Success — build safe user object (no password)
       var user = {
@@ -730,17 +823,22 @@ function handleLogin(data) {
         leaderId: String(rows[i].leaderId || '').trim(),
         branch: rows[i].branch || '',
         workMode: rows[i].workMode || 'onsite',
-        allowMultipleLogin: (rows[i].allowMultipleLogin === true || String(rows[i].allowMultipleLogin).toLowerCase() === 'true' || rows[i].id === 'EMP001'),
+        allowMultipleLogin: resolveEmployeeAllowMultipleLoginServer(rows[i], rows[i].id),
+        maxDailyLogins: resolveEmployeeMaxDailyLoginsServer(rows[i]),
         joiningDate: rows[i].joiningDate,
         status: rows[i].status,
         profilePhotoUrl: rows[i].profilePhotoUrl,
-        token: signedToken
+        token: signedToken,
+        auditLogId: loginAudit.logId
       };
       return jsonResponse(true, user, 'Login successful.');
     }
   }
 
-  recordFailedLogin(email);
+  var failedUnknownState = recordFailedLogin(email);
+  if (failedUnknownState && failedUnknownState.remaining === 0) {
+    return loginLimitReachedJsonResponse(email, failedUnknownState, 'Invalid email or password.');
+  }
   return jsonResponse(false, null, 'Invalid email or password.');
 }
 
@@ -879,10 +977,11 @@ function resolveVerifiedUserServer(token) {
 }
 
 /**
- * Invalidate session token server-side upon logout.
+ * Invalidate session token server-side upon logout and log USER_LOGOUT in AuditLogs.
  * Caches token and signature in revoked blacklist for 24 hours.
  */
-function handleLogout(token) {
+function handleLogout(token, auth) {
+  var actor = auth || (token ? resolveVerifiedUserServer(token) : null);
   if (token) {
     try {
       var cache = CacheService.getScriptCache();
@@ -900,7 +999,29 @@ function handleLogout(token) {
       Logger.log('Logout cache error: ' + e);
     }
   }
-  return jsonResponse(true, null, 'Logged out successfully. Session invalidated.');
+  var logoutAuditId = '';
+  if (actor && actor.userId) {
+    var logoutAudit = appendAuditLogServer({
+      actorId: String(actor.userId || ''),
+      actorName: String(actor.name || actor.userId || ''),
+      actorRole: String(actor.role || 'trainee'),
+      module: 'Authentication',
+      action: 'USER_LOGOUT',
+      actionLabel: 'User Logged Out',
+      severity: 'info',
+      targetType: 'Session',
+      targetId: String(actor.userId || ''),
+      targetName: String(actor.name || actor.userId || ''),
+      summary: String(actor.name || actor.userId) + ' (' + actor.userId + ') logged out (' + String(actor.role || 'trainee') + ').',
+      details: {
+        userId: String(actor.userId || ''),
+        role: String(actor.role || 'trainee'),
+        department: String(actor.department || '')
+      }
+    });
+    logoutAuditId = logoutAudit.logId;
+  }
+  return jsonResponse(true, { loggedOut: true, auditLogId: logoutAuditId }, 'Logged out successfully. Session invalidated.');
 }
 
 /**
@@ -1065,13 +1186,17 @@ function validateActionInputServer(action, d) {
     if (d.joiningDate !== undefined && String(d.joiningDate).trim() !== '' && !isValidIsoDateServer(String(d.joiningDate).trim())) {
       return 'Joining date must be a valid YYYY-MM-DD date.';
     }
+    if (!isValidMaxDailyLoginsInputServer(d.maxDailyLogins)) {
+      return 'Max daily check-ins must be Unlimited (0) or a whole number between 2 and 20.';
+    }
     return checkText(d.department, 100, 'Department') || checkText(d.branch, 100, 'Branch') || maxLen(d.role, 60, 'Role');
   }
 
   if (action === 'changePassword') {
-    var npw = String(d.newPassword || '');
+    var npw = String(d.newPassword !== undefined ? d.newPassword : (d.newPass || ''));
     if (npw.length < 6 || npw.length > 128) return 'New password must be between 6 and 128 characters.';
-    return checkPwChars(npw, 'New password') || checkPwChars(d.currentPassword, 'Current password');
+    var curPwVal = d.currentPassword !== undefined ? d.currentPassword : (d.oldPassword !== undefined ? d.oldPassword : d.oldPass);
+    return checkPwChars(npw, 'New password') || checkPwChars(curPwVal, 'Current password');
   }
 
   if (action === 'checkIn' || action === 'checkOut') {
@@ -1098,7 +1223,8 @@ function validateActionInputServer(action, d) {
   if (action === 'updateLeave') {
     var lst = String(d.status || '').trim().toLowerCase();
     if (['approved', 'rejected', 'pending'].indexOf(lst) === -1) return 'Leave status must be Approved, Rejected, or Pending.';
-    return checkText(d.adminNotes !== undefined ? d.adminNotes : d.adminReply, 1000, 'Admin notes');
+    var lNotesVal = d.adminNotes !== undefined ? d.adminNotes : (d.adminReply !== undefined ? d.adminReply : d.notes);
+    return checkText(lNotesVal, 1000, 'Admin notes');
   }
 
   if (action === 'addAsset' || action === 'updateAsset') {
@@ -1178,7 +1304,7 @@ function validateActionInputServer(action, d) {
         var cnErr = checkTextChars(sv, 'Company name');
         if (cnErr) return cnErr;
       }
-      if (k === 'geofenceMode' && sv && ['flag', 'block', 'off'].indexOf(sv.toLowerCase()) === -1) return 'Invalid geofence mode.';
+      if (k === 'geofenceMode' && sv && ['flag', 'block', 'enforce', 'off'].indexOf(sv.toLowerCase()) === -1) return 'Invalid geofence mode.';
       if (k === 'officeLat' && sv !== '') {
         var olat = Number(sv);
         if (isNaN(olat) || olat < -90 || olat > 90) return 'Office latitude must be between -90 and 90.';
@@ -1221,14 +1347,14 @@ function validateActionInputServer(action, d) {
   }
 
   if (action === 'saveCalendarEvent' || action === 'saveCalendarBatch') {
-    err = checkText(d.title, 120, 'Event title') || checkText(d.notes, 500, 'Event notes');
-    if (err) return err;
+    var calErr = checkText(d.title, 120, 'Event title') || checkText(d.notes, 500, 'Event notes');
+    if (calErr) return calErr;
     if (Array.isArray(d.events)) {
       for (var ci = 0; ci < d.events.length; ci++) {
         var ev = d.events[ci];
         if (ev && typeof ev === 'object') {
-          err = checkText(ev.title, 120, 'Event title') || checkText(ev.notes, 500, 'Event notes');
-          if (err) return err;
+          calErr = checkText(ev.title, 120, 'Event title') || checkText(ev.notes, 500, 'Event notes');
+          if (calErr) return calErr;
         }
       }
     }
@@ -1238,41 +1364,459 @@ function validateActionInputServer(action, d) {
   return null;
 }
 
-/**
- * Check if the email is temporarily locked due to excessive failed logins.
- */
-function checkLoginRateLimit(email) {
+var DAILY_FORM_RATE_LIMIT = 3;
+
+var DAILY_FORM_RATE_LABELS = {
+  login: 'Failed login attempts',
+  submitLeave: 'Leave requests',
+  changePassword: 'Password changes',
+  profileUpdate: 'Profile updates',
+  taskUpdate: 'Task updates'
+};
+
+function getDailyRateLimitBoundsServer() {
+  var now = new Date();
+  var dateKey = getTodayDateString();
+  var nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  var retryAfterSeconds = Math.max(1, Math.ceil((nextMidnight.getTime() - now.getTime()) / 1000));
+  return {
+    dateKey: dateKey,
+    resetAt: nextMidnight.toISOString(),
+    retryAfterSeconds: retryAfterSeconds,
+    waitLabel: formatWaitDurationServer(retryAfterSeconds)
+  };
+}
+
+function formatWaitDurationServer(secs) {
+  var s = Math.max(1, Math.ceil(Number(secs) || 1));
+  if (s < 60) return s + ' second' + (s === 1 ? '' : 's');
+  var mins = Math.ceil(s / 60);
+  if (mins < 60) return mins + ' minute' + (mins === 1 ? '' : 's');
+  var h = Math.floor(mins / 60);
+  var m = mins % 60;
+  return m === 0 ? (h + 'h') : (h + 'h ' + m + 'm');
+}
+
+function buildDailyRateKeyServer(formKey, subjectKey, dateKey) {
+  var cleanSubj = String(subjectKey || 'anon').toLowerCase().trim().replace(/[^a-z0-9@._-]/g, '_').slice(0, 80);
+  return 'rl_' + dateKey + '_' + String(formKey || 'form') + '_' + cleanSubj;
+}
+
+function readDailyRateCountServer(storageKey) {
+  var count = 0;
   try {
     var cache = CacheService.getScriptCache();
-    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
-    var count = parseInt(cache.get(failKey) || '0', 10);
-    return count >= 5;
-  } catch (e) {
-    return false;
+    var cVal = cache && cache.get ? cache.get(storageKey) : null;
+    if (cVal !== null && cVal !== undefined && String(cVal).trim() !== '') {
+      var parsed = parseInt(String(cVal), 10);
+      if (!isNaN(parsed) && parsed > count) count = parsed;
+    }
+  } catch (e) {}
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var pVal = props && props.getProperty ? props.getProperty(storageKey) : null;
+    if (pVal !== null && pVal !== undefined && String(pVal).trim() !== '') {
+      var parsedP = parseInt(String(pVal), 10);
+      if (!isNaN(parsedP) && parsedP > count) count = parsedP;
+    }
+  } catch (e) {}
+  return count;
+}
+
+function writeDailyRateCountServer(storageKey, count) {
+  try {
+    var cache = CacheService.getScriptCache();
+    if (cache && cache.put) {
+      cache.put(storageKey, String(count), 21600); // 6h max CacheService TTL
+    }
+  } catch (e) {}
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (props && props.setProperty) {
+      props.setProperty(storageKey, String(count));
+    }
+  } catch (e) {}
+}
+
+function clearDailyRateCountServer(storageKey) {
+  try {
+    var cache = CacheService.getScriptCache();
+    if (cache && cache.remove) cache.remove(storageKey);
+  } catch (e) {}
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (props && props.deleteProperty) props.deleteProperty(storageKey);
+  } catch (e) {}
+}
+
+function checkDailyFormRateLimitServer(formKey, subjectKey, maxLimit) {
+  var limit = maxLimit || DAILY_FORM_RATE_LIMIT;
+  var bounds = getDailyRateLimitBoundsServer();
+  var key = buildDailyRateKeyServer(formKey, subjectKey, bounds.dateKey);
+  var used = readDailyRateCountServer(key);
+  return {
+    allowed: used < limit,
+    formKey: formKey,
+    limit: limit,
+    used: used,
+    remaining: Math.max(0, limit - used),
+    resetAt: bounds.resetAt,
+    retryAfterSeconds: bounds.retryAfterSeconds,
+    waitLabel: bounds.waitLabel
+  };
+}
+
+function recordDailyFormRateLimitServer(formKey, subjectKey, maxLimit) {
+  var limit = maxLimit || DAILY_FORM_RATE_LIMIT;
+  var bounds = getDailyRateLimitBoundsServer();
+  var key = buildDailyRateKeyServer(formKey, subjectKey, bounds.dateKey);
+  var nextCount = readDailyRateCountServer(key) + 1;
+  writeDailyRateCountServer(key, nextCount);
+  return {
+    allowed: nextCount <= limit,
+    formKey: formKey,
+    limit: limit,
+    used: nextCount,
+    remaining: Math.max(0, limit - nextCount),
+    resetAt: bounds.resetAt,
+    retryAfterSeconds: bounds.retryAfterSeconds,
+    waitLabel: bounds.waitLabel
+  };
+}
+
+function buildDailyBlockTrackerKeyServer(formKey, subjectKey, dateKey) {
+  var cleanSubj = String(subjectKey || 'anon').toLowerCase().trim().replace(/[^a-z0-9@._-]/g, '_').slice(0, 80);
+  return 'rl_blk_' + dateKey + '_' + String(formKey || 'form') + '_' + cleanSubj;
+}
+
+function buildDailyUnlockVerKeyServer(formKey, subjectKey, dateKey) {
+  var cleanSubj = String(subjectKey || 'anon').toLowerCase().trim().replace(/[^a-z0-9@._-]/g, '_').slice(0, 80);
+  return 'rl_uv_' + dateKey + '_' + String(formKey || 'form') + '_' + cleanSubj;
+}
+
+function getDailyUnlockVersionServer(formKey, subjectKey, dateKey) {
+  var key = buildDailyUnlockVerKeyServer(formKey, subjectKey, dateKey);
+  return readDailyRateCountServer(key);
+}
+
+function lookupEmployeeDetailsServer(subjectOrId) {
+  var clean = String(subjectOrId || '').trim().toLowerCase();
+  if (!clean) return { userId: '', userName: '', userRole: '', email: '' };
+  try {
+    var sheet = getSheet('Employees');
+    if (!sheet) return { userId: '', userName: '', userRole: '', email: '' };
+    var rows = sheetDataToObjects(sheet);
+    for (var i = 0; i < rows.length; i++) {
+      var rId = String(rows[i].id || '').trim().toLowerCase();
+      var rEmail = String(rows[i].email || '').trim().toLowerCase();
+      if (rId === clean || rEmail === clean) {
+        return {
+          userId: String(rows[i].id || '').trim(),
+          userName: String(rows[i].name || rows[i].id || '').trim(),
+          userRole: (String(rows[i].id || '').trim().toUpperCase() === 'EMP001') ? 'superadmin' : String(rows[i].role || 'trainee').trim(),
+          email: String(rows[i].email || '').trim()
+        };
+      }
+    }
+  } catch (e) {}
+  return { userId: '', userName: '', userRole: '', email: '' };
+}
+
+function recordLoginLimitReachedServer(email, meta) {
+  var m = meta || {};
+  var bounds = getDailyRateLimitBoundsServer();
+  var subj = String(email || m.email || m.subjectKey || 'anon').trim().toLowerCase();
+  var formLabel = DAILY_FORM_RATE_LABELS['login'] || 'Failed login attempts';
+  var empInfo = lookupEmployeeDetailsServer(m.userId || subj);
+  var userId = String(m.userId || empInfo.userId || '').trim();
+  var userName = String(m.userName || empInfo.userName || subj).trim();
+  var userRole = String(m.userRole || empInfo.userRole || 'guest').trim();
+  var cleanEmail = String(empInfo.email || subj).trim().toLowerCase();
+  var nowIso = new Date().toISOString();
+  var unlockVer = getDailyUnlockVersionServer('login', subj, bounds.dateKey);
+
+  var alertSheet = getOrCreateSheetWithHeaders('RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
+  var rows = sheetDataToObjects(alertSheet);
+  var alertId = 'RLA-' + bounds.dateKey.replace(/-/g, '') + '-LOGIN-' + subj.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase();
+  var existingRowIdx = -1;
+  var firstBlockedAt = nowIso;
+  var prevBlocked = 0;
+  var prevRepeat = 0;
+  var wasActive = false;
+
+  for (var ri = 0; ri < rows.length; ri++) {
+    var rowDate = String(rows[ri].dateKey || '').trim();
+    var rowForm = String(rows[ri].formKey || '').trim();
+    var rowSubj = String(rows[ri].subjectKey || '').trim().toLowerCase();
+    if (rowDate === bounds.dateKey && rowForm === 'login' && rowSubj === subj) {
+      existingRowIdx = ri + 2;
+      alertId = String(rows[ri].alertId || alertId);
+      firstBlockedAt = String(rows[ri].firstBlockedAt || nowIso);
+      prevBlocked = Number(rows[ri].blockedAttempts || 0);
+      prevRepeat = Number(rows[ri].repeatCount || 0);
+      wasActive = String(rows[ri].status || '').trim().toLowerCase() === 'active';
+      break;
+    }
   }
+
+  var rowValues = [
+    sanitizeSheetCell(alertId),
+    sanitizeSheetCell(bounds.dateKey),
+    sanitizeSheetCell('login'),
+    sanitizeSheetCell(formLabel),
+    sanitizeSheetCell(subj),
+    sanitizeSheetCell(userId),
+    sanitizeSheetCell(userName),
+    sanitizeSheetCell(userRole),
+    sanitizeSheetCell(cleanEmail),
+    prevBlocked,
+    prevRepeat,
+    sanitizeSheetCell(firstBlockedAt),
+    sanitizeSheetCell(nowIso),
+    'active',
+    '',
+    '',
+    '',
+    unlockVer
+  ];
+
+  if (existingRowIdx > 1) {
+    alertSheet.getRange(existingRowIdx, 1, 1, RATE_LIMIT_ALERTS_HEADERS.length).setValues([rowValues]);
+  } else {
+    alertSheet.appendRow(rowValues);
+  }
+
+  if (!wasActive) {
+    var displayActor = (userName && cleanEmail && userName.toLowerCase() !== cleanEmail.toLowerCase())
+      ? (userName + ' (Login ID: ' + cleanEmail + ')')
+      : ('Login ID "' + cleanEmail + '"');
+    var auditDetails = {
+      alertId: alertId,
+      formKey: 'login',
+      formLabel: formLabel,
+      subjectKey: subj,
+      loginId: cleanEmail,
+      email: cleanEmail,
+      limit: DAILY_FORM_RATE_LIMIT,
+      used: DAILY_FORM_RATE_LIMIT
+    };
+    if (userId) auditDetails.userId = userId;
+    if (userRole) auditDetails.userRole = userRole;
+
+    appendAuditLogServer({
+      actorId: userId || subj,
+      actorName: userName || subj,
+      actorRole: userRole,
+      module: 'Rate Limits',
+      action: 'RATE_LIMIT_LOGIN_LOCKED',
+      actionLabel: 'Login Limit Reached (3/3)',
+      severity: 'warning',
+      targetType: 'RateLimit',
+      targetId: subj,
+      targetName: formLabel + ' (' + cleanEmail + ')',
+      summary: displayActor + ' reached 3/3 failed login attempts today and is now locked until reset.',
+      details: auditDetails
+    });
+  }
+
+  return alertId;
+}
+
+function loginLimitReachedJsonResponse(email, state, baseMsg) {
+  var subj = String(email || '').trim().toLowerCase();
+  var alertId = recordLoginLimitReachedServer(subj);
+  var msg = (baseMsg || 'Invalid email or password.') + ' Daily login attempt limit reached for ' + subj + ' (' + state.used + '/' + state.limit + ' today). Try again at 12:00 AM (in ' + state.waitLabel + ').';
+  var payload = {
+    success: false,
+    data: null,
+    message: msg,
+    statusCode: 401,
+    rateLimit: {
+      rateLimited: true,
+      scope: 'daily',
+      formKey: 'login',
+      subjectKey: subj,
+      email: subj,
+      limit: state.limit,
+      used: state.used,
+      remaining: 0,
+      resetAt: state.resetAt,
+      retryAfterSeconds: state.retryAfterSeconds,
+      waitLabel: state.waitLabel,
+      alertTriggered: true,
+      alertId: alertId
+    }
+  };
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function recordBlockedDailyAttemptServer(formKey, meta) {
+  var m = meta || {};
+  var bounds = getDailyRateLimitBoundsServer();
+  var subj = String(m.subjectKey || m.email || m.userId || 'anon').trim().toLowerCase();
+  var blkKey = buildDailyBlockTrackerKeyServer(formKey, subj, bounds.dateKey);
+  var blockedAttempts = readDailyRateCountServer(blkKey) + 1;
+  writeDailyRateCountServer(blkKey, blockedAttempts);
+
+  var isLoginForm = (formKey === 'login');
+  var repeatCount = isLoginForm ? blockedAttempts : Math.max(0, blockedAttempts - 1);
+  if (!isLoginForm && blockedAttempts < 2) {
+    return { blockedAttempts: blockedAttempts, repeatCount: 0, alertTriggered: false };
+  }
+
+  var formLabel = DAILY_FORM_RATE_LABELS[formKey] || formKey;
+  var empInfo = lookupEmployeeDetailsServer(m.userId || m.email || subj);
+  var userId = String(m.userId || empInfo.userId || (!isLoginForm ? subj.toUpperCase() : '')).trim();
+  var userName = String(m.userName || empInfo.userName || m.email || subj).trim();
+  var userRole = String(m.userRole || empInfo.userRole || (isLoginForm ? 'guest' : 'user')).trim();
+  var email = String(m.email || empInfo.email || (isLoginForm ? subj : '')).trim();
+  var nowIso = new Date().toISOString();
+  var unlockVer = getDailyUnlockVersionServer(formKey, subj, bounds.dateKey);
+
+  var alertSheet = getOrCreateSheetWithHeaders('RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
+  var rows = sheetDataToObjects(alertSheet);
+  var alertId = 'RLA-' + bounds.dateKey.replace(/-/g, '') + '-' + String(formKey).toUpperCase() + '-' + subj.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase();
+  var existingRowIdx = -1;
+  var firstBlockedAt = nowIso;
+
+  for (var ri = 0; ri < rows.length; ri++) {
+    var rowDate = String(rows[ri].dateKey || '').trim();
+    var rowForm = String(rows[ri].formKey || '').trim();
+    var rowSubj = String(rows[ri].subjectKey || '').trim().toLowerCase();
+    if (rowDate === bounds.dateKey && rowForm === formKey && rowSubj === subj) {
+      existingRowIdx = ri + 2;
+      alertId = String(rows[ri].alertId || alertId);
+      firstBlockedAt = String(rows[ri].firstBlockedAt || nowIso);
+      break;
+    }
+  }
+
+  var rowValues = [
+    sanitizeSheetCell(alertId),
+    sanitizeSheetCell(bounds.dateKey),
+    sanitizeSheetCell(formKey),
+    sanitizeSheetCell(formLabel),
+    sanitizeSheetCell(subj),
+    sanitizeSheetCell(userId),
+    sanitizeSheetCell(userName),
+    sanitizeSheetCell(userRole),
+    sanitizeSheetCell(email),
+    blockedAttempts,
+    repeatCount,
+    sanitizeSheetCell(firstBlockedAt),
+    sanitizeSheetCell(nowIso),
+    'active',
+    '',
+    '',
+    '',
+    unlockVer
+  ];
+
+  if (existingRowIdx > 1) {
+    alertSheet.getRange(existingRowIdx, 1, 1, RATE_LIMIT_ALERTS_HEADERS.length).setValues([rowValues]);
+  } else {
+    alertSheet.appendRow(rowValues);
+  }
+
+  var shouldAuditMilestone = isLoginForm
+    ? (blockedAttempts === 1 || blockedAttempts === 3 || blockedAttempts === 5 || blockedAttempts === 10 || blockedAttempts === 25)
+    : (blockedAttempts === 2 || blockedAttempts === 5 || blockedAttempts === 10 || blockedAttempts === 25);
+
+  if (shouldAuditMilestone) {
+    var loginId = isLoginForm ? (email || subj) : '';
+    var displayActor = isLoginForm
+      ? ((userName && loginId && userName.toLowerCase() !== loginId.toLowerCase()) ? (userName + ' (Login ID: ' + loginId + ')') : ('Login ID "' + loginId + '"'))
+      : ((userName || subj) + (userId && userName !== userId ? (' (' + userId + ')') : ''));
+    var auditDetails = {
+      alertId: alertId,
+      formKey: formKey,
+      formLabel: formLabel,
+      subjectKey: subj,
+      blockedAttempts: blockedAttempts,
+      repeatCount: repeatCount
+    };
+    if (loginId) auditDetails.loginId = loginId;
+    if (email) auditDetails.email = email;
+    if (userId) auditDetails.userId = userId;
+    if (userRole) auditDetails.userRole = userRole;
+
+    appendAuditLogServer({
+      actorId: userId || subj,
+      actorName: userName || subj,
+      actorRole: userRole,
+      module: 'Rate Limits',
+      action: 'RATE_LIMIT_REPEAT_BLOCKED',
+      actionLabel: 'Repeat Limit Violation',
+      severity: repeatCount >= 5 ? 'danger' : 'warning',
+      targetType: 'RateLimit',
+      targetId: subj,
+      targetName: formLabel + ' (' + (loginId || userName || subj) + ')',
+      summary: displayActor + ' repeatedly attempted ' + formLabel + ' after reaching the 3/day limit (' + repeatCount + ' blocked ' + (repeatCount === 1 ? 'retry' : 'retries') + ' today).',
+      details: auditDetails
+    });
+  }
+
+  return { blockedAttempts: blockedAttempts, repeatCount: repeatCount, alertTriggered: true, alertId: alertId };
+}
+
+function rateLimitedResponse(formKey, state, meta) {
+  var repeatInfo = recordBlockedDailyAttemptServer(formKey, meta || { subjectKey: state && state.subjectKey });
+  var subj = String((meta && (meta.subjectKey || meta.email || meta.userId)) || (state && state.subjectKey) || '').trim().toLowerCase();
+  var label = DAILY_FORM_RATE_LABELS[formKey] || 'Form submissions';
+  var msg = formKey === 'login'
+    ? ('Daily login attempt limit reached' + (subj ? (' for ' + subj) : '') + ' (' + state.limit + '/' + state.limit + ' failed attempts today). Try again at 12:00 AM (in ' + state.waitLabel + ').')
+    : ('Daily submission limit reached for ' + label + ' (' + state.limit + '/' + state.limit + ' used today). You can submit again at 12:00 AM (in ' + state.waitLabel + ').');
+  var payloadData = {
+    rateLimited: true,
+    scope: 'daily',
+    formKey: formKey,
+    subjectKey: subj,
+    limit: state.limit,
+    used: state.used,
+    remaining: 0,
+    resetAt: state.resetAt,
+    retryAfterSeconds: state.retryAfterSeconds,
+    waitLabel: state.waitLabel,
+    blockedAttempts: repeatInfo.blockedAttempts,
+    repeatCount: repeatInfo.repeatCount,
+    alertTriggered: repeatInfo.alertTriggered
+  };
+  if (formKey === 'login' && subj) {
+    payloadData.email = subj;
+  }
+  return jsonResponse(false, payloadData, msg, 429, 'RATE_LIMITED');
 }
 
 /**
- * Record a failed login attempt (locks for 15 minutes after 5 failures).
+ * Check if the email has reached the 3/day failed login limit.
+ */
+function checkLoginRateLimit(email) {
+  var st = checkDailyFormRateLimitServer('login', email, DAILY_FORM_RATE_LIMIT);
+  return !st.allowed;
+}
+
+/**
+ * Record a failed login attempt (blocks after 3 failures per calendar day).
  */
 function recordFailedLogin(email) {
-  try {
-    var cache = CacheService.getScriptCache();
-    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
-    var count = parseInt(cache.get(failKey) || '0', 10) + 1;
-    cache.put(failKey, String(count), 900); // 15-minute lock window
-  } catch (e) {}
+  var res = recordDailyFormRateLimitServer('login', email, DAILY_FORM_RATE_LIMIT);
+  if (res && res.remaining === 0) {
+    recordLoginLimitReachedServer(email);
+  }
+  return res;
 }
 
 /**
  * Clear failed login count upon successful login.
  */
 function clearFailedLogin(email) {
-  try {
-    var cache = CacheService.getScriptCache();
-    var failKey = 'rate_fail_' + (email || '').toLowerCase().trim();
-    cache.remove(failKey);
-  } catch (e) {}
+  var bounds = getDailyRateLimitBoundsServer();
+  var key = buildDailyRateKeyServer('login', email, bounds.dateKey);
+  clearDailyRateCountServer(key);
+  var blkKey = buildDailyBlockTrackerKeyServer('login', email, bounds.dateKey);
+  clearDailyRateCountServer(blkKey);
 }
 
 /**
@@ -1377,8 +1921,9 @@ function handleAddEmployee(data) {
 
   // Check for duplicate email
   var existing = sheetDataToObjects(sheet);
+  var newEmailLower = String(data.email || '').trim().toLowerCase();
   for (var j = 0; j < existing.length; j++) {
-    if (existing[j].email.toLowerCase() === data.email.trim().toLowerCase()) {
+    if (String(existing[j].email || '').trim().toLowerCase() === newEmailLower) {
       return jsonResponse(false, null, 'An employee with this email already exists.');
     }
   }
@@ -1396,7 +1941,8 @@ function handleAddEmployee(data) {
   var newId = getNextId(sheet, 'EMP');
 
   var empWorkMode = data.workMode || 'onsite';
-  var allowMulti = Boolean(data.allowMultipleLogin);
+  var allowMulti = parseStrictBooleanServer(data.allowMultipleLogin);
+  var maxDaily = parseMaxDailyLoginsServer(data.maxDailyLogins);
   var empObj = {
     id: newId,
     name: data.name,
@@ -1411,10 +1957,23 @@ function handleAddEmployee(data) {
     branch: data.branch || '',
     workMode: empWorkMode,
     allowMultipleLogin: allowMulti,
+    maxDailyLogins: maxDaily,
     leaderId: cleanLeaderId
   };
 
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('allowMultipleLogin') === -1) {
+    sheet.getRange(1, headers.length + 1).setValue('allowMultipleLogin').setFontWeight('bold');
+    headers.push('allowMultipleLogin');
+  }
+  if (headers.indexOf('maxDailyLogins') === -1) {
+    sheet.getRange(1, headers.length + 1).setValue('maxDailyLogins').setFontWeight('bold');
+    headers.push('maxDailyLogins');
+  }
+  if (headers.indexOf('leaderId') === -1) {
+    sheet.getRange(1, headers.length + 1).setValue('leaderId').setFontWeight('bold');
+    headers.push('leaderId');
+  }
   var row = headers.map(function (h) {
     return empObj[h] !== undefined ? empObj[h] : '';
   });
@@ -1435,6 +1994,7 @@ function handleAddEmployee(data) {
     branch: data.branch || '',
     workMode: empWorkMode,
     allowMultipleLogin: allowMulti,
+    maxDailyLogins: maxDaily,
     leaderId: cleanLeaderId
   };
 
@@ -1520,6 +2080,10 @@ function handleUpdateEmployee(data) {
     sheet.getRange(1, headers.length + 1).setValue('allowMultipleLogin').setFontWeight('bold');
     headers.push('allowMultipleLogin');
   }
+  if (headers.indexOf('maxDailyLogins') === -1) {
+    sheet.getRange(1, headers.length + 1).setValue('maxDailyLogins').setFontWeight('bold');
+    headers.push('maxDailyLogins');
+  }
   if (headers.indexOf('leaderId') === -1) {
     sheet.getRange(1, headers.length + 1).setValue('leaderId').setFontWeight('bold');
     headers.push('leaderId');
@@ -1548,23 +2112,44 @@ function handleUpdateEmployee(data) {
   var colMap = {};
   headers.forEach(function (h, i) { colMap[h] = i; });
 
-  // Updatable fields (password excluded; scoped leaders cannot toggle multi-login or role escalation)
+  // Updatable fields (password excluded; scoped leaders cannot toggle multi-login, daily cap, or role escalation)
   var updatable = callerIsAdmin
-    ? ['name', 'email', 'department', 'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin', 'leaderId']
+    ? ['name', 'email', 'department', 'phone', 'role', 'joiningDate', 'status', 'profilePhotoUrl', 'branch', 'workMode', 'allowMultipleLogin', 'maxDailyLogins', 'leaderId']
     : ['name', 'email', 'department', 'phone', 'joiningDate', 'profilePhotoUrl', 'branch', 'workMode'];
   updatable.forEach(function (field) {
     if (data[field] !== undefined && data[field] !== null && colMap[field] !== undefined) {
-      row[colMap[field]] = sanitizeSheetCell(data[field]);
+      var valToWrite = field === 'allowMultipleLogin'
+        ? parseStrictBooleanServer(data[field])
+        : (field === 'maxDailyLogins' ? parseMaxDailyLoginsServer(data[field]) : sanitizeSheetCell(data[field]));
+      row[colMap[field]] = valToWrite;
     }
   });
 
-  sheet.getRange(rowIdx, 1, 1, headers.length).setValues([sanitizeSheetRow(row)]);
+  // Daily rate limit (3/day) for non-admin profile updates (Admins / Super Admins exempt on management forms)
+  if (!callerIsAdmin) {
+    var profileRateState = checkDailyFormRateLimitServer('profileUpdate', callerId || data.id, DAILY_FORM_RATE_LIMIT);
+    if (!profileRateState.allowed) {
+      return rateLimitedResponse('profileUpdate', profileRateState, {
+        subjectKey: callerId || data.id,
+        userId: callerId || data.id,
+        userName: data._auth && data._auth.name ? data._auth.name : '',
+        userRole: data._auth && data._auth.role ? data._auth.role : ''
+      });
+    }
+  }
+
+  sheet.getRange(rowIdx, 1, 1, headers.length).setValues([row]);
+  if (!callerIsAdmin) {
+    recordDailyFormRateLimitServer('profileUpdate', callerId || data.id, DAILY_FORM_RATE_LIMIT);
+  }
 
   // Build response object
   var emp = {};
   headers.forEach(function (h, i) {
     if (h !== 'password') emp[h] = row[i];
   });
+  emp.allowMultipleLogin = resolveEmployeeAllowMultipleLoginServer(emp, emp.id);
+  emp.maxDailyLogins = resolveEmployeeMaxDailyLoginsServer(emp);
 
   return jsonResponse(true, emp, 'Employee updated successfully.');
 }
@@ -1776,12 +2361,14 @@ function handleGetProfile(data) {
  * Change an employee's password after verifying the old one.
  */
 function handleChangePassword(data) {
-  if (!data.empId || !data.oldPassword || !data.newPassword) {
+  var oldPw = data.oldPassword !== undefined ? data.oldPassword : (data.oldPass !== undefined ? data.oldPass : data.currentPassword);
+  var newPwRaw = data.newPassword !== undefined ? data.newPassword : data.newPass;
+  if (!data.empId || !oldPw || !newPwRaw) {
     return jsonResponse(false, null, 'empId, oldPassword, and newPassword are required.');
   }
 
   // Enforce password length policy matching frontend validation (at least 6 characters)
-  var newPw = String(data.newPassword);
+  var newPw = String(newPwRaw);
   if (newPw.length < 6) {
     return jsonResponse(false, null, 'New password must be at least 6 characters long.');
   }
@@ -1789,22 +2376,36 @@ function handleChangePassword(data) {
   var sheet = getSheet('Employees');
   var rowIdx = findRowIndex(sheet, 1, data.empId);
   if (rowIdx === -1) {
-    return jsonResponse(false, null, 'Employee not found.');
+    return notFoundResponse('Employee not found.');
   }
 
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var pwCol = headers.indexOf('password') + 1;
-  var currentHash = String(sheet.getRange(rowIdx, pwCol).getValue());
-  var isMatch = (currentHash === hashPassword(data.oldPassword)) ||
-                (currentHash === legacyHashPassword(data.oldPassword)) ||
-                (currentHash === data.oldPassword);
+  var currentHash = String(sheet.getRange(rowIdx, pwCol).getValue() || '');
+  var oldPwStr = String(oldPw);
+  var isMatch = (currentHash === hashPassword(oldPwStr)) ||
+                (currentHash === legacyHashPassword(oldPwStr)) ||
+                (currentHash === oldPwStr);
 
   if (!isMatch) {
     return jsonResponse(false, null, 'Current password is incorrect.');
   }
 
+  // Enforce 3/day rate limit on password changes
+  var pwRateSubject = (data._auth && data._auth.userId) ? String(data._auth.userId) : String(data.empId);
+  var pwRateState = checkDailyFormRateLimitServer('changePassword', pwRateSubject, DAILY_FORM_RATE_LIMIT);
+  if (!pwRateState.allowed) {
+    return rateLimitedResponse('changePassword', pwRateState, {
+      subjectKey: pwRateSubject,
+      userId: pwRateSubject,
+      userName: data._auth && data._auth.name ? data._auth.name : '',
+      userRole: data._auth && data._auth.role ? data._auth.role : ''
+    });
+  }
+
   // Update with cryptographic salted SHA-256 hash
   sheet.getRange(rowIdx, pwCol).setValue(hashPassword(newPw));
+  recordDailyFormRateLimitServer('changePassword', pwRateSubject, DAILY_FORM_RATE_LIMIT);
 
   return jsonResponse(true, null, 'Password changed successfully.');
 }
@@ -1927,8 +2528,9 @@ function validateAttendanceLocation(data, empWorkMode, settings, priorCheckIn) {
   var offRad = Number(settings.officeRadiusMeters) || 0;
   if (validCoords && empWorkMode !== 'remote' && !isNaN(offLat) && !isNaN(offLng) && Math.abs(offLat) > 1e-6 && offRad > 0) {
     var distMeters = calculateHaversineMeters(lat, lng, offLat, offLng);
-    if (distMeters > offRad) {
-      if (settings.geofenceMode === 'enforce' && !allowUnverified) {
+    var gfMode = String(settings.geofenceMode || 'flag').trim().toLowerCase();
+    if (gfMode !== 'off' && distMeters > offRad) {
+      if ((gfMode === 'enforce' || gfMode === 'block') && !allowUnverified) {
         return { valid: false, message: 'Outside office geofence (' + Math.round(distMeters) + 'm away; allowed radius: ' + Math.round(offRad) + 'm).' };
       }
       verificationStatus = 'Flagged (Outside Geofence)';
@@ -1980,8 +2582,9 @@ function handleCheckIn(data) {
   // ── Determine Employee Work Mode, Multi-Login Permission & Settings (Server-Authoritative) ──
   var settings = getSettingsObject();
   var empWorkMode = 'onsite';
-  var empAllowMultipleLogin = (String(data.empId || '').trim().toUpperCase() === 'EMP001');
   var targetEmpIdUpper = String(data.empId || '').trim().toUpperCase();
+  var empAllowMultipleLogin = (targetEmpIdUpper === 'EMP001');
+  var empMaxDailyLogins = 0;
   try {
     var empSheet = getSheet('Employees');
     var empRows = sheetDataToObjects(empSheet);
@@ -1995,33 +2598,64 @@ function handleCheckIn(data) {
           empWorkMode = 'intern';
         }
       }
-      if (empObj.allowMultipleLogin === true || String(empObj.allowMultipleLogin).toLowerCase() === 'true') {
-        empAllowMultipleLogin = true;
-      }
+      empAllowMultipleLogin = resolveEmployeeAllowMultipleLoginServer(empObj, targetEmpIdUpper);
+      empMaxDailyLogins = resolveEmployeeMaxDailyLoginsServer(empObj);
     }
   } catch (e) {}
 
-  // ── Check for duplicate check-in ──
+  // ── Check for duplicate check-in & daily login limit ──
   var rows = sheetDataToObjects(sheet);
   var todaySessionsCount = 0;
+  var latestTodayRowObj = null;
   for (var i = 0; i < rows.length; i++) {
     var rDate = normalizeDateString(rows[i].date);
     if (String(rows[i].empId || '').trim().toUpperCase() === targetEmpIdUpper && rDate === today) {
       todaySessionsCount++;
+      latestTodayRowObj = rows[i];
       var hasCheckedOut = rows[i].checkOutTime && String(rows[i].checkOutTime).trim() !== '';
       if (!empAllowMultipleLogin) {
         var existingCopy = {};
         Object.keys(rows[i]).forEach(function (k) { existingCopy[k] = rows[i][k]; });
         existingCopy.date = rDate;
+        existingCopy.allowMultipleLogin = false;
+        existingCopy.maxDailyLogins = empMaxDailyLogins;
+        existingCopy.sessionCount = todaySessionsCount;
+        existingCopy.checkInCount = todaySessionsCount;
         return jsonResponse(false, existingCopy, 'You have already checked in today.');
       }
       if (!hasCheckedOut) {
         var openCopy = {};
         Object.keys(rows[i]).forEach(function (k) { openCopy[k] = rows[i][k]; });
         openCopy.date = rDate;
+        openCopy.allowMultipleLogin = empAllowMultipleLogin;
+        openCopy.maxDailyLogins = empMaxDailyLogins;
+        openCopy.sessionCount = todaySessionsCount;
+        openCopy.checkInCount = todaySessionsCount;
         return jsonResponse(false, openCopy, 'You have an active session open today. Please check out before checking in again.');
       }
     }
+  }
+
+  // Enforce per-user daily check-in limit when Multiple Daily Logins is enabled
+  if (empAllowMultipleLogin && empMaxDailyLogins >= 2 && todaySessionsCount >= empMaxDailyLogins) {
+    var limitCopy = {};
+    if (latestTodayRowObj) {
+      Object.keys(latestTodayRowObj).forEach(function (k) { limitCopy[k] = latestTodayRowObj[k]; });
+    }
+    limitCopy.empId = data.empId;
+    limitCopy.date = today;
+    limitCopy.sessionCount = todaySessionsCount;
+    limitCopy.checkInCount = todaySessionsCount;
+    limitCopy.checkOutCount = todaySessionsCount;
+    limitCopy.allowMultipleLogin = true;
+    limitCopy.maxDailyLogins = empMaxDailyLogins;
+    limitCopy.remainingLogins = 0;
+    limitCopy.dailyLimitReached = true;
+    return jsonResponse(
+      false,
+      limitCopy,
+      'Daily check-in limit reached (' + todaySessionsCount + '/' + empMaxDailyLogins + ' sessions completed today).'
+    );
   }
 
   // ── Validate coordinates, accuracy thresholds, geofence & policy on backend ──
@@ -2054,14 +2688,16 @@ function handleCheckIn(data) {
   }
 
   if (timeStr instanceof Date) {
-    timeStr = Utilities.formatDate(timeStr, Session.getScriptTimeZone(), 'HH:mm');
+    timeStr = formatDateInScriptTz(timeStr, 'HH:mm');
   }
   var startParts = String(timeStr || '09:00').split(':');
   var startMinutes = parseInt(startParts[0], 10) * 60 + parseInt(startParts[1], 10);
   var threshold = parseInt(thresholdRaw || '15', 10);
-  var currentMinutes = now.getHours() * 60 + now.getMinutes();
+  var nowTimeStr = formatDateInScriptTz(now, 'HH:mm');
+  var nowTimeParts = nowTimeStr.split(':');
+  var currentMinutes = (parseInt(nowTimeParts[0], 10) || 0) * 60 + (parseInt(nowTimeParts[1], 10) || 0);
 
-  if (todaySessionsCount === 0 && currentMinutes > startMinutes + threshold) {
+  if (todaySessionsCount === 0 && !isNaN(startMinutes) && currentMinutes > startMinutes + threshold) {
     status = 'Late';
   }
 
@@ -2099,7 +2735,11 @@ function handleCheckIn(data) {
     date: today,
     sessionNumber: sessionNum,
     sessionCount: sessionNum,
+    checkInCount: sessionNum,
     allowMultipleLogin: empAllowMultipleLogin,
+    maxDailyLogins: empMaxDailyLogins,
+    remainingLogins: (empAllowMultipleLogin && empMaxDailyLogins >= 2) ? Math.max(0, empMaxDailyLogins - sessionNum) : null,
+    dailyLimitReached: false,
     checkInTime: currentTime,
     checkInPhotoUrl: photoUrl,
     checkInLat: locCheck.lat,
@@ -2175,15 +2815,15 @@ function handleCheckOut(data) {
   var settings = getSettingsObject();
   var empWorkMode = 'onsite';
   var empAllowMultipleLogin = (targetEmpIdUpper === 'EMP001');
+  var empMaxDailyLogins = 0;
   try {
     var empSheet = getSheet('Employees');
     var empRows = sheetDataToObjects(empSheet);
     var empObj = empRows.find(function (e) { return String(e.id || '').trim().toUpperCase() === targetEmpIdUpper; });
     if (empObj) {
       if (empObj.workMode) empWorkMode = String(empObj.workMode).toLowerCase().trim();
-      if (empObj.allowMultipleLogin === true || String(empObj.allowMultipleLogin).toLowerCase() === 'true') {
-        empAllowMultipleLogin = true;
-      }
+      empAllowMultipleLogin = resolveEmployeeAllowMultipleLoginServer(empObj, targetEmpIdUpper);
+      empMaxDailyLogins = resolveEmployeeMaxDailyLoginsServer(empObj);
     }
   } catch (e) {}
 
@@ -2234,7 +2874,12 @@ function handleCheckOut(data) {
     date: today,
     sessionNumber: targetSessionNumber || todayCount || 1,
     sessionCount: todayCount || 1,
+    checkInCount: todayCount || 1,
+    checkOutCount: todayCount || 1,
     allowMultipleLogin: empAllowMultipleLogin,
+    maxDailyLogins: empMaxDailyLogins,
+    remainingLogins: (empAllowMultipleLogin && empMaxDailyLogins >= 2) ? Math.max(0, empMaxDailyLogins - (todayCount || 1)) : null,
+    dailyLimitReached: Boolean(empAllowMultipleLogin && empMaxDailyLogins >= 2 && (todayCount || 1) >= empMaxDailyLogins),
     checkInTime: checkInTime,
     checkOutTime: checkOutTime,
     checkOutPhotoUrl: photoUrl,
@@ -2261,7 +2906,7 @@ function attachSessionNumbersToRecords(records) {
   var groupMap = {};
   for (var i = 0; i < records.length; i++) {
     var rec = records[i];
-    var key = String(rec.empId || '').trim() + '|' + normalizeDateString(rec.date);
+    var key = String(rec.empId || '').trim().toUpperCase() + '|' + normalizeDateString(rec.date);
     if (!groupMap[key]) groupMap[key] = [];
     groupMap[key].push(rec);
   }
@@ -2296,6 +2941,20 @@ function handleGetTodayAttendance(data) {
     return notFoundResponse('Attendance record not found.');
   }
 
+  // Look up server-authoritative allowMultipleLogin & maxDailyLogins from Employees sheet
+  var targetEmpIdUpper = targetEmpId.toUpperCase();
+  var empAllowMultipleLogin = (targetEmpIdUpper === 'EMP001');
+  var empMaxDailyLogins = 0;
+  try {
+    var empSheet = getSheet('Employees');
+    var empRows = sheetDataToObjects(empSheet);
+    var empObj = empRows.find(function (e) { return String(e.id || '').trim().toUpperCase() === targetEmpIdUpper; });
+    if (empObj) {
+      empAllowMultipleLogin = resolveEmployeeAllowMultipleLoginServer(empObj, targetEmpIdUpper);
+      empMaxDailyLogins = resolveEmployeeMaxDailyLoginsServer(empObj);
+    }
+  } catch (e) {}
+
   var sheet = getSheet('Attendance');
   var today = getTodayDateString();
   var rows = sheetDataToObjects(sheet);
@@ -2303,7 +2962,7 @@ function handleGetTodayAttendance(data) {
   var todayRecords = [];
   for (var i = 0; i < rows.length; i++) {
     var rDate = normalizeDateString(rows[i].date);
-    if (String(rows[i].empId).trim().toUpperCase() === targetEmpId.toUpperCase() && rDate === today) {
+    if (String(rows[i].empId).trim().toUpperCase() === targetEmpIdUpper && rDate === today) {
       rows[i].date = rDate;
       todayRecords.push(rows[i]);
     }
@@ -2323,6 +2982,8 @@ function handleGetTodayAttendance(data) {
       });
       sessionObj.sessionNumber = j + 1;
       sessionObj.totalSessions = todayRecords.length;
+      sessionObj.allowMultipleLogin = empAllowMultipleLogin;
+      sessionObj.maxDailyLogins = empMaxDailyLogins;
       sessionsCopy.push(sessionObj);
 
       var hasOut = sessionObj.checkOutTime && String(sessionObj.checkOutTime).trim() !== '';
@@ -2347,6 +3008,10 @@ function handleGetTodayAttendance(data) {
     resultRec.checkInCount = todayRecords.length;
     resultRec.checkOutCount = checkOutCount;
     resultRec.totalDailyHours = Math.round(sumHours * 100) / 100;
+    resultRec.allowMultipleLogin = empAllowMultipleLogin;
+    resultRec.maxDailyLogins = empMaxDailyLogins;
+    resultRec.remainingLogins = (empAllowMultipleLogin && empMaxDailyLogins >= 2) ? Math.max(0, empMaxDailyLogins - todayRecords.length) : null;
+    resultRec.dailyLimitReached = Boolean(empAllowMultipleLogin && empMaxDailyLogins >= 2 && todayRecords.length >= empMaxDailyLogins && checkOutCount >= todayRecords.length);
     resultRec.todaySessions = sessionsCopy;
     return jsonResponse(true, resultRec, 'Today\'s record found.');
   }
@@ -2417,10 +3082,10 @@ function handleGetAllAttendance(data) {
 
   // Enrich with employee details (name, department, role)
   var empMap = {};
-  allEmps.forEach(function (e) { empMap[e.id] = e; });
+  allEmps.forEach(function (e) { empMap[String(e.id || '').trim().toUpperCase()] = e; });
 
   filtered.forEach(function (r) {
-    var emp = empMap[r.empId];
+    var emp = empMap[String(r.empId || '').trim().toUpperCase()];
     if (emp) {
       r.name = emp.name;
       r.department = emp.department;
@@ -2466,9 +3131,11 @@ function handleGetAttendanceRatios(data) {
     var totalSessionsCount = 0;
     var leaveDays = 0;
 
+    var empIdUpper = String(emp.id || '').trim().toUpperCase();
+
     // Count unique attendance days (first session determines Present vs Late for the day)
     attRows.forEach(function (a) {
-      if (String(a.empId).trim() !== String(emp.id).trim() || !a.date) return;
+      if (String(a.empId || '').trim().toUpperCase() !== empIdUpper || !a.date) return;
       var normDate = normalizeDateString(a.date);
       var parts = String(normDate).split('-');
       if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
@@ -2489,7 +3156,7 @@ function handleGetAttendanceRatios(data) {
     // Count approved leaves (deduplicated by date)
     var leaveDateMap = {};
     leaveRows.forEach(function (l) {
-      if (String(l.empId).trim() !== String(emp.id).trim() || String(l.status || '').toLowerCase() !== 'approved' || !l.date) return;
+      if (String(l.empId || '').trim().toUpperCase() !== empIdUpper || String(l.status || '').toLowerCase() !== 'approved' || !l.date) return;
       var normDate = normalizeDateString(l.date);
       var parts = String(normDate).split('-');
       if (parts.length >= 2 && parseInt(parts[0], 10) === year && parseInt(parts[1], 10) === month) {
@@ -2556,19 +3223,19 @@ function handleGetDashboardStats(data) {
 
   // Map employee details (name, department, role) to today's attendance records
   var empMap = {};
-  allEmps.forEach(function (e) { empMap[e.id] = e; });
+  allEmps.forEach(function (e) { empMap[String(e.id || '').trim().toUpperCase()] = e; });
 
   var empDayStatus = {};
   todayRecords.forEach(function (r) {
-    var emp = empMap[r.empId];
+    var eidKey = String(r.empId || '').trim().toUpperCase();
+    var emp = empMap[eidKey];
     if (emp) {
       r.name = emp.name;
       r.department = emp.department;
       r.role = emp.role;
     }
-    var eid = String(r.empId || '').trim();
-    if (!empDayStatus[eid]) {
-      empDayStatus[eid] = String(r.status || 'Present').toLowerCase() === 'late' ? 'Late' : 'Present';
+    if (eidKey && !empDayStatus[eidKey]) {
+      empDayStatus[eidKey] = String(r.status || 'Present').toLowerCase() === 'late' ? 'Late' : 'Present';
     }
   });
 
@@ -2624,6 +3291,18 @@ function handleSubmitLeave(data) {
     return jsonResponse(false, null, 'empId, date, and reason are required.');
   }
 
+  // Enforce 3/day rate limit on leave request submissions
+  var leaveRateSubject = (data._auth && data._auth.userId) ? String(data._auth.userId) : String(data.empId);
+  var leaveRateState = checkDailyFormRateLimitServer('submitLeave', leaveRateSubject, DAILY_FORM_RATE_LIMIT);
+  if (!leaveRateState.allowed) {
+    return rateLimitedResponse('submitLeave', leaveRateState, {
+      subjectKey: leaveRateSubject,
+      userId: leaveRateSubject,
+      userName: data._auth && data._auth.name ? data._auth.name : '',
+      userRole: data._auth && data._auth.role ? data._auth.role : ''
+    });
+  }
+
   var sheet = getSheet('LeaveRequests');
   var requestId = getNextId(sheet, 'LR');
   var dateStr = String(data.date).trim();
@@ -2641,6 +3320,7 @@ function handleSubmitLeave(data) {
   ];
 
   sheet.appendRow(sanitizeSheetRow(row));
+  recordDailyFormRateLimitServer('submitLeave', leaveRateSubject, DAILY_FORM_RATE_LIMIT);
 
   var leave = {
     requestId: requestId,
@@ -2679,10 +3359,8 @@ function handleGetLeaves(data) {
     });
 
     filtered.forEach(function (l) {
-      if (l.date instanceof Date) {
-        try {
-          l.date = Utilities.formatDate(l.date, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-        } catch (e) {}
+      if (l.date) {
+        l.date = normalizeDateString(l.date);
       }
     });
 
@@ -2717,18 +3395,17 @@ function handleGetAllLeaves(data) {
 
     var nameMap = {};
     emps.forEach(function (e) {
-      if (e && e.id) nameMap[e.id] = e.name;
+      if (e && e.id) nameMap[String(e.id).trim().toUpperCase()] = e.name;
     });
 
     leaves.forEach(function (l) {
       if (!l) return;
-      var empName = (l.empId && nameMap[l.empId]) ? nameMap[l.empId] : (l.employeeName || l.name || 'Unknown');
+      var empKey = String(l.empId || '').trim().toUpperCase();
+      var empName = (empKey && nameMap[empKey]) ? nameMap[empKey] : (l.employeeName || l.name || 'Unknown');
       l.employeeName = empName;
       l.name = empName; // Support both .name and .employeeName
-      if (l.date instanceof Date) {
-        try {
-          l.date = Utilities.formatDate(l.date, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-        } catch (e) {}
+      if (l.date) {
+        l.date = normalizeDateString(l.date);
       }
     });
 
@@ -2748,9 +3425,10 @@ function handleUpdateLeave(data) {
     return jsonResponse(false, null, 'requestId and status are required.');
   }
 
-  var allowedStatuses = ['Approved', 'Rejected', 'Pending'];
-  var cleanStatus = String(data.status || '').trim();
-  if (allowedStatuses.indexOf(cleanStatus) === -1) {
+  var statusMap = { approved: 'Approved', rejected: 'Rejected', pending: 'Pending' };
+  var statusKey = String(data.status || '').trim().toLowerCase();
+  var cleanStatus = statusMap[statusKey] || '';
+  if (!cleanStatus) {
     return jsonResponse(false, null, 'Invalid leave status. Must be Approved, Rejected, or Pending.');
   }
 
@@ -2781,16 +3459,20 @@ function handleUpdateLeave(data) {
     }
   }
 
-  var notes = data.adminNotes !== undefined ? data.adminNotes : (data.notes || '');
+  var notes = data.adminNotes !== undefined
+    ? data.adminNotes
+    : (data.adminReply !== undefined ? data.adminReply : (data.notes || ''));
 
   if (colMap['status']) sheet.getRange(rowIdx, colMap['status']).setValue(sanitizeSheetCell(cleanStatus));
   if (colMap['adminNotes']) sheet.getRange(rowIdx, colMap['adminNotes']).setValue(sanitizeSheetCell(notes));
+  if (colMap['adminReply']) sheet.getRange(rowIdx, colMap['adminReply']).setValue(sanitizeSheetCell(notes));
   if (colMap['respondedAt']) sheet.getRange(rowIdx, colMap['respondedAt']).setValue(new Date().toISOString());
 
   return jsonResponse(true, {
     requestId: reqId,
     status: cleanStatus,
-    adminNotes: notes
+    adminNotes: notes,
+    adminReply: notes
   }, 'Leave request updated.');
 }
 
@@ -2824,7 +3506,7 @@ function handleUpdateSettings(data) {
     var safeVal = sanitizeSheetCell(data[key]);
     var found = false;
     for (var r = 1; r < allData.length; r++) {
-      if (allData[r][0] === key) {
+      if (String(allData[r][0] || '').trim() === key) {
         sheet.getRange(r + 1, 2).setValue(safeVal); // 1-based row
         found = true;
         break;
@@ -2966,24 +3648,86 @@ function getSheet(name) {
 }
 
 /**
+ * Safe helper to resolve the spreadsheet/script timezone.
+ */
+function getScriptTz() {
+  try {
+    var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (ss && typeof ss.getSpreadsheetTimeZone === 'function') {
+      var ssTz = ss.getSpreadsheetTimeZone();
+      if (ssTz) return ssTz;
+    }
+  } catch (e) {}
+  try {
+    if (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function') {
+      var sTz = Session.getScriptTimeZone();
+      if (sTz) return sTz;
+    }
+  } catch (e) {}
+  return 'UTC';
+}
+
+/**
+ * Format a Date object consistently in the script/spreadsheet timezone.
+ */
+function formatDateInScriptTz(d, pattern) {
+  var dt = d instanceof Date ? d : new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  try {
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(dt, getScriptTz(), pattern);
+    }
+  } catch (e) {}
+  var yyyy = dt.getFullYear();
+  var mm = ('0' + (dt.getMonth() + 1)).slice(-2);
+  var dd = ('0' + dt.getDate()).slice(-2);
+  var hh = ('0' + dt.getHours()).slice(-2);
+  var min = ('0' + dt.getMinutes()).slice(-2);
+  var sec = ('0' + dt.getSeconds()).slice(-2);
+  if (pattern === 'yyyy-MM-dd') return yyyy + '-' + mm + '-' + dd;
+  if (pattern === 'HH:mm') return hh + ':' + min;
+  if (pattern === 'HH:mm:ss') return hh + ':' + min + ':' + sec;
+  var h12 = dt.getHours() % 12 || 12;
+  var ampm = dt.getHours() >= 12 ? 'PM' : 'AM';
+  return ('0' + h12).slice(-2) + ':' + min + ' ' + ampm;
+}
+
+/**
  * Generate the next sequential ID for a sheet.
- * Reads the last row's first column, extracts the numeric part,
- * increments it, and pads with leading zeros.
+ * Scans all existing IDs matching the given prefix so deleted rows,
+ * blank rows, or mixed prefixes (e.g., STU001 alongside EMP001) never cause NaN.
  *
  * Example output: EMP003, ATT00042, LR00007
  */
 function getNextId(sheet, prefix) {
+  var defaultPad = (prefix === 'EMP' || prefix === 'CAT' || prefix === 'BR') ? 3 :
+                   (prefix === 'AST' || prefix === 'ASGN' || prefix === 'TSK') ? 4 : 5;
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
-    // Only the header exists — start at 1
-    var padLen = (prefix === 'EMP') ? 3 : 5;
-    return prefix + padNumber(1, padLen);
+    return prefix + padNumber(1, defaultPad);
   }
 
-  var lastId = sheet.getRange(lastRow, 1).getValue().toString();
-  var numPart = lastId.replace(prefix, '');
-  var nextNum = parseInt(numPart, 10) + 1;
-  return prefix + padNumber(nextNum, numPart.length);
+  var colValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  var escapedPrefix = String(prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  var re = new RegExp('^' + escapedPrefix + '(\\d+)$', 'i');
+  var maxNum = 0;
+  var maxPad = defaultPad;
+
+  for (var i = 0; i < colValues.length; i++) {
+    var cellStr = String(colValues[i][0] || '').trim();
+    var m = cellStr.match(re);
+    if (m) {
+      var n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxNum) {
+        maxNum = n;
+      }
+      if (m[1].length > maxPad) {
+        maxPad = m[1].length;
+      }
+    }
+  }
+
+  return prefix + padNumber(maxNum + 1, maxPad);
 }
 
 /**
@@ -2996,12 +3740,15 @@ function padNumber(num, length) {
 }
 
 /**
- * Search a column for a value and return the 1-based row index, or -1.
+ * Search a column for a value (null-safe, trimmed, case-insensitive) and return the 1-based row index, or -1.
  */
 function findRowIndex(sheet, colIndex, value) {
+  var target = String(value === undefined || value === null ? '' : value).trim().toUpperCase();
+  if (!target) return -1;
   var data = sheet.getDataRange().getValues();
   for (var r = 1; r < data.length; r++) { // skip header
-    if (data[r][colIndex - 1].toString() === value.toString()) {
+    var cell = data[r][colIndex - 1];
+    if (cell !== undefined && cell !== null && String(cell).trim().toUpperCase() === target) {
       return r + 1; // 1-based
     }
   }
@@ -3009,7 +3756,8 @@ function findRowIndex(sheet, colIndex, value) {
 }
 
 /**
- * Convert all sheet rows to an array of objects keyed by header names.
+ * Convert all non-empty sheet rows to an array of objects keyed by header names.
+ * Preserves full ISO timestamps for timestamp/audit columns and formats clock/date cells cleanly.
  */
 function sheetDataToObjects(sheet) {
   var data = sheet.getDataRange().getValues();
@@ -3018,18 +3766,38 @@ function sheetDataToObjects(sheet) {
   var headers = data[0];
   var result = [];
   for (var r = 1; r < data.length; r++) {
+    var isBlankRow = true;
+    for (var b = 0; b < headers.length; b++) {
+      var bVal = data[r][b];
+      if (bVal !== '' && bVal !== null && bVal !== undefined) {
+        isBlankRow = false;
+        break;
+      }
+    }
+    if (isBlankRow) continue;
+
     var obj = {};
     for (var c = 0; c < headers.length; c++) {
+      var headerKey = String(headers[c] || '').trim();
+      if (!headerKey) continue;
       var val = data[r][c];
       if (val instanceof Date) {
-        var hName = headers[c].toLowerCase();
-        if (hName.indexOf('time') !== -1) {
-          val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'hh:mm a');
+        var hName = headerKey.toLowerCase();
+        if (
+          hName === 'timestamp' ||
+          hName.indexOf('servertime') !== -1 ||
+          hName.indexOf('gpstime') !== -1 ||
+          hName === 'requestedat' ||
+          hName === 'respondedat'
+        ) {
+          val = val.toISOString();
+        } else if (hName.indexOf('time') !== -1) {
+          val = formatDateInScriptTz(val, 'hh:mm a');
         } else {
-          val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+          val = formatDateInScriptTz(val, 'yyyy-MM-dd');
         }
       }
-      obj[headers[c]] = val;
+      obj[headerKey] = val;
     }
     result.push(obj);
   }
@@ -3037,37 +3805,26 @@ function sheetDataToObjects(sheet) {
 }
 
 /**
- * Today's date as yyyy-MM-dd.
+ * Today's date as yyyy-MM-dd in the spreadsheet/script timezone.
  */
 function getTodayDateString() {
-  var d = new Date();
-  var yyyy = d.getFullYear();
-  var mm = ('0' + (d.getMonth() + 1)).slice(-2);
-  var dd = ('0' + d.getDate()).slice(-2);
-  return yyyy + '-' + mm + '-' + dd;
+  return formatDateInScriptTz(new Date(), 'yyyy-MM-dd');
 }
 
 /**
- * Current time as HH:mm:ss.
+ * Current time as HH:mm:ss in the spreadsheet/script timezone.
  */
 function getCurrentTimeString() {
-  var d = new Date();
-  var hh = ('0' + d.getHours()).slice(-2);
-  var mm = ('0' + d.getMinutes()).slice(-2);
-  var ss = ('0' + d.getSeconds()).slice(-2);
-  return hh + ':' + mm + ':' + ss;
+  return formatDateInScriptTz(new Date(), 'HH:mm:ss');
 }
 
 /**
- * Safely parse any date value into "yyyy-MM-dd" without timezone shifts.
+ * Safely parse any date value into "yyyy-MM-dd" consistently in the spreadsheet/script timezone.
  */
 function normalizeDateString(d) {
   if (!d) return '';
   if (d instanceof Date) {
-    var y = d.getFullYear();
-    var m = ('0' + (d.getMonth() + 1)).slice(-2);
-    var day = ('0' + d.getDate()).slice(-2);
-    return y + '-' + m + '-' + day;
+    return formatDateInScriptTz(d, 'yyyy-MM-dd');
   }
   var s = String(d).trim();
   if (s.indexOf('T') !== -1) return s.split('T')[0];
@@ -3080,13 +3837,19 @@ function normalizeDateString(d) {
 function parseTimeToMinutes(timeVal) {
   if (!timeVal) return null;
   if (timeVal instanceof Date) {
-    return timeVal.getHours() * 60 + timeVal.getMinutes();
+    var tzParts = formatDateInScriptTz(timeVal, 'HH:mm').split(':');
+    var tzH = parseInt(tzParts[0], 10);
+    var tzM = parseInt(tzParts[1], 10);
+    return (!isNaN(tzH) && !isNaN(tzM)) ? (tzH * 60 + tzM) : null;
   }
   var s = String(timeVal).trim();
   if (s.indexOf('T') !== -1 && s.indexOf('Z') !== -1) {
     var d = new Date(s);
     if (!isNaN(d.getTime())) {
-      return d.getHours() * 60 + d.getMinutes();
+      var isoParts = formatDateInScriptTz(d, 'HH:mm').split(':');
+      var isoH = parseInt(isoParts[0], 10);
+      var isoM = parseInt(isoParts[1], 10);
+      return (!isNaN(isoH) && !isNaN(isoM)) ? (isoH * 60 + isoM) : null;
     }
   }
   var isPM = /pm/i.test(s);
@@ -3210,13 +3973,50 @@ function getSettingsObject() {
   var data = sheet.getDataRange().getValues();
   var obj = {};
   for (var r = 1; r < data.length; r++) {
+    var keyStr = String(data[r][0] || '').trim();
+    if (!keyStr) continue;
     var val = data[r][1];
     if (val instanceof Date) {
-      val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'HH:mm');
+      val = formatDateInScriptTz(val, 'HH:mm');
     }
-    obj[data[r][0]] = val;
+    obj[keyStr] = val;
   }
   return obj;
+}
+
+function parseStrictBooleanServer(val) {
+  return val === true || String(val).trim().toLowerCase() === 'true';
+}
+
+function isValidMaxDailyLoginsInputServer(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return true;
+  var rawStr = String(val).trim();
+  if (!/^\d+$/.test(rawStr)) return false;
+  var n = parseInt(rawStr, 10);
+  return n === 0 || (n >= 2 && n <= 20);
+}
+
+function parseMaxDailyLoginsServer(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return 0;
+  var n = parseInt(String(val).trim(), 10);
+  if (isNaN(n) || n < 2) return 0;
+  if (n > 20) return 20;
+  return n;
+}
+
+function resolveEmployeeMaxDailyLoginsServer(empObj) {
+  if (empObj && empObj.maxDailyLogins !== undefined && empObj.maxDailyLogins !== null && String(empObj.maxDailyLogins).trim() !== '') {
+    return parseMaxDailyLoginsServer(empObj.maxDailyLogins);
+  }
+  return 0;
+}
+
+function resolveEmployeeAllowMultipleLoginServer(empObj, empId) {
+  var idUpper = String((empObj && empObj.id) || empId || '').trim().toUpperCase();
+  if (empObj && empObj.allowMultipleLogin !== undefined && empObj.allowMultipleLogin !== null && String(empObj.allowMultipleLogin).trim() !== '') {
+    return parseStrictBooleanServer(empObj.allowMultipleLogin);
+  }
+  return idUpper === 'EMP001';
 }
 
 /**
@@ -3234,7 +4034,8 @@ function stripPassword(emp) {
   }
   copy.workMode = copy.workMode || 'onsite';
   copy.leaderId = String(copy.leaderId || '').trim();
-  copy.allowMultipleLogin = (copy.allowMultipleLogin === true || String(copy.allowMultipleLogin).toLowerCase() === 'true' || copy.id === 'EMP001');
+  copy.allowMultipleLogin = resolveEmployeeAllowMultipleLoginServer(copy, copy.id);
+  copy.maxDailyLogins = resolveEmployeeMaxDailyLoginsServer(copy);
   return copy;
 }
 
@@ -3447,7 +4248,8 @@ function handleCreateRole(data) {
   var callerRole = callerAuth.role || '';
   var callerTier = getRoleTier(callerRole);
   var callerIsSuperAdmin = (callerRole === 'superadmin') || (callerAuth.userId === 'EMP001');
-  var targetHierarchy = Number(data.hierarchy) || 8;
+  var rawHierarchy = data.hierarchy !== undefined ? data.hierarchy : data.tier;
+  var targetHierarchy = Number(rawHierarchy) || 8;
 
   if (callerTier && targetHierarchy <= callerTier && !callerIsSuperAdmin) {
     return jsonResponse(false, null, 'Hierarchy violation: You cannot create a role at or above your level.');
@@ -3534,9 +4336,10 @@ function handleUpdateRole(data) {
   if (data.roleName && nameCol > 0) {
     sheet.getRange(rowIdx, nameCol).setValue(sanitizeSheetCell(data.roleName.trim()));
   }
-  if (data.hierarchy && hCol > 0) {
-    var newH = Number(data.hierarchy);
-    if (!callerTier || newH > callerTier || callerIsSuperAdmin) {
+  var nextHierarchyRaw = data.hierarchy !== undefined ? data.hierarchy : data.tier;
+  if (nextHierarchyRaw !== undefined && nextHierarchyRaw !== '' && hCol > 0) {
+    var newH = Number(nextHierarchyRaw);
+    if (!isNaN(newH) && (!callerTier || newH > callerTier || callerIsSuperAdmin)) {
       sheet.getRange(rowIdx, hCol).setValue(newH);
     }
   }
@@ -3559,7 +4362,7 @@ function handleUpdateRole(data) {
   return jsonResponse(true, {
     roleId: data.roleId,
     roleName: data.roleName,
-    hierarchy: data.hierarchy,
+    hierarchy: nextHierarchyRaw !== undefined ? Number(nextHierarchyRaw) : undefined,
     icon: data.icon,
     color: data.color || '#6D28D9',
     description: data.description,
@@ -3803,27 +4606,32 @@ function handleGetBranches() {
  * Add a new branch.
  */
 function handleAddBranch(data) {
-  if (!data.name) {
+  var branchName = String(data.name || data.branchName || '').trim();
+  var branchCode = String(data.code || data.branchCode || '').trim().toUpperCase();
+  var branchStatus = String(data.status || 'active').trim().toLowerCase();
+  if (branchStatus !== 'active' && branchStatus !== 'inactive') branchStatus = 'active';
+  if (!branchName) {
     return jsonResponse(false, null, 'Branch name is required.');
   }
 
   var sheet = getSheet('Branches');
   var newId = getNextId(sheet, 'BR');
+  var createdAt = getTodayDateString();
   var row = [
     newId,
-    data.name.trim(),
-    (data.code || '').trim().toUpperCase(),
-    data.status || 'active',
-    getTodayDateString()
+    branchName,
+    branchCode,
+    branchStatus,
+    createdAt
   ];
   sheet.appendRow(sanitizeSheetRow(row));
 
   var branch = {
     branchId: newId,
-    branchName: data.name.trim(),
-    branchCode: (data.code || '').trim().toUpperCase(),
-    status: data.status || 'active',
-    createdAt: getTodayDateString()
+    branchName: branchName,
+    branchCode: branchCode,
+    status: branchStatus,
+    createdAt: createdAt
   };
 
   return jsonResponse(true, branch, 'Branch created successfully.');
@@ -3950,11 +4758,18 @@ function handleUpdateAssetCategory(data) {
   if (!data.categoryId || !data.name) return jsonResponse(false, null, 'categoryId and name required.');
   var sheet = getOrCreateSheetWithHeaders('AssetCategories', ['categoryId', 'name', 'icon', 'description']);
   var rowIdx = findRowIndex(sheet, 1, data.categoryId);
-  if (rowIdx === -1) return jsonResponse(false, null, 'Category not found.');
+  if (rowIdx === -1) return notFoundResponse('Category not found.');
+  var cleanIcon = data.icon ? normalizeAssetCatIcon(data.icon) : undefined;
   sheet.getRange(rowIdx, 2).setValue(sanitizeSheetCell(data.name));
-  if (data.icon) sheet.getRange(rowIdx, 3).setValue(sanitizeSheetCell(normalizeAssetCatIcon(data.icon)));
+  if (cleanIcon) sheet.getRange(rowIdx, 3).setValue(sanitizeSheetCell(cleanIcon));
   if (data.description !== undefined) sheet.getRange(rowIdx, 4).setValue(sanitizeSheetCell(data.description));
-  return jsonResponse(true, data, 'Category updated.');
+  var updated = {
+    categoryId: data.categoryId,
+    name: data.name,
+    icon: cleanIcon,
+    description: data.description
+  };
+  return jsonResponse(true, updated, 'Category updated.');
 }
 
 function handleDeleteAssetCategory(data) {
@@ -4049,7 +4864,7 @@ function handleUpdateAsset(data) {
   if (!data.assetId) return jsonResponse(false, null, 'assetId required.');
   var sheet = getOrCreateSheetWithHeaders('Assets', ['assetId', 'name', 'categoryId', 'brand', 'model', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes', 'createdAt', 'createdBy', 'specifications']);
   var rowIdx = findRowIndex(sheet, 1, data.assetId);
-  if (rowIdx === -1) return jsonResponse(false, null, 'Asset not found.');
+  if (rowIdx === -1) return notFoundResponse('Asset not found.');
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   if (headers.indexOf('specifications') === -1) {
     var nextCol = sheet.getLastColumn() + 1;
@@ -4058,12 +4873,14 @@ function handleUpdateAsset(data) {
   }
   var colMap = {};
   headers.forEach(function (h, i) { colMap[h] = i + 1; });
+  var updated = { assetId: data.assetId };
   ['name', 'categoryId', 'brand', 'model', 'specifications', 'serialNumber', 'licenseKey', 'purchaseDate', 'purchaseCost', 'warrantyExpiry', 'status', 'notes'].forEach(function(k) {
     if (data[k] !== undefined && colMap[k]) {
       sheet.getRange(rowIdx, colMap[k]).setValue(sanitizeSheetCell(data[k]));
+      updated[k] = data[k];
     }
   });
-  return jsonResponse(true, data, 'Asset updated.');
+  return jsonResponse(true, updated, 'Asset updated.');
 }
 
 function handleDeleteAsset(data) {
@@ -4223,7 +5040,7 @@ function handleGetTasks(data) {
   var empSheet = getSheet('Employees');
   var emps = sheetDataToObjects(empSheet);
   var empMap = {};
-  emps.forEach(function (e) { empMap[e.id] = e; });
+  emps.forEach(function (e) { empMap[String(e.id || '').trim().toUpperCase()] = e; });
 
   var scope = resolveTeamScopeServer(auth, emps);
 
@@ -4256,8 +5073,8 @@ function handleGetTasks(data) {
 
   // Enrich with names and roles (minimize sensitive email exposure for non-admin callers)
   var enriched = filtered.map(function (t) {
-    var assignee = empMap[t.assignedTo];
-    var assigner = empMap[t.assignedBy];
+    var assignee = empMap[String(t.assignedTo || '').trim().toUpperCase()];
+    var assigner = empMap[String(t.assignedBy || '').trim().toUpperCase()];
     var item = {
       taskId: t.taskId,
       title: t.title,
@@ -4448,7 +5265,7 @@ function handleUpdateTaskStatus(data) {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
   var rowIdx = findRowIndex(sheet, 1, data.taskId);
@@ -4475,14 +5292,31 @@ function handleUpdateTaskStatus(data) {
 
   var canWriteAdminReply = isAdmin || (scope.scopeType === 'team' && assignedTo !== normUserId);
 
+  // Daily rate limit (3/day) for non-admin task status form updates (Admins exempt on management forms)
+  if (!isAdmin) {
+    var taskRateState = checkDailyFormRateLimitServer('taskUpdate', normUserId, DAILY_FORM_RATE_LIMIT);
+    if (!taskRateState.allowed) {
+      return rateLimitedResponse('taskUpdate', taskRateState, {
+        subjectKey: normUserId,
+        userId: normUserId,
+        userName: auth && auth.name ? auth.name : '',
+        userRole: auth && auth.role ? auth.role : ''
+      });
+    }
+  }
+
   var now = getTodayDateString();
-  if (data.status) {
-    sheet.getRange(rowIdx, colMap['status']).setValue(sanitizeSheetCell(String(data.status).toLowerCase()));
+  var resolvedStatus = data.status ? String(data.status).toLowerCase() : undefined;
+  var resolvedProg = data.progress;
+  if (resolvedStatus) {
+    sheet.getRange(rowIdx, colMap['status']).setValue(sanitizeSheetCell(resolvedStatus));
   }
   if (data.progress !== undefined && data.progress !== null) {
     var prog = Math.min(100, Math.max(0, parseInt(data.progress, 10) || 0));
+    resolvedProg = prog;
     sheet.getRange(rowIdx, colMap['progress']).setValue(prog);
-    if (prog === 100 && !data.status) {
+    if (prog === 100 && !resolvedStatus) {
+      resolvedStatus = 'completed';
       sheet.getRange(rowIdx, colMap['status']).setValue('completed');
     }
   }
@@ -4493,11 +5327,14 @@ function handleUpdateTaskStatus(data) {
     sheet.getRange(rowIdx, colMap['adminReply']).setValue(sanitizeSheetCell(data.adminReply));
   }
   sheet.getRange(rowIdx, colMap['updatedAt']).setValue(now);
+  if (!isAdmin) {
+    recordDailyFormRateLimitServer('taskUpdate', normUserId, DAILY_FORM_RATE_LIMIT);
+  }
 
   return jsonResponse(true, {
     taskId: data.taskId,
-    status: data.status,
-    progress: data.progress,
+    status: resolvedStatus,
+    progress: resolvedProg,
     completionNotes: data.completionNotes !== undefined ? data.completionNotes : undefined,
     adminReply: (data.adminReply !== undefined && canWriteAdminReply) ? data.adminReply : undefined
   }, 'Task status updated.');
@@ -4523,7 +5360,7 @@ function handleUpdateTask(data) {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
   var rowIdx = findRowIndex(sheet, 1, data.taskId);
@@ -4550,7 +5387,7 @@ function handleUpdateTask(data) {
     return notFoundResponse('Target assignee not found.');
   }
 
-  var updatable = ['title', 'description', 'assignedTo', 'department', 'priority', 'dueDate', 'status', 'progress', 'completionNotes'];
+  var updatable = ['title', 'description', 'assignedTo', 'department', 'priority', 'dueDate', 'status', 'progress', 'completionNotes', 'adminReply'];
   updatable.forEach(function (f) {
     if (data[f] !== undefined && colMap[f]) {
       sheet.getRange(rowIdx, colMap[f]).setValue(sanitizeSheetCell(data[f]));
@@ -4579,7 +5416,7 @@ function handleDeleteTask(data) {
   var taskHeaders = [
     'taskId', 'title', 'description', 'assignedTo', 'assignedBy',
     'department', 'priority', 'dueDate', 'status', 'progress',
-    'completionNotes', 'createdAt', 'updatedAt'
+    'completionNotes', 'adminReply', 'createdAt', 'updatedAt'
   ];
   var sheet = getOrCreateSheetWithHeaders('Tasks', taskHeaders);
   var rowIdx = findRowIndex(sheet, 1, data.taskId);
@@ -4610,40 +5447,33 @@ var AUDIT_LOG_HEADERS = [
   'targetType', 'targetId', 'targetName', 'summary', 'details'
 ];
 
+var RATE_LIMIT_ALERTS_HEADERS = [
+  'alertId', 'dateKey', 'formKey', 'formLabel', 'subjectKey',
+  'userId', 'userName', 'userRole', 'email',
+  'blockedAttempts', 'repeatCount', 'firstBlockedAt', 'lastBlockedAt',
+  'status', 'resolvedBy', 'resolvedByName', 'resolvedAt', 'unlockVersion'
+];
+
 /**
- * Record an immutable Audit Trail event into the AuditLogs sheet.
+ * Internal helper to write an immutable Audit Trail entry directly from backend handlers.
  */
-function handleLogAuditEvent(data) {
-  var auth = data._auth || {};
+function appendAuditLogServer(entry) {
   var sheet = getOrCreateSheetWithHeaders('AuditLogs', AUDIT_LOG_HEADERS);
+  var actorId = String(entry.actorId || 'SYSTEM').trim();
+  var actorName = String(entry.actorName || '').trim();
+  var actorRole = String(entry.actorRole || 'trainee').trim();
 
-  // Always derive actor identity strictly from verified session (never trust client actorId/actorName/actorRole)
-  var actorId = String(auth.userId || 'SYSTEM').trim();
-  var actorName = String(auth.name || '').trim();
-  var actorRole = String(auth.role || 'trainee').trim();
-
-  // Resolve actorName from Employees sheet if omitted
   if (!actorName && actorId && actorId !== 'SYSTEM') {
-    try {
-      var empSheet = getSheet('Employees');
-      if (empSheet) {
-        var emps = sheetDataToObjects(empSheet);
-        for (var i = 0; i < emps.length; i++) {
-          if (String(emps[i].id || '').trim().toUpperCase() === actorId.toUpperCase()) {
-            actorName = String(emps[i].name || actorId);
-            break;
-          }
-        }
-      }
-    } catch (e) {}
+    var lookedUp = lookupEmployeeDetailsServer(actorId);
+    actorName = lookedUp.userName || actorId;
   }
   if (!actorName) actorName = actorId;
 
   var logId = 'AUD-' + new Date().getTime() + '-' + Math.floor(Math.random() * 1000);
   var timestamp = new Date().toISOString();
-  var detailsStr = typeof data.details === 'string'
-    ? data.details
-    : JSON.stringify(data.details || {});
+  var detailsStr = typeof entry.details === 'string'
+    ? entry.details
+    : JSON.stringify(entry.details || {});
 
   var row = [
     sanitizeSheetCell(logId),
@@ -4651,25 +5481,48 @@ function handleLogAuditEvent(data) {
     sanitizeSheetCell(actorId),
     sanitizeSheetCell(actorName),
     sanitizeSheetCell(actorRole),
-    sanitizeSheetCell(String(data.module || 'System')),
-    sanitizeSheetCell(String(data.action || 'SYSTEM_EVENT')),
-    sanitizeSheetCell(String(data.actionLabel || data.action || 'Activity')),
-    sanitizeSheetCell(String(data.severity || 'info')),
-    sanitizeSheetCell(String(data.targetType || 'Record')),
-    sanitizeSheetCell(String(data.targetId || '')),
-    sanitizeSheetCell(String(data.targetName || '')),
-    sanitizeSheetCell(String(data.summary || '')),
+    sanitizeSheetCell(String(entry.module || 'System')),
+    sanitizeSheetCell(String(entry.action || 'SYSTEM_EVENT')),
+    sanitizeSheetCell(String(entry.actionLabel || entry.action || 'Activity')),
+    sanitizeSheetCell(String(entry.severity || 'info')),
+    sanitizeSheetCell(String(entry.targetType || 'Record')),
+    sanitizeSheetCell(String(entry.targetId || '')),
+    sanitizeSheetCell(String(entry.targetName || '')),
+    sanitizeSheetCell(String(entry.summary || '')),
     sanitizeSheetCell(detailsStr)
   ];
 
   sheet.appendRow(row);
-  return jsonResponse(true, {
+  return {
     logId: logId,
     timestamp: timestamp,
     actorId: actorId,
     actorName: actorName,
     actorRole: actorRole
-  }, 'Audit event recorded.');
+  };
+}
+
+/**
+ * Record an immutable Audit Trail event into the AuditLogs sheet.
+ */
+function handleLogAuditEvent(data) {
+  var auth = data._auth || {};
+  // Always derive actor identity strictly from verified session (never trust client actorId/actorName/actorRole)
+  var recorded = appendAuditLogServer({
+    actorId: String(auth.userId || 'SYSTEM').trim(),
+    actorName: String(auth.name || '').trim(),
+    actorRole: String(auth.role || 'trainee').trim(),
+    module: data.module,
+    action: data.action,
+    actionLabel: data.actionLabel,
+    severity: data.severity,
+    targetType: data.targetType,
+    targetId: data.targetId,
+    targetName: data.targetName,
+    summary: data.summary,
+    details: data.details
+  });
+  return jsonResponse(true, recorded, 'Audit event recorded.');
 }
 
 /**
@@ -4717,6 +5570,252 @@ function handleGetAuditLogs(data) {
 
   var limit = (data && Number(data.limit) > 0) ? Math.min(1000, Number(data.limit)) : 500;
   return jsonResponse(true, logs.slice(0, limit));
+}
+
+function handleGetRateLimitAlerts(data) {
+  var sheet = getOrCreateSheetWithHeaders('RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
+  var rows = sheetDataToObjects(sheet);
+  var includeResolved = Boolean(data && data.includeResolved);
+  var todayKey = getDailyRateLimitBoundsServer().dateKey;
+
+  var alerts = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var dateKey = String(r.dateKey || '').trim();
+    var status = String(r.status || 'active').trim().toLowerCase();
+    if (dateKey !== todayKey && status !== 'active') continue;
+    if (!includeResolved && status !== 'active') continue;
+    alerts.push({
+      alertId: String(r.alertId || ''),
+      dateKey: dateKey,
+      formKey: String(r.formKey || ''),
+      formLabel: String(r.formLabel || DAILY_FORM_RATE_LABELS[r.formKey] || ''),
+      subjectKey: String(r.subjectKey || ''),
+      userId: String(r.userId || ''),
+      userName: String(r.userName || ''),
+      userRole: String(r.userRole || ''),
+      email: String(r.email || ''),
+      blockedAttempts: Number(r.blockedAttempts || 0),
+      repeatCount: Number(r.repeatCount || 0),
+      firstBlockedAt: r.firstBlockedAt instanceof Date ? r.firstBlockedAt.toISOString() : String(r.firstBlockedAt || ''),
+      lastBlockedAt: r.lastBlockedAt instanceof Date ? r.lastBlockedAt.toISOString() : String(r.lastBlockedAt || ''),
+      status: status,
+      resolvedBy: String(r.resolvedBy || ''),
+      resolvedByName: String(r.resolvedByName || ''),
+      resolvedAt: r.resolvedAt instanceof Date ? r.resolvedAt.toISOString() : String(r.resolvedAt || ''),
+      unlockVersion: Number(r.unlockVersion || 0)
+    });
+  }
+
+  alerts.sort(function (a, b) {
+    if (a.status === 'active' && b.status !== 'active') return -1;
+    if (a.status !== 'active' && b.status === 'active') return 1;
+    return String(b.lastBlockedAt || '').localeCompare(String(a.lastBlockedAt || ''));
+  });
+
+  return jsonResponse(true, alerts);
+}
+
+function handleUnlockRateLimit(data) {
+  var auth = data._auth || {};
+  var formKey = String(data.formKey || '').trim();
+  var subjectKey = String(data.subjectKey || '').trim().toLowerCase();
+  var altSubjectKey = String(data.altSubjectKey || '').trim().toLowerCase();
+  var isAllForms = (formKey === 'all');
+  if ((!isAllForms && !DAILY_FORM_RATE_LABELS[formKey]) || !subjectKey) {
+    return jsonResponse(false, null, 'Valid formKey and subjectKey are required.', 400, 'INVALID_INPUT');
+  }
+
+  var bounds = getDailyRateLimitBoundsServer();
+  var formsToClear = isAllForms
+    ? ['login', 'submitLeave', 'changePassword', 'profileUpdate', 'taskUpdate']
+    : [formKey];
+  var candidateSubjects = [subjectKey];
+  if (altSubjectKey && candidateSubjects.indexOf(altSubjectKey) === -1) {
+    candidateSubjects.push(altSubjectKey);
+  }
+
+  var unlockVersion = new Date().getTime();
+  function clearPair(fk, subj) {
+    clearDailyRateCountServer(buildDailyRateKeyServer(fk, subj, bounds.dateKey));
+    clearDailyRateCountServer(buildDailyBlockTrackerKeyServer(fk, subj, bounds.dateKey));
+    writeDailyRateCountServer(buildDailyUnlockVerKeyServer(fk, subj, bounds.dateKey), unlockVersion);
+  }
+
+  for (var fi = 0; fi < formsToClear.length; fi++) {
+    for (var si = 0; si < candidateSubjects.length; si++) {
+      clearPair(formsToClear[fi], candidateSubjects[si]);
+    }
+  }
+
+  var nowIso = new Date(unlockVersion).toISOString();
+  var adminId = String(auth.userId || 'ADMIN').trim();
+  var adminName = String(auth.name || adminId).trim();
+  var targetDisplay = subjectKey;
+
+  var alertSheet = getOrCreateSheetWithHeaders('RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
+  var rows = sheetDataToObjects(alertSheet);
+  var colMap = {};
+  RATE_LIMIT_ALERTS_HEADERS.forEach(function (h, idx) { colMap[h] = idx + 1; });
+
+  for (var i = 0; i < rows.length; i++) {
+    var rowDate = String(rows[i].dateKey || '').trim();
+    var rowForm = String(rows[i].formKey || '').trim();
+    var rowSubj = String(rows[i].subjectKey || '').trim().toLowerCase();
+    var rowEmail = String(rows[i].email || '').trim().toLowerCase();
+    var rowUid = String(rows[i].userId || '').trim().toLowerCase();
+    var formMatches = formsToClear.indexOf(rowForm) !== -1;
+    var subjMatches = candidateSubjects.indexOf(rowSubj) !== -1 ||
+      (rowEmail && candidateSubjects.indexOf(rowEmail) !== -1) ||
+      (rowUid && candidateSubjects.indexOf(rowUid) !== -1);
+
+    if ((rowDate === bounds.dateKey || String(rows[i].status || '').toLowerCase() === 'active') && formMatches && subjMatches) {
+      clearPair(rowForm, rowSubj);
+      targetDisplay = String(rows[i].userName || rows[i].email || rows[i].userId || subjectKey);
+      var rNum = i + 2;
+      alertSheet.getRange(rNum, colMap['status']).setValue('unlocked');
+      alertSheet.getRange(rNum, colMap['resolvedBy']).setValue(sanitizeSheetCell(adminId));
+      alertSheet.getRange(rNum, colMap['resolvedByName']).setValue(sanitizeSheetCell(adminName));
+      alertSheet.getRange(rNum, colMap['resolvedAt']).setValue(sanitizeSheetCell(nowIso));
+      alertSheet.getRange(rNum, colMap['unlockVersion']).setValue(unlockVersion);
+    }
+  }
+
+  var formLabel = isAllForms ? 'All Login & Form Quotas' : (DAILY_FORM_RATE_LABELS[formKey] || formKey);
+  var empLookup = lookupEmployeeDetailsServer(subjectKey);
+  if (!empLookup.userId && altSubjectKey) {
+    empLookup = lookupEmployeeDetailsServer(altSubjectKey);
+  }
+  if (empLookup.userName) targetDisplay = empLookup.userName;
+  var resolvedEmail = empLookup.email || (subjectKey.indexOf('@') !== -1 ? subjectKey : (altSubjectKey.indexOf('@') !== -1 ? altSubjectKey : ''));
+  var resolvedUserId = empLookup.userId || '';
+
+  var auditDetails = {
+    formKey: formKey,
+    formLabel: formLabel,
+    subjectKey: subjectKey,
+    unlockVersion: unlockVersion
+  };
+  if (resolvedEmail) {
+    auditDetails.loginId = resolvedEmail;
+    auditDetails.email = resolvedEmail;
+  }
+  if (resolvedUserId) auditDetails.userId = resolvedUserId;
+  if (empLookup.userRole) auditDetails.userRole = empLookup.userRole;
+
+  var overrideAudit = appendAuditLogServer({
+    actorId: adminId,
+    actorName: adminName,
+    actorRole: String(auth.role || 'admin'),
+    module: 'Rate Limits',
+    action: 'RATE_LIMIT_OVERRIDE_GRANTED',
+    actionLabel: 'Request Permission Granted',
+    severity: 'success',
+    targetType: 'RateLimit',
+    targetId: subjectKey,
+    targetName: formLabel + ' (' + targetDisplay + ')',
+    summary: adminName + " reset today's " + formLabel + ' quota (0/3) for ' + targetDisplay + ' to allow requesting again.',
+    details: auditDetails
+  });
+
+  return jsonResponse(true, {
+    unlocked: true,
+    formKey: formKey,
+    subjectKey: subjectKey,
+    unlockVersion: unlockVersion,
+    resolvedBy: adminId,
+    resolvedByName: adminName,
+    resolvedAt: nowIso,
+    auditLogId: overrideAudit.logId
+  }, 'Permission granted. User quota reset to 0/3 for today.');
+}
+
+function handleDismissRateLimitAlert(data) {
+  var auth = data._auth || {};
+  var alertId = String(data.alertId || '').trim();
+  var formKey = String(data.formKey || '').trim();
+  var subjectKey = String(data.subjectKey || '').trim().toLowerCase();
+  var bounds = getDailyRateLimitBoundsServer();
+  var nowIso = new Date().toISOString();
+  var adminId = String(auth.userId || 'ADMIN').trim();
+  var adminName = String(auth.name || adminId).trim();
+
+  var alertSheet = getOrCreateSheetWithHeaders('RateLimitAlerts', RATE_LIMIT_ALERTS_HEADERS);
+  var rows = sheetDataToObjects(alertSheet);
+  var colMap = {};
+  RATE_LIMIT_ALERTS_HEADERS.forEach(function (h, idx) { colMap[h] = idx + 1; });
+
+  var dismissedTarget = null;
+  for (var i = 0; i < rows.length; i++) {
+    var rowAlertId = String(rows[i].alertId || '').trim();
+    var rowDate = String(rows[i].dateKey || '').trim();
+    var rowForm = String(rows[i].formKey || '').trim();
+    var rowSubj = String(rows[i].subjectKey || '').trim().toLowerCase();
+    var matchById = alertId && rowAlertId === alertId;
+    var matchByKey = formKey && subjectKey && rowDate === bounds.dateKey && rowForm === formKey && rowSubj === subjectKey;
+    if (matchById || matchByKey) {
+      var rNum = i + 2;
+      alertSheet.getRange(rNum, colMap['status']).setValue('dismissed');
+      alertSheet.getRange(rNum, colMap['resolvedBy']).setValue(sanitizeSheetCell(adminId));
+      alertSheet.getRange(rNum, colMap['resolvedByName']).setValue(sanitizeSheetCell(adminName));
+      alertSheet.getRange(rNum, colMap['resolvedAt']).setValue(sanitizeSheetCell(nowIso));
+      dismissedTarget = rows[i];
+      break;
+    }
+  }
+
+  var dismissAuditId = '';
+  if (dismissedTarget) {
+    var auditRes = appendAuditLogServer({
+      actorId: adminId,
+      actorName: adminName,
+      actorRole: String(auth.role || 'admin'),
+      module: 'Rate Limits',
+      action: 'RATE_LIMIT_ALERT_DISMISSED',
+      actionLabel: 'Rate-Limit Alert Dismissed',
+      severity: 'info',
+      targetType: 'RateLimit',
+      targetId: String(dismissedTarget.subjectKey || subjectKey),
+      targetName: String(dismissedTarget.formLabel || formKey) + ' (' + String(dismissedTarget.userName || subjectKey) + ')',
+      summary: adminName + ' dismissed rate-limit alert for ' + String(dismissedTarget.userName || subjectKey) + '.',
+      details: { alertId: String(dismissedTarget.alertId || alertId), formKey: String(dismissedTarget.formKey || formKey) }
+    });
+    dismissAuditId = auditRes.logId;
+  }
+
+  return jsonResponse(true, {
+    dismissed: Boolean(dismissedTarget),
+    resolvedBy: adminId,
+    resolvedByName: adminName,
+    resolvedAt: nowIso,
+    auditLogId: dismissAuditId
+  }, 'Alert dismissed.');
+}
+
+function handleCheckFormRateLimitStatusServer(data) {
+  var formKey = String(data.formKey || '').trim();
+  if (!DAILY_FORM_RATE_LABELS[formKey]) {
+    return jsonResponse(false, null, 'Invalid rate-limit formKey.', 400, 'INVALID_INPUT');
+  }
+  var subjectKey = (formKey === 'login')
+    ? String(data.subjectKey || '').trim().toLowerCase()
+    : ((data._auth && data._auth.userId) ? String(data._auth.userId).trim() : String(data.subjectKey || '').trim());
+  var state = checkDailyFormRateLimitServer(formKey, subjectKey, DAILY_FORM_RATE_LIMIT);
+  var bounds = getDailyRateLimitBoundsServer();
+  var unlockVersion = getDailyUnlockVersionServer(formKey, subjectKey, bounds.dateKey);
+
+  return jsonResponse(true, {
+    locked: !state.allowed,
+    formKey: formKey,
+    scope: 'daily',
+    limit: state.limit,
+    used: state.used,
+    remaining: state.remaining,
+    resetAt: state.resetAt,
+    retryAfterSeconds: state.allowed ? 0 : state.retryAfterSeconds,
+    waitLabel: state.allowed ? '' : state.waitLabel,
+    unlockVersion: unlockVersion
+  });
 }
 
 // ============================================================
@@ -4818,6 +5917,49 @@ function handleSaveCalendarEvent(data) {
 }
 
 function handleSaveCalendarBatch(data) {
+  var validTypes = ['holiday', 'working', 'half_day', 'event'];
+  var auth = data._auth || {};
+  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
+  var saved = [];
+
+  // Mode A: Explicit array of calendar events ({ events: [{ date, type, title, notes }, ...] })
+  if (Array.isArray(data.events) && data.events.length > 0 && !data.startDate) {
+    if (data.events.length > 31) {
+      return jsonResponse(false, null, 'You can update up to 31 days in a single batch.');
+    }
+    for (var eIdx = 0; eIdx < data.events.length; eIdx++) {
+      var item = data.events[eIdx];
+      if (!item || typeof item !== 'object') {
+        return jsonResponse(false, null, 'Invalid calendar event item.');
+      }
+      var evDate = normalizeDateString(item.date);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(evDate)) {
+        return jsonResponse(false, null, 'Valid calendar date (YYYY-MM-DD) is required for every event.');
+      }
+      var evType = String(item.type || data.type || 'holiday').toLowerCase();
+      if (validTypes.indexOf(evType) === -1) evType = 'holiday';
+      var evTitle = String(item.title || data.title || '').trim() || (
+        evType === 'holiday' ? 'Company Holiday' :
+        evType === 'working' ? 'Special Working Day' :
+        evType === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
+      );
+      var evRecord = {
+        id: 'CAL_' + evDate.replace(/-/g, '_'),
+        date: evDate,
+        type: evType,
+        title: evTitle,
+        notes: String(item.notes !== undefined ? item.notes : (data.notes || '')).trim(),
+        updatedBy: String(auth.name || auth.userId || 'Admin'),
+        updatedByRole: String(auth.role || 'admin'),
+        updatedAt: new Date().toISOString()
+      };
+      upsertCalendarEventRow(sheet, evRecord);
+      saved.push(evRecord);
+    }
+    return jsonResponse(true, saved, 'Updated ' + saved.length + ' calendar day(s).');
+  }
+
+  // Mode B: Date range batch ({ startDate, endDate, type, title, notes })
   var startStr = normalizeDateString(data.startDate);
   var endStr = normalizeDateString(data.endDate || data.startDate);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
@@ -4834,7 +5976,6 @@ function handleSaveCalendarBatch(data) {
   if (diffDays > 31) {
     return jsonResponse(false, null, 'You can update up to 31 days in a single batch.');
   }
-  var validTypes = ['holiday', 'working', 'half_day', 'event'];
   var type = String(data.type || 'holiday').toLowerCase();
   if (validTypes.indexOf(type) === -1) type = 'holiday';
   var title = String(data.title || '').trim() || (
@@ -4843,9 +5984,6 @@ function handleSaveCalendarBatch(data) {
     type === 'half_day' ? 'Half-Day Schedule' : 'Company Event'
   );
   var notes = String(data.notes || '').trim();
-  var auth = data._auth || {};
-  var sheet = getOrCreateSheetWithHeaders('CompanyCalendar', COMPANY_CALENDAR_HEADERS);
-  var saved = [];
 
   for (var i = 0; i < diffDays; i++) {
     var cur = new Date(startD.getTime());

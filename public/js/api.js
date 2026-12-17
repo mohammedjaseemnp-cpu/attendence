@@ -235,6 +235,13 @@ function validateClientActionInput(action, raw) {
     if (d.joiningDate !== undefined && String(d.joiningDate).trim() !== '' && !isValidIsoDateClient(String(d.joiningDate).trim())) {
       return 'Joining date must be a valid YYYY-MM-DD date.';
     }
+    if (d.maxDailyLogins !== undefined && d.maxDailyLogins !== null && String(d.maxDailyLogins).trim() !== '') {
+      const rawCap = String(d.maxDailyLogins).trim();
+      const parsedCap = /^\d+$/.test(rawCap) ? parseInt(rawCap, 10) : NaN;
+      if (!Number.isInteger(parsedCap) || (parsedCap !== 0 && (parsedCap < 2 || parsedCap > 20))) {
+        return 'Max daily check-ins must be Unlimited (0) or a whole number between 2 and 20.';
+      }
+    }
     return checkText(d.department, 100, 'Department') || checkText(d.branch, 100, 'Branch') || maxLen(d.role, 60, 'Role');
   }
   if (action === 'changePassword') {
@@ -1261,9 +1268,22 @@ async function apiCall(action, data = {}) {
     return localRes;
   }
 
-  // Deduplicate concurrent read calls & serve fresh short-TTL memory cache
+  // Prevent doomed unauthenticated network requests from logging red 401 errors in browser console
+  const isPublicStatusCheck =
+    action === 'checkFormRateLimitStatus' && String(enrichedData.formKey || '').trim() === 'login';
+  if (action !== 'login' && !isPublicStatusCheck && !activeToken) {
+    return {
+      success: false,
+      statusCode: 401,
+      errorCode: 'UNAUTHORIZED',
+      message: 'Unauthorized: Missing session token. Please log in.'
+    };
+  }
+
+  // Deduplicate concurrent read calls & serve fresh short-TTL memory cache (isolated per callerId)
   const isCacheableRead = _READ_CACHE_ACTIONS.has(action);
-  const cacheKey = isCacheableRead ? `${action}:${JSON.stringify(data || {})}` : '';
+  const cacheScopeId = String(callerId || 'anon').trim().toUpperCase();
+  const cacheKey = isCacheableRead ? `${cacheScopeId}:${action}:${JSON.stringify(data || {})}` : '';
   if (isCacheableRead) {
     const cached = _readResponseCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < _READ_CACHE_TTL_MS) {
@@ -1307,12 +1327,27 @@ async function apiCall(action, data = {}) {
         ...(reqHeaders ? { headers: reqHeaders } : {}),
         body: payload,
       });
-      // Do NOT fallback on authoritative 4xx authorization/validation responses (400/401/403/404/405)
-      if (!response.ok && response.status >= 500 && primaryTarget !== directUrl) {
-        throw new Error(`HTTP ${response.status}`);
+      // Do NOT trigger a cross-origin browser fallback to script.google.com when the same-origin
+      // /api proxy already responded (avoids cascading CORS console errors in the browser).
+      if (!response.ok && response.status >= 500) {
+        const errBody = await response.json().catch(() => null);
+        if (errBody && typeof errBody === 'object') {
+          return {
+            success: false,
+            statusCode: response.status,
+            errorCode: errBody.errorCode || 'REMOTE_ERROR',
+            message: errBody.message || `Server responded with status ${response.status}`
+          };
+        }
+        return {
+          success: false,
+          statusCode: response.status,
+          errorCode: 'REMOTE_ERROR',
+          message: `Server responded with status ${response.status}`
+        };
       }
     } catch (fetchErr) {
-      if (primaryTarget !== directUrl) {
+      if (primaryTarget !== directUrl && !isSameOriginProxy) {
         console.warn(`[API ${action}] Proxy endpoint (${primaryTarget}) unreachable (${fetchErr.message}). Falling back to direct backend.`);
         response = await fetch(directUrl, {
           method: 'POST',
@@ -1343,6 +1378,22 @@ async function apiCall(action, data = {}) {
       return fallbackRes;
     }
 
+    // Persist login daily lock & alert Admins if the 3rd failed attempt carries rateLimit metadata (even when status is 401)
+    if (result && !result.success && action === 'login' && result.rateLimit && result.rateLimit.resetAt) {
+      const loginSubj = String(result.rateLimit.subjectKey || result.rateLimit.email || enrichedData.email || '').trim().toLowerCase();
+      if (loginSubj) {
+        saveClientFormRateLimitLock('login', loginSubj, {
+          ...result.rateLimit,
+          subjectKey: loginSubj,
+          email: loginSubj,
+          message: result.message
+        });
+      }
+      if (result.rateLimit.alertTriggered && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+      }
+    }
+
     // If unauthorized or session expired (401), prompt re-login and redirect
     if (
       result &&
@@ -1366,9 +1417,60 @@ async function apiCall(action, data = {}) {
       return result;
     }
 
-    // For authoritative 403 Forbidden or 404 Not Found responses, return immediately without local fallback
-    if (result && !result.success && (response.status === 403 || response.status === 404 || result.statusCode === 403 || result.statusCode === 404)) {
+    // For authoritative 403 Forbidden, 404 Not Found, or 429 Rate Limited responses, return immediately without local fallback
+    if (
+      result &&
+      !result.success &&
+      (
+        response.status === 403 ||
+        response.status === 404 ||
+        response.status === 429 ||
+        result.statusCode === 403 ||
+        result.statusCode === 404 ||
+        result.statusCode === 429 ||
+        result.errorCode === 'RATE_LIMITED'
+      )
+    ) {
+      if (response.status === 429 || result.statusCode === 429 || result.errorCode === 'RATE_LIMITED') {
+        const rateMeta = (result.data && result.data.resetAt) ? result.data : (result.rateLimit || null);
+        if (rateMeta && rateMeta.scope !== 'burst' && rateMeta.formKey && rateMeta.resetAt) {
+          const subjectKey = rateMeta.formKey === 'login'
+            ? String(rateMeta.subjectKey || rateMeta.email || enrichedData.email || '').trim().toLowerCase()
+            : String(rateMeta.subjectKey || callerId || enrichedData.empId || '').trim().toUpperCase();
+          if (subjectKey) {
+            saveClientFormRateLimitLock(rateMeta.formKey, subjectKey, {
+              ...rateMeta,
+              subjectKey,
+              ...(rateMeta.formKey === 'login' ? { email: subjectKey } : {}),
+              message: result.message
+            });
+          }
+        }
+        if (result.data && result.data.alertTriggered && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+        }
+      }
       return result;
+    }
+
+    // Also persist login daily lock when the 3rd failed attempt carries rateLimit metadata
+    if (result && !result.success && action === 'login' && result.rateLimit && result.rateLimit.resetAt) {
+      const loginSubj = String(result.rateLimit.subjectKey || result.rateLimit.email || enrichedData.email || '').trim().toLowerCase();
+      if (loginSubj) {
+        saveClientFormRateLimitLock('login', loginSubj, {
+          ...result.rateLimit,
+          subjectKey: loginSubj,
+          email: loginSubj,
+          message: result.message
+        });
+      }
+    }
+    if (result && result.success && action === 'login') {
+      _readResponseCache.clear();
+      clearClientFormRateLimitLock('login', String(enrichedData.email || '').trim().toLowerCase());
+    }
+    if (action === 'logout') {
+      _readResponseCache.clear();
     }
 
     // Merge custom and renamed roles stored in localStorage with remote roles list
@@ -1444,28 +1546,58 @@ async function apiCall(action, data = {}) {
     // Asset Management, Multi-Login Permission, Leader Assignments & Employee Sync with local storage
     if (result.success) {
       try {
-        if (action === 'getEmployees' && Array.isArray(result.data)) {
+        if (action === 'login' && result.data && result.data.id) {
+          if (result.data.allowMultipleLogin !== undefined) {
+            const remoteLoginMulti = result.data.allowMultipleLogin === true || String(result.data.allowMultipleLogin).trim().toLowerCase() === 'true';
+            setUserMultiLoginPermission(result.data.id, remoteLoginMulti);
+            result.data.allowMultipleLogin = remoteLoginMulti;
+          }
+          if (result.data.maxDailyLogins !== undefined && result.data.maxDailyLogins !== null && String(result.data.maxDailyLogins).trim() !== '') {
+            const remoteLoginMax = normalizeMaxDailyLogins(result.data.maxDailyLogins);
+            setUserMaxDailyLogins(result.data.id, remoteLoginMax);
+            result.data.maxDailyLogins = remoteLoginMax;
+          }
+        } else if (action === 'getEmployees' && Array.isArray(result.data)) {
           const permMap = getMultiLoginPermissionsMap();
+          const limitsMap = getMultiLoginLimitsMap();
           const leaderMap = getLeaderAssignmentsMap();
           const enrichedEmployees = result.data.map(emp => {
-            const hasRemoteFlag = emp.allowMultipleLogin !== undefined && emp.allowMultipleLogin !== '';
-            const remoteVal = emp.allowMultipleLogin === true || String(emp.allowMultipleLogin).toLowerCase() === 'true';
-            const allowed = (emp.id && permMap[emp.id] !== undefined)
-              ? Boolean(permMap[emp.id])
-              : (hasRemoteFlag ? remoteVal : false);
-            if (emp.id && hasRemoteFlag && permMap[emp.id] === undefined) {
-              permMap[emp.id] = remoteVal;
+            const empIdStr = emp && emp.id ? String(emp.id).trim() : '';
+            const empIdUpper = empIdStr.toUpperCase();
+            const hasRemoteFlag = emp.allowMultipleLogin !== undefined && emp.allowMultipleLogin !== null && String(emp.allowMultipleLogin).trim() !== '';
+            const remoteVal = emp.allowMultipleLogin === true || String(emp.allowMultipleLogin).trim().toLowerCase() === 'true';
+            const localCached = empIdStr
+              ? (permMap[empIdUpper] !== undefined ? permMap[empIdUpper] : permMap[empIdStr])
+              : undefined;
+            // Server (Google Sheets) is authoritative whenever it returns an explicit allowMultipleLogin value
+            const allowed = hasRemoteFlag ? remoteVal : (localCached !== undefined ? Boolean(localCached) : false);
+            if (empIdStr && hasRemoteFlag) {
+              permMap[empIdStr] = remoteVal;
+              if (empIdUpper !== empIdStr) permMap[empIdUpper] = remoteVal;
+            }
+            const hasRemoteCap = emp.maxDailyLogins !== undefined && emp.maxDailyLogins !== null && String(emp.maxDailyLogins).trim() !== '';
+            const remoteCapVal = normalizeMaxDailyLogins(emp.maxDailyLogins);
+            const localCachedCap = empIdStr
+              ? (limitsMap[empIdUpper] !== undefined ? limitsMap[empIdUpper] : limitsMap[empIdStr])
+              : undefined;
+            const resolvedMaxDaily = hasRemoteCap
+              ? remoteCapVal
+              : (localCachedCap !== undefined ? normalizeMaxDailyLogins(localCachedCap) : 0);
+            if (empIdStr && hasRemoteCap) {
+              limitsMap[empIdStr] = remoteCapVal;
+              if (empIdUpper !== empIdStr) limitsMap[empIdUpper] = remoteCapVal;
             }
             const hasRemoteLeader = emp.leaderId !== undefined && emp.leaderId !== null && String(emp.leaderId).trim() !== '';
             const resolvedLeader = hasRemoteLeader
               ? String(emp.leaderId).trim()
-              : (emp.id && leaderMap[emp.id] !== undefined ? String(leaderMap[emp.id] || '').trim() : '');
-            if (emp.id && hasRemoteLeader && leaderMap[emp.id] === undefined) {
-              leaderMap[emp.id] = resolvedLeader;
+              : (empIdStr && leaderMap[empIdStr] !== undefined ? String(leaderMap[empIdStr] || '').trim() : '');
+            if (empIdStr && hasRemoteLeader && leaderMap[empIdStr] === undefined) {
+              leaderMap[empIdStr] = resolvedLeader;
             }
-            return { ...emp, allowMultipleLogin: allowed, leaderId: resolvedLeader };
+            return { ...emp, allowMultipleLogin: allowed, maxDailyLogins: resolvedMaxDaily, leaderId: resolvedLeader };
           });
           localStorage.setItem('techy_multi_login_perms', JSON.stringify(permMap));
+          localStorage.setItem('techy_multi_login_limits', JSON.stringify(limitsMap));
           localStorage.setItem('techy_leader_map', JSON.stringify(leaderMap));
           const scopeCheck = resolveCallerTeamScope(enrichedData, enrichedEmployees);
           if (!scopeCheck.isScoped) {
@@ -1473,22 +1605,42 @@ async function apiCall(action, data = {}) {
           }
           result.data = enrichedEmployees;
         } else if (action === 'updateEmployee') {
-          if (enrichedData.id && enrichedData.allowMultipleLogin !== undefined) {
-            setUserMultiLoginPermission(enrichedData.id, enrichedData.allowMultipleLogin);
+          const hasResultMulti = result.data && result.data.allowMultipleLogin !== undefined && result.data.allowMultipleLogin !== null && String(result.data.allowMultipleLogin).trim() !== '';
+          const targetId = (result.data && result.data.id) || enrichedData.id;
+          if (targetId && hasResultMulti) {
+            const serverMulti = result.data.allowMultipleLogin === true || String(result.data.allowMultipleLogin).trim().toLowerCase() === 'true';
+            setUserMultiLoginPermission(targetId, serverMulti);
+            result.data.allowMultipleLogin = serverMulti;
+          } else if (targetId && enrichedData.allowMultipleLogin !== undefined) {
+            const reqMulti = enrichedData.allowMultipleLogin === true || String(enrichedData.allowMultipleLogin).trim().toLowerCase() === 'true';
+            setUserMultiLoginPermission(targetId, reqMulti);
+            if (result.data) result.data.allowMultipleLogin = reqMulti;
+          }
+          const hasResultCap = result.data && result.data.maxDailyLogins !== undefined && result.data.maxDailyLogins !== null && String(result.data.maxDailyLogins).trim() !== '';
+          if (targetId && hasResultCap) {
+            const serverCap = normalizeMaxDailyLogins(result.data.maxDailyLogins);
+            setUserMaxDailyLogins(targetId, serverCap);
+            result.data.maxDailyLogins = serverCap;
+          } else if (targetId && enrichedData.maxDailyLogins !== undefined) {
+            const reqCap = normalizeMaxDailyLogins(enrichedData.maxDailyLogins);
+            setUserMaxDailyLogins(targetId, reqCap);
+            if (result.data) result.data.maxDailyLogins = reqCap;
           }
           if (enrichedData.id && enrichedData.leaderId !== undefined) {
             setEmployeeLeaderLocal(enrichedData.id, enrichedData.leaderId);
           }
-          if (result.data && result.data.id) {
-            result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
-            if (enrichedData.leaderId !== undefined) {
-              result.data.leaderId = String(enrichedData.leaderId || '').trim();
-            }
+          if (result.data && result.data.id && enrichedData.leaderId !== undefined) {
+            result.data.leaderId = String(enrichedData.leaderId || '').trim();
           }
         } else if (action === 'addEmployee' && result.data && result.data.id) {
-          const allowed = Boolean(enrichedData.allowMultipleLogin);
+          const rawMulti = result.data.allowMultipleLogin !== undefined ? result.data.allowMultipleLogin : enrichedData.allowMultipleLogin;
+          const allowed = rawMulti === true || String(rawMulti).trim().toLowerCase() === 'true';
           setUserMultiLoginPermission(result.data.id, allowed);
           result.data.allowMultipleLogin = allowed;
+          const rawCap = result.data.maxDailyLogins !== undefined ? result.data.maxDailyLogins : enrichedData.maxDailyLogins;
+          const resolvedCap = normalizeMaxDailyLogins(rawCap);
+          setUserMaxDailyLogins(result.data.id, resolvedCap);
+          result.data.maxDailyLogins = resolvedCap;
           if (enrichedData.leaderId !== undefined) {
             setEmployeeLeaderLocal(result.data.id, enrichedData.leaderId);
             result.data.leaderId = String(enrichedData.leaderId || '').trim();
@@ -1512,21 +1664,48 @@ async function apiCall(action, data = {}) {
             localStorage.setItem('techy_employees', JSON.stringify(emps));
           }
         } else if (action === 'getProfile' && result.data && result.data.id) {
-          result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
+          if (result.data.allowMultipleLogin !== undefined && result.data.allowMultipleLogin !== null && String(result.data.allowMultipleLogin).trim() !== '') {
+            const serverProfileMulti = result.data.allowMultipleLogin === true || String(result.data.allowMultipleLogin).trim().toLowerCase() === 'true';
+            result.data.allowMultipleLogin = serverProfileMulti;
+            setUserMultiLoginPermission(result.data.id, serverProfileMulti);
+          } else {
+            result.data.allowMultipleLogin = isUserMultiLoginAllowed(result.data);
+          }
+          if (result.data.maxDailyLogins !== undefined && result.data.maxDailyLogins !== null && String(result.data.maxDailyLogins).trim() !== '') {
+            const serverProfileCap = normalizeMaxDailyLogins(result.data.maxDailyLogins);
+            result.data.maxDailyLogins = serverProfileCap;
+            setUserMaxDailyLogins(result.data.id, serverProfileCap);
+          } else {
+            result.data.maxDailyLogins = getUserMaxDailyLogins(result.data);
+          }
           const emps = JSON.parse(localStorage.getItem('techy_employees') || '[]');
-          const idx = emps.findIndex(e => e.id === result.data.id);
+          const idx = emps.findIndex(e => String(e.id || '').trim().toUpperCase() === String(result.data.id).trim().toUpperCase());
           if (idx !== -1) emps[idx] = { ...emps[idx], ...result.data };
           else emps.push(result.data);
           localStorage.setItem('techy_employees', JSON.stringify(emps));
         } else if (action === 'getTodayAttendance') {
-          const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId);
+          const empId = enrichedData.empId || (enrichedData.data && enrichedData.data.empId) || (result.data && result.data.empId);
+          const hasServerMulti = result.data && result.data.allowMultipleLogin !== undefined && result.data.allowMultipleLogin !== null && String(result.data.allowMultipleLogin).trim() !== '';
+          const serverMultiAllowed = hasServerMulti
+            ? (result.data.allowMultipleLogin === true || String(result.data.allowMultipleLogin).trim().toLowerCase() === 'true')
+            : undefined;
+          if (empId && serverMultiAllowed !== undefined) {
+            setUserMultiLoginPermission(empId, serverMultiAllowed);
+          }
+          const hasServerCap = result.data && result.data.maxDailyLogins !== undefined && result.data.maxDailyLogins !== null && String(result.data.maxDailyLogins).trim() !== '';
+          const serverMaxDaily = hasServerCap
+            ? normalizeMaxDailyLogins(result.data.maxDailyLogins)
+            : undefined;
+          if (empId && serverMaxDaily !== undefined) {
+            setUserMaxDailyLogins(empId, serverMaxDaily);
+          }
           const extraSessions = getExtraDailySessionsForToday(empId);
           const baseSessions = (result.data && Array.isArray(result.data.todaySessions))
             ? result.data.todaySessions
             : (result.data ? [result.data] : []);
           const mergedToday = mergeUniqueAttendanceSessions(baseSessions, extraSessions);
           if (mergedToday.length > 0) {
-            result.data = buildTodayAttendancePayload(mergedToday, empId);
+            result.data = buildTodayAttendancePayload(mergedToday, empId, serverMultiAllowed, serverMaxDaily);
             saveTodayAttendanceMirror(empId, result.data);
           } else {
             clearTodayAttendanceMirrorIfEmpty(empId);
@@ -1734,14 +1913,19 @@ function getMultiLoginPermissionsMap() {
 
 function setUserMultiLoginPermission(empId, allowed) {
   if (!empId || typeof localStorage === 'undefined') return false;
-  const boolVal = allowed === true || String(allowed).toLowerCase() === 'true';
+  const cleanId = String(empId).trim();
+  const upperId = cleanId.toUpperCase();
+  const boolVal = allowed === true || String(allowed).trim().toLowerCase() === 'true';
   try {
     const permMap = getMultiLoginPermissionsMap();
-    permMap[empId] = boolVal;
+    permMap[cleanId] = boolVal;
+    if (upperId && upperId !== cleanId) {
+      permMap[upperId] = boolVal;
+    }
     localStorage.setItem('techy_multi_login_perms', JSON.stringify(permMap));
 
     const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
-    const idx = employees.findIndex(e => e.id === empId);
+    const idx = employees.findIndex(e => String(e && e.id || '').trim().toUpperCase() === upperId);
     if (idx !== -1) {
       employees[idx].allowMultipleLogin = boolVal;
       localStorage.setItem('techy_employees', JSON.stringify(employees));
@@ -1754,24 +1938,98 @@ function setUserMultiLoginPermission(empId, allowed) {
 
 function isUserMultiLoginAllowed(empObjOrId) {
   if (!empObjOrId) return false;
-  const empId = typeof empObjOrId === 'object' ? empObjOrId.id : String(empObjOrId);
+  // Prefer explicit allowMultipleLogin carried on a fresh employee/attendance object over stale localStorage
+  if (typeof empObjOrId === 'object' && empObjOrId.allowMultipleLogin !== undefined && empObjOrId.allowMultipleLogin !== null && String(empObjOrId.allowMultipleLogin).trim() !== '') {
+    return empObjOrId.allowMultipleLogin === true || String(empObjOrId.allowMultipleLogin).trim().toLowerCase() === 'true';
+  }
+  const rawId = typeof empObjOrId === 'object' ? empObjOrId.id : String(empObjOrId);
+  const empId = String(rawId || '').trim();
+  const empUpper = empId.toUpperCase();
   const permMap = getMultiLoginPermissionsMap();
   if (empId && permMap[empId] !== undefined) {
     return Boolean(permMap[empId]);
   }
-  if (typeof empObjOrId === 'object' && empObjOrId.allowMultipleLogin !== undefined) {
-    return empObjOrId.allowMultipleLogin === true || String(empObjOrId.allowMultipleLogin).toLowerCase() === 'true';
+  if (empUpper && permMap[empUpper] !== undefined) {
+    return Boolean(permMap[empUpper]);
   }
-  if (typeof localStorage !== 'undefined' && empId) {
+  if (typeof localStorage !== 'undefined' && empUpper) {
     try {
       const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
-      const found = employees.find(e => e.id === empId);
-      if (found && found.allowMultipleLogin !== undefined) {
-        return found.allowMultipleLogin === true || String(found.allowMultipleLogin).toLowerCase() === 'true';
+      const found = employees.find(e => String(e && e.id || '').trim().toUpperCase() === empUpper);
+      if (found && found.allowMultipleLogin !== undefined && found.allowMultipleLogin !== null && String(found.allowMultipleLogin).trim() !== '') {
+        return found.allowMultipleLogin === true || String(found.allowMultipleLogin).trim().toLowerCase() === 'true';
       }
     } catch (_) {}
   }
   return false;
+}
+
+function normalizeMaxDailyLogins(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return 0;
+  const n = parseInt(String(val).trim(), 10);
+  if (!Number.isFinite(n) || n < 2) return 0;
+  return Math.min(20, n);
+}
+
+function getMultiLoginLimitsMap() {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('techy_multi_login_limits') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function setUserMaxDailyLogins(empId, maxLogins) {
+  const normalized = normalizeMaxDailyLogins(maxLogins);
+  if (!empId || typeof localStorage === 'undefined') return normalized;
+  const cleanId = String(empId).trim();
+  const upperId = cleanId.toUpperCase();
+  try {
+    const limitsMap = getMultiLoginLimitsMap();
+    limitsMap[cleanId] = normalized;
+    if (upperId && upperId !== cleanId) {
+      limitsMap[upperId] = normalized;
+    }
+    localStorage.setItem('techy_multi_login_limits', JSON.stringify(limitsMap));
+
+    const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    const idx = employees.findIndex(e => String(e && e.id || '').trim().toUpperCase() === upperId);
+    if (idx !== -1) {
+      employees[idx].maxDailyLogins = normalized;
+      localStorage.setItem('techy_employees', JSON.stringify(employees));
+    }
+  } catch (e) {
+    console.warn('Could not persist max daily logins:', e);
+  }
+  return normalized;
+}
+
+function getUserMaxDailyLogins(empObjOrId) {
+  if (!empObjOrId) return 0;
+  if (typeof empObjOrId === 'object' && empObjOrId.maxDailyLogins !== undefined && empObjOrId.maxDailyLogins !== null && String(empObjOrId.maxDailyLogins).trim() !== '') {
+    return normalizeMaxDailyLogins(empObjOrId.maxDailyLogins);
+  }
+  const rawId = typeof empObjOrId === 'object' ? (empObjOrId.id || empObjOrId.empId) : String(empObjOrId);
+  const empId = String(rawId || '').trim();
+  const empUpper = empId.toUpperCase();
+  const limitsMap = getMultiLoginLimitsMap();
+  if (empId && limitsMap[empId] !== undefined) {
+    return normalizeMaxDailyLogins(limitsMap[empId]);
+  }
+  if (empUpper && limitsMap[empUpper] !== undefined) {
+    return normalizeMaxDailyLogins(limitsMap[empUpper]);
+  }
+  if (typeof localStorage !== 'undefined' && empUpper) {
+    try {
+      const employees = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+      const found = employees.find(e => String(e && e.id || '').trim().toUpperCase() === empUpper);
+      if (found && found.maxDailyLogins !== undefined && found.maxDailyLogins !== null && String(found.maxDailyLogins).trim() !== '') {
+        return normalizeMaxDailyLogins(found.maxDailyLogins);
+      }
+    } catch (_) {}
+  }
+  return 0;
 }
 
 function getLocalTodayDateString() {
@@ -1819,7 +2077,7 @@ function stripLargePhotoData(rec) {
   return copy;
 }
 
-function buildTodayAttendancePayload(sessionsList, empId) {
+function buildTodayAttendancePayload(sessionsList, empId, explicitMultiAllowed, explicitMaxDailyLogins) {
   const cleanSessions = (Array.isArray(sessionsList) ? sessionsList : [])
     .filter(s => s && typeof s === 'object' && s.checkInTime && String(s.checkInTime).trim() !== '')
     .map((s, idx, arr) => {
@@ -1848,6 +2106,34 @@ function buildTodayAttendancePayload(sessionsList, empId) {
     0
   );
 
+  let resolvedMultiAllowed;
+  if (typeof explicitMultiAllowed === 'boolean') {
+    resolvedMultiAllowed = explicitMultiAllowed;
+  } else if (preferred.allowMultipleLogin !== undefined && preferred.allowMultipleLogin !== null && String(preferred.allowMultipleLogin).trim() !== '') {
+    resolvedMultiAllowed = preferred.allowMultipleLogin === true || String(preferred.allowMultipleLogin).trim().toLowerCase() === 'true';
+  } else {
+    resolvedMultiAllowed = isUserMultiLoginAllowed(empId || preferred.empId);
+  }
+
+  let resolvedMaxDailyLogins;
+  if (explicitMaxDailyLogins !== undefined && explicitMaxDailyLogins !== null && String(explicitMaxDailyLogins).trim() !== '') {
+    resolvedMaxDailyLogins = normalizeMaxDailyLogins(explicitMaxDailyLogins);
+  } else if (preferred.maxDailyLogins !== undefined && preferred.maxDailyLogins !== null && String(preferred.maxDailyLogins).trim() !== '') {
+    resolvedMaxDailyLogins = normalizeMaxDailyLogins(preferred.maxDailyLogins);
+  } else {
+    resolvedMaxDailyLogins = getUserMaxDailyLogins(empId || preferred.empId);
+  }
+
+  const remainingLogins = (resolvedMultiAllowed && resolvedMaxDailyLogins >= 2)
+    ? Math.max(0, resolvedMaxDailyLogins - cleanSessions.length)
+    : null;
+  const dailyLimitReached = Boolean(
+    resolvedMultiAllowed &&
+    resolvedMaxDailyLogins >= 2 &&
+    cleanSessions.length >= resolvedMaxDailyLogins &&
+    outCount >= cleanSessions.length
+  );
+
   return {
     ...preferred,
     sessionNumber: preferred.sessionNumber || cleanSessions.length,
@@ -1856,7 +2142,10 @@ function buildTodayAttendancePayload(sessionsList, empId) {
     checkOutCount: outCount,
     totalDailyHours: Math.round(totalHrs * 100) / 100,
     todaySessions: cleanSessions,
-    allowMultipleLogin: isUserMultiLoginAllowed(empId || preferred.empId) || Boolean(preferred.allowMultipleLogin)
+    allowMultipleLogin: resolvedMultiAllowed,
+    maxDailyLogins: resolvedMaxDailyLogins,
+    remainingLogins,
+    dailyLimitReached
   };
 }
 
@@ -2602,6 +2891,602 @@ function demoCallerHasPerm(auth, permId) {
   }
 }
 
+// ═══════════════════════════════════════════════════════════
+//  RATE LIMITING (3/DAY FORM QUOTAS & RESET-TIME UI HELPERS)
+// ═══════════════════════════════════════════════════════════
+const CLIENT_DAILY_FORM_LIMIT = 3;
+const CLIENT_RATE_LOCK_KEY = 'techy_rate_limit_locks';
+const DEMO_RATE_COUNTER_KEY = 'techy_demo_rate_limits';
+const DEMO_RATE_BLOCKED_KEY = 'techy_demo_blocked_attempts';
+const DEMO_RATE_ALERTS_KEY = 'techy_demo_rate_limit_alerts';
+const DEMO_RATE_UNLOCK_VER_KEY = 'techy_demo_rate_unlock_versions';
+
+const CLIENT_FORM_RATE_LABELS = {
+  login: 'Failed login attempts',
+  submitLeave: 'Leave requests',
+  changePassword: 'Password changes',
+  profileUpdate: 'Profile updates',
+  taskUpdate: 'Task updates'
+};
+
+function getClientDayBounds(nowMs) {
+  const now = new Date(nowMs || Date.now());
+  const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  const retryAfterSeconds = Math.max(1, Math.ceil((nextMidnight.getTime() - now.getTime()) / 1000));
+  return {
+    dateKey,
+    resetAtMs: nextMidnight.getTime(),
+    resetAt: nextMidnight.toISOString(),
+    retryAfterSeconds,
+    waitLabel: formatClientWaitDuration(retryAfterSeconds)
+  };
+}
+
+function formatClientWaitDuration(secs) {
+  const s = Math.max(1, Math.ceil(Number(secs) || 1));
+  if (s < 60) return `${s} second${s === 1 ? '' : 's'}`;
+  const mins = Math.ceil(s / 60);
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'}`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+function formatLocalResetClock(resetAtIso) {
+  try {
+    const dt = new Date(resetAtIso);
+    if (isNaN(dt.getTime())) return '12:00 AM';
+    return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch (_) {
+    return '12:00 AM';
+  }
+}
+
+function isRateLimitResponse(res) {
+  if (!res || typeof res !== 'object' || res.success === true) return false;
+  return Boolean(
+    res.statusCode === 429 ||
+    res.errorCode === 'RATE_LIMITED' ||
+    (res.data && res.data.rateLimited) ||
+    (res.rateLimit && res.rateLimit.rateLimited)
+  );
+}
+
+function extractRateLimitMeta(res, fallbackFormKey) {
+  const raw = (res && res.data && res.data.resetAt) ? res.data : (res && res.rateLimit ? res.rateLimit : null);
+  const bounds = getClientDayBounds();
+  const resetAt = (raw && raw.resetAt) || bounds.resetAt;
+  const resetMs = new Date(resetAt).getTime();
+  const retryAfterSeconds = Number.isFinite(resetMs)
+    ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1000))
+    : ((raw && raw.retryAfterSeconds) || bounds.retryAfterSeconds);
+  const formKey = (raw && raw.formKey) || fallbackFormKey || null;
+  const subjectKey = String((raw && (raw.subjectKey || raw.email)) || '').trim();
+  return {
+    rateLimited: true,
+    scope: (raw && raw.scope) || 'daily',
+    formKey,
+    subjectKey,
+    email: String((raw && raw.email) || (formKey === 'login' ? subjectKey : '')).trim(),
+    limit: (raw && raw.limit) || CLIENT_DAILY_FORM_LIMIT,
+    used: (raw && raw.used) || CLIENT_DAILY_FORM_LIMIT,
+    remaining: 0,
+    blockedAttempts: Number((raw && raw.blockedAttempts) || 0),
+    repeatCount: Number((raw && raw.repeatCount) || 0),
+    alertTriggered: Boolean(raw && raw.alertTriggered),
+    resetAt,
+    retryAfterSeconds,
+    waitLabel: formatClientWaitDuration(retryAfterSeconds),
+    resetClock: formatLocalResetClock(resetAt),
+    message: (res && res.message) || (raw && raw.message) || ''
+  };
+}
+
+function saveClientFormRateLimitLock(formKey, subjectKey, meta) {
+  try {
+    const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+    if (!formKey || !cleanSubj || !meta || !meta.resetAt) return;
+    const map = JSON.parse(localStorage.getItem(CLIENT_RATE_LOCK_KEY) || '{}');
+    map[`${formKey}:${cleanSubj}`] = {
+      ...meta,
+      formKey,
+      subjectKey: String(meta.subjectKey || cleanSubj).trim(),
+      ...(formKey === 'login' ? { email: String(meta.email || cleanSubj).trim().toLowerCase() } : {}),
+      savedAt: Date.now()
+    };
+    localStorage.setItem(CLIENT_RATE_LOCK_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function getClientFormRateLimitLock(formKey, subjectKey) {
+  try {
+    const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+    if (!formKey || !cleanSubj) return null;
+    const map = JSON.parse(localStorage.getItem(CLIENT_RATE_LOCK_KEY) || '{}');
+    const key = `${formKey}:${cleanSubj}`;
+    const entry = map[key];
+    if (!entry || !entry.resetAt) return null;
+    const resetMs = new Date(entry.resetAt).getTime();
+    if (!Number.isFinite(resetMs) || resetMs <= Date.now()) {
+      delete map[key];
+      localStorage.setItem(CLIENT_RATE_LOCK_KEY, JSON.stringify(map));
+      return null;
+    }
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - Date.now()) / 1000));
+    return {
+      ...entry,
+      retryAfterSeconds,
+      waitLabel: formatClientWaitDuration(retryAfterSeconds),
+      resetClock: formatLocalResetClock(entry.resetAt)
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearClientFormRateLimitLock(formKey, subjectKey) {
+  try {
+    const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+    if (!formKey || !cleanSubj) return;
+    const map = JSON.parse(localStorage.getItem(CLIENT_RATE_LOCK_KEY) || '{}');
+    delete map[`${formKey}:${cleanSubj}`];
+    localStorage.setItem(CLIENT_RATE_LOCK_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function renderFormRateLimitBanner(formOrContainer, rateMeta, submitBtn) {
+  if (typeof document === 'undefined' || !formOrContainer || !rateMeta) return;
+  const host = formOrContainer;
+  let banner = host.querySelector('.techy-rate-limit-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.className = 'techy-rate-limit-banner';
+    banner.setAttribute('role', 'alert');
+    if (submitBtn && submitBtn.parentNode === host) {
+      host.insertBefore(banner, submitBtn);
+    } else if (submitBtn && submitBtn.parentNode && host.contains(submitBtn.parentNode)) {
+      submitBtn.parentNode.insertBefore(banner, submitBtn);
+    } else {
+      host.appendChild(banner);
+    }
+  }
+
+  const isLogin = rateMeta.formKey === 'login';
+  const isBurst = rateMeta.scope === 'burst';
+  const resetClock = rateMeta.resetClock || formatLocalResetClock(rateMeta.resetAt);
+  const waitLabel = rateMeta.waitLabel || formatClientWaitDuration(rateMeta.retryAfterSeconds || 60);
+  const formLabel = CLIENT_FORM_RATE_LABELS[rateMeta.formKey] || 'Form submissions';
+  const limitNum = rateMeta.limit || CLIENT_DAILY_FORM_LIMIT;
+  const sessionObj = typeof getSession === 'function' ? getSession() : null;
+  const displaySubjectId = String(
+    rateMeta.email || rateMeta.subjectKey || (!isLogin && sessionObj && sessionObj.userId) || ''
+  ).trim();
+
+  const titleText = isBurst
+    ? 'Too many requests'
+    : (isLogin ? 'Daily login attempt limit reached' : `Daily limit reached (${limitNum}/${limitNum})`);
+  const detailText = isBurst
+    ? `Please wait ${waitLabel} before submitting again.`
+    : (isLogin
+        ? `3 failed attempts reached today. Try again at ${resetClock} (in ${waitLabel}).`
+        : `${formLabel} are limited to ${limitNum} per day. Resets at ${resetClock} (in ${waitLabel}).`);
+
+  const bg = isLogin ? '#FEF2F2' : '#FFFBEB';
+  const border = isLogin ? '#FCA5A5' : '#FDE68A';
+  const text = isLogin ? '#991B1B' : '#92400E';
+  const sub = isLogin ? '#B91C1C' : '#B45309';
+
+  banner.style.cssText = `margin:0 0 12px 0;padding:10px 12px;border-radius:8px;background:${bg};border:1px solid ${border};color:${text};font-size:0.82rem;line-height:1.45;display:flex;align-items:flex-start;gap:8px;font-variant-numeric:tabular-nums;`;
+  banner.textContent = '';
+
+  const iconSpan = document.createElement('span');
+  iconSpan.style.cssText = 'flex-shrink:0;margin-top:1px;display:inline-flex;';
+  iconSpan.innerHTML = typeof lucideIcon === 'function' ? lucideIcon('shield-alert', 15) : '!';
+
+  const bodyDiv = document.createElement('div');
+  const titleEl = document.createElement('div');
+  titleEl.style.cssText = 'font-weight:700;';
+  titleEl.textContent = titleText;
+  bodyDiv.appendChild(titleEl);
+
+  if (displaySubjectId) {
+    const idEl = document.createElement('div');
+    idEl.style.cssText = `font-weight:700;color:${text};margin-top:2px;word-break:break-all;`;
+    idEl.textContent = isLogin ? `Login ID: ${displaySubjectId}` : `Account ID: ${displaySubjectId}`;
+    bodyDiv.appendChild(idEl);
+  }
+
+  const descEl = document.createElement('div');
+  descEl.style.cssText = `color:${sub};margin-top:2px;`;
+  descEl.textContent = detailText;
+  bodyDiv.appendChild(descEl);
+  banner.appendChild(iconSpan);
+  banner.appendChild(bodyDiv);
+
+  if (submitBtn) {
+    // Keep clickable so repeat attempts register with the limiter (triggering Admin alert) and Admin unlocks work immediately
+    submitBtn.disabled = false;
+    submitBtn.setAttribute('data-rate-limited', 'true');
+    submitBtn.classList.add('is-rate-limited');
+  }
+}
+
+function clearFormRateLimitBanner(formOrContainer, submitBtn) {
+  if (typeof document === 'undefined' || !formOrContainer) return;
+  const banner = formOrContainer.querySelector('.techy-rate-limit-banner');
+  if (banner) banner.remove();
+  if (submitBtn && submitBtn.getAttribute('data-rate-limited') === 'true') {
+    submitBtn.disabled = false;
+    submitBtn.removeAttribute('data-rate-limited');
+    submitBtn.classList.remove('is-rate-limited');
+  }
+}
+
+function checkDemoDailyRateLimit(formKey, subjectKey, limit = CLIENT_DAILY_FORM_LIMIT) {
+  const bounds = getClientDayBounds();
+  const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+  if (!cleanSubj) {
+    return { allowed: true, used: 0, remaining: limit, bounds };
+  }
+  const key = `${bounds.dateKey}:${formKey}:${cleanSubj}`;
+  let used = 0;
+  try {
+    const store = JSON.parse(localStorage.getItem(DEMO_RATE_COUNTER_KEY) || '{}');
+    used = Number(store[key] || 0);
+  } catch (_) {}
+  if (used >= limit) {
+    const label = CLIENT_FORM_RATE_LABELS[formKey] || 'Form submissions';
+    const message = formKey === 'login'
+      ? `Daily login attempt limit reached for ${cleanSubj} (${limit}/${limit} failed attempts today). Try again at 12:00 AM (in ${bounds.waitLabel}).`
+      : `Daily submission limit reached for ${label} (${limit}/${limit} used today). You can submit again at 12:00 AM (in ${bounds.waitLabel}).`;
+    return {
+      allowed: false,
+      response: {
+        success: false,
+        statusCode: 429,
+        errorCode: 'RATE_LIMITED',
+        message,
+        data: {
+          rateLimited: true,
+          scope: 'daily',
+          formKey,
+          subjectKey: cleanSubj,
+          ...(formKey === 'login' ? { email: cleanSubj } : {}),
+          limit,
+          used,
+          remaining: 0,
+          resetAt: bounds.resetAt,
+          retryAfterSeconds: bounds.retryAfterSeconds,
+          waitLabel: bounds.waitLabel
+        }
+      }
+    };
+  }
+  return { allowed: true, used, remaining: Math.max(0, limit - used), bounds };
+}
+
+function recordDemoDailyRateLimit(formKey, subjectKey, limit = CLIENT_DAILY_FORM_LIMIT) {
+  const bounds = getClientDayBounds();
+  const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+  if (!cleanSubj) {
+    return {
+      limit,
+      used: 0,
+      remaining: limit,
+      resetAt: bounds.resetAt,
+      retryAfterSeconds: 0,
+      waitLabel: ''
+    };
+  }
+  const key = `${bounds.dateKey}:${formKey}:${cleanSubj}`;
+  let nextCount = 1;
+  try {
+    const store = JSON.parse(localStorage.getItem(DEMO_RATE_COUNTER_KEY) || '{}');
+    // Prune older calendar days
+    Object.keys(store).forEach(k => {
+      if (!k.startsWith(bounds.dateKey + ':')) delete store[k];
+    });
+    nextCount = Number(store[key] || 0) + 1;
+    store[key] = nextCount;
+    localStorage.setItem(DEMO_RATE_COUNTER_KEY, JSON.stringify(store));
+  } catch (_) {}
+  return {
+    limit,
+    used: nextCount,
+    remaining: Math.max(0, limit - nextCount),
+    resetAt: bounds.resetAt,
+    retryAfterSeconds: bounds.retryAfterSeconds,
+    waitLabel: bounds.waitLabel
+  };
+}
+
+function clearDemoDailyRateLimit(formKey, subjectKey) {
+  const bounds = getClientDayBounds();
+  const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+  if (!cleanSubj) return;
+  const key = `${bounds.dateKey}:${formKey}:${cleanSubj}`;
+  try {
+    const store = JSON.parse(localStorage.getItem(DEMO_RATE_COUNTER_KEY) || '{}');
+    delete store[key];
+    localStorage.setItem(DEMO_RATE_COUNTER_KEY, JSON.stringify(store));
+  } catch (_) {}
+  try {
+    const blk = JSON.parse(localStorage.getItem(DEMO_RATE_BLOCKED_KEY) || '{}');
+    delete blk[key];
+    localStorage.setItem(DEMO_RATE_BLOCKED_KEY, JSON.stringify(blk));
+  } catch (_) {}
+}
+
+function getDemoUnlockVersion(formKey, subjectKey) {
+  try {
+    const bounds = getClientDayBounds();
+    const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+    if (!cleanSubj) return 0;
+    const map = JSON.parse(localStorage.getItem(DEMO_RATE_UNLOCK_VER_KEY) || '{}');
+    return Number(map[`${bounds.dateKey}:${formKey}:${cleanSubj}`] || 0);
+  } catch (_) {
+    return 0;
+  }
+}
+
+function bumpDemoUnlockVersion(formKey, subjectKey) {
+  const ts = Date.now();
+  try {
+    const bounds = getClientDayBounds(ts);
+    const cleanSubj = String(subjectKey || '').trim().toLowerCase();
+    if (!cleanSubj) return ts;
+    const map = JSON.parse(localStorage.getItem(DEMO_RATE_UNLOCK_VER_KEY) || '{}');
+    Object.keys(map).forEach(k => {
+      if (!k.startsWith(bounds.dateKey + ':')) delete map[k];
+    });
+    map[`${bounds.dateKey}:${formKey}:${cleanSubj}`] = ts;
+    localStorage.setItem(DEMO_RATE_UNLOCK_VER_KEY, JSON.stringify(map));
+  } catch (_) {}
+  return ts;
+}
+
+function recordDemoLoginLimitReached(email, meta = {}) {
+  const bounds = getClientDayBounds();
+  const cleanSubj = String(email || meta.email || meta.subjectKey || 'anon').trim().toLowerCase();
+  const formLabel = CLIENT_FORM_RATE_LABELS.login || 'Failed login attempts';
+  const emps = readLocalJsonSafe('techy_employees', []);
+  const matchedEmp = Array.isArray(emps)
+    ? emps.find(e =>
+        e && (
+          String(e.id || '').trim().toLowerCase() === cleanSubj ||
+          String(e.email || '').trim().toLowerCase() === cleanSubj
+        )
+      )
+    : null;
+
+  const resolvedUserId = String(meta.userId || (matchedEmp && matchedEmp.id) || '').trim();
+  const resolvedEmail = String(meta.email || (matchedEmp && matchedEmp.email) || cleanSubj).trim().toLowerCase();
+  const resolvedName = String(meta.userName || (matchedEmp && matchedEmp.name) || resolvedEmail || cleanSubj).trim();
+  const resolvedRole = String(meta.userRole || (matchedEmp && matchedEmp.role) || 'guest').trim();
+  const nowIso = new Date().toISOString();
+  const unlockVersion = getDemoUnlockVersion('login', cleanSubj);
+
+  let alertId = `RLA-${bounds.dateKey.replace(/-/g, '')}-LOGIN-${cleanSubj.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase() || 'USR'}`;
+  let wasActive = false;
+  try {
+    const alerts = readLocalJsonSafe(DEMO_RATE_ALERTS_KEY, []);
+    const list = Array.isArray(alerts) ? alerts.filter(a => a && (a.dateKey === bounds.dateKey || a.status === 'active')) : [];
+    const idx = list.findIndex(a => a.dateKey === bounds.dateKey && a.formKey === 'login' && String(a.subjectKey || '').toLowerCase() === cleanSubj);
+    const existing = idx !== -1 ? list[idx] : null;
+    if (existing && existing.alertId) alertId = existing.alertId;
+    wasActive = Boolean(existing && existing.status === 'active');
+    const record = {
+      alertId,
+      dateKey: bounds.dateKey,
+      formKey: 'login',
+      formLabel,
+      subjectKey: cleanSubj,
+      userId: resolvedUserId,
+      userName: resolvedName,
+      userRole: resolvedRole,
+      email: resolvedEmail || cleanSubj,
+      blockedAttempts: Math.max(0, Number((existing && existing.blockedAttempts) || 0)),
+      repeatCount: Math.max(0, Number((existing && existing.repeatCount) || 0)),
+      firstBlockedAt: (existing && existing.firstBlockedAt) || nowIso,
+      lastBlockedAt: nowIso,
+      status: 'active',
+      resolvedBy: '',
+      resolvedByName: '',
+      resolvedAt: '',
+      unlockVersion: Math.max(Number((existing && existing.unlockVersion) || 0), unlockVersion)
+    };
+    if (idx !== -1) list[idx] = record;
+    else list.unshift(record);
+    localStorage.setItem(DEMO_RATE_ALERTS_KEY, JSON.stringify(list));
+  } catch (_) {}
+
+  if (!wasActive) {
+    const loginId = resolvedEmail || cleanSubj;
+    const actorDisplay = (matchedEmp && matchedEmp.name && loginId && matchedEmp.name.toLowerCase() !== loginId.toLowerCase())
+      ? `${matchedEmp.name} (Login ID: ${loginId})`
+      : `Login ID "${loginId}"`;
+
+    saveLocalAuditLog({
+      logId: generateAuditLogId(),
+      timestamp: nowIso,
+      actorId: resolvedUserId || cleanSubj,
+      actorName: resolvedName || cleanSubj,
+      actorRole: resolvedRole,
+      module: 'Rate Limits',
+      action: 'RATE_LIMIT_LOGIN_LOCKED',
+      actionLabel: 'Login Limit Reached (3/3)',
+      severity: 'warning',
+      targetType: 'RateLimit',
+      targetId: cleanSubj,
+      targetName: `${formLabel} (${loginId})`,
+      summary: `${actorDisplay} reached 3/3 failed login attempts today and is now locked until reset.`,
+      details: {
+        alertId,
+        formKey: 'login',
+        formLabel,
+        subjectKey: cleanSubj,
+        loginId,
+        email: loginId,
+        ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+        ...(resolvedRole ? { userRole: resolvedRole } : {}),
+        limit: CLIENT_DAILY_FORM_LIMIT,
+        used: CLIENT_DAILY_FORM_LIMIT
+      }
+    });
+  }
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+  }
+
+  return { alertId };
+}
+
+function recordDemoRepeatBlockedAttempt(formKey, subjectKey, meta = {}) {
+  const bounds = getClientDayBounds();
+  const cleanSubj = String(subjectKey || 'anon').trim().toLowerCase();
+  const key = `${bounds.dateKey}:${formKey}:${cleanSubj}`;
+  let blockedAttempts = 1;
+  try {
+    const blk = JSON.parse(localStorage.getItem(DEMO_RATE_BLOCKED_KEY) || '{}');
+    Object.keys(blk).forEach(k => {
+      if (!k.startsWith(bounds.dateKey + ':')) delete blk[k];
+    });
+    blockedAttempts = Number(blk[key] || 0) + 1;
+    blk[key] = blockedAttempts;
+    localStorage.setItem(DEMO_RATE_BLOCKED_KEY, JSON.stringify(blk));
+  } catch (_) {}
+
+  const isLoginForm = formKey === 'login';
+  const repeatCount = isLoginForm ? blockedAttempts : Math.max(0, blockedAttempts - 1);
+  if (!isLoginForm && blockedAttempts < 2) {
+    return { blockedAttempts, repeatCount: 0, alertTriggered: false };
+  }
+
+  const formLabel = CLIENT_FORM_RATE_LABELS[formKey] || formKey;
+  const emps = readLocalJsonSafe('techy_employees', []);
+  const matchedEmp = Array.isArray(emps)
+    ? emps.find(e =>
+        e && (
+          String(e.id || '').trim().toLowerCase() === cleanSubj ||
+          String(e.email || '').trim().toLowerCase() === cleanSubj
+        )
+      )
+    : null;
+
+  const resolvedUserId = String(meta.userId || (matchedEmp && matchedEmp.id) || (!isLoginForm ? cleanSubj.toUpperCase() : '')).trim();
+  const resolvedEmail = String(meta.email || (matchedEmp && matchedEmp.email) || (isLoginForm ? cleanSubj : '')).trim();
+  const resolvedName = String(meta.userName || (matchedEmp && matchedEmp.name) || resolvedEmail || resolvedUserId || cleanSubj).trim();
+  const resolvedRole = String(meta.userRole || (matchedEmp && matchedEmp.role) || (isLoginForm ? 'guest' : 'user')).trim();
+  const nowIso = new Date().toISOString();
+  const unlockVersion = getDemoUnlockVersion(formKey, cleanSubj);
+
+  let alertId = `RLA-${bounds.dateKey.replace(/-/g, '')}-${String(formKey).toUpperCase()}-${cleanSubj.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase() || 'USR'}`;
+  try {
+    const alerts = readLocalJsonSafe(DEMO_RATE_ALERTS_KEY, []);
+    const list = Array.isArray(alerts) ? alerts.filter(a => a && (a.dateKey === bounds.dateKey || a.status === 'active')) : [];
+    const idx = list.findIndex(a => a.dateKey === bounds.dateKey && a.formKey === formKey && String(a.subjectKey || '').toLowerCase() === cleanSubj);
+    const existing = idx !== -1 ? list[idx] : null;
+    if (existing && existing.alertId) alertId = existing.alertId;
+    const record = {
+      alertId,
+      dateKey: bounds.dateKey,
+      formKey,
+      formLabel,
+      subjectKey: cleanSubj,
+      userId: resolvedUserId,
+      userName: resolvedName,
+      userRole: resolvedRole,
+      email: resolvedEmail,
+      blockedAttempts,
+      repeatCount,
+      firstBlockedAt: (existing && existing.firstBlockedAt) || nowIso,
+      lastBlockedAt: nowIso,
+      status: 'active',
+      resolvedBy: '',
+      resolvedByName: '',
+      resolvedAt: '',
+      unlockVersion: Math.max(Number((existing && existing.unlockVersion) || 0), unlockVersion)
+    };
+    if (idx !== -1) list[idx] = record;
+    else list.unshift(record);
+    localStorage.setItem(DEMO_RATE_ALERTS_KEY, JSON.stringify(list));
+  } catch (_) {}
+
+  const shouldAuditMilestone = isLoginForm
+    ? (blockedAttempts === 1 || blockedAttempts === 3 || blockedAttempts === 5 || blockedAttempts === 10 || blockedAttempts === 25)
+    : (blockedAttempts === 2 || blockedAttempts === 5 || blockedAttempts === 10 || blockedAttempts === 25);
+
+  if (shouldAuditMilestone) {
+    const loginId = isLoginForm ? (resolvedEmail || cleanSubj) : '';
+    const actorDisplay = isLoginForm
+      ? (matchedEmp && matchedEmp.name && loginId && matchedEmp.name.toLowerCase() !== loginId.toLowerCase()
+          ? `${matchedEmp.name} (Login ID: ${loginId})`
+          : `Login ID "${loginId}"`)
+      : `${resolvedName || cleanSubj}${resolvedUserId && resolvedName !== resolvedUserId ? ` (${resolvedUserId})` : ''}`;
+
+    saveLocalAuditLog({
+      logId: generateAuditLogId(),
+      timestamp: nowIso,
+      actorId: resolvedUserId || cleanSubj,
+      actorName: resolvedName || cleanSubj,
+      actorRole: resolvedRole,
+      module: 'Rate Limits',
+      action: 'RATE_LIMIT_REPEAT_BLOCKED',
+      actionLabel: 'Repeat Limit Violation',
+      severity: repeatCount >= 5 ? 'danger' : 'warning',
+      targetType: 'RateLimit',
+      targetId: cleanSubj,
+      targetName: `${formLabel} (${loginId || resolvedName || cleanSubj})`,
+      summary: `${actorDisplay} repeatedly attempted ${formLabel} after reaching the 3/day limit (${repeatCount} blocked ${repeatCount === 1 ? 'retry' : 'retries'} today).`,
+      details: {
+        alertId,
+        formKey,
+        formLabel,
+        subjectKey: cleanSubj,
+        ...(loginId ? { loginId } : {}),
+        ...(resolvedEmail ? { email: resolvedEmail } : {}),
+        ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+        ...(resolvedRole ? { userRole: resolvedRole } : {}),
+        blockedAttempts,
+        repeatCount
+      }
+    });
+  }
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+  }
+
+  return { blockedAttempts, repeatCount, alertTriggered: true, alertId };
+}
+
+function buildDemoBlockedResponse(formKey, subjectKey, rateCheckRes, meta = {}) {
+  const repeatInfo = recordDemoRepeatBlockedAttempt(formKey, subjectKey, meta);
+  const res = {
+    ...rateCheckRes.response,
+    data: {
+      ...(rateCheckRes.response.data || {}),
+      blockedAttempts: repeatInfo.blockedAttempts,
+      repeatCount: repeatInfo.repeatCount,
+      alertTriggered: repeatInfo.alertTriggered
+    }
+  };
+  saveClientFormRateLimitLock(formKey, subjectKey, { ...res.data, message: res.message });
+  return res;
+}
+
+if (typeof window !== 'undefined') {
+  window.isRateLimitResponse = isRateLimitResponse;
+  window.extractRateLimitMeta = extractRateLimitMeta;
+  window.saveClientFormRateLimitLock = saveClientFormRateLimitLock;
+  window.getClientFormRateLimitLock = getClientFormRateLimitLock;
+  window.clearClientFormRateLimitLock = clearClientFormRateLimitLock;
+  window.renderFormRateLimitBanner = renderFormRateLimitBanner;
+  window.clearFormRateLimitBanner = clearFormRateLimitBanner;
+}
+
 function handleLocalDemoCall(action, rawData) {
   initDemoDB();
   const data = (rawData && typeof rawData === 'object') ? { ...rawData } : {};
@@ -2626,11 +3511,18 @@ function handleLocalDemoCall(action, rawData) {
     const email = (data.email || '').toLowerCase().trim();
     const password = (data.password || '').trim();
 
+    const loginRate = checkDemoDailyRateLimit('login', email, CLIENT_DAILY_FORM_LIMIT);
+    if (!loginRate.allowed) {
+      return buildDemoBlockedResponse('login', email, loginRate, { email });
+    }
+
     const user = employees.find(e => e.email.toLowerCase() === email && e.password === password);
     if (user) {
       if (String(user.status || 'active').toLowerCase() === 'inactive') {
         return demoUnauthorized('Your account is deactivated. Contact admin.');
       }
+      clearDemoDailyRateLimit('login', email);
+      clearClientFormRateLimitLock('login', email);
       const issuedToken = issueDemoSessionToken(user.id);
       return {
         success: true,
@@ -2644,11 +3536,63 @@ function handleLocalDemoCall(action, rawData) {
           leaderId: user.leaderId || '',
           dataScope: normalizeRoleDataScope(user.role),
           allowMultipleLogin: isUserMultiLoginAllowed(user),
+          maxDailyLogins: getUserMaxDailyLogins(user),
           token: issuedToken
         }
       };
     }
+    const recordedFail = recordDemoDailyRateLimit('login', email, CLIENT_DAILY_FORM_LIMIT);
+    if (recordedFail.remaining === 0) {
+      const reached = recordDemoLoginLimitReached(email);
+      const lockMeta = {
+        rateLimited: true,
+        scope: 'daily',
+        formKey: 'login',
+        subjectKey: email,
+        email,
+        limit: recordedFail.limit,
+        used: recordedFail.used,
+        remaining: 0,
+        resetAt: recordedFail.resetAt,
+        retryAfterSeconds: recordedFail.retryAfterSeconds,
+        waitLabel: recordedFail.waitLabel,
+        alertTriggered: true,
+        alertId: reached.alertId
+      };
+      const msg = `Invalid email or password. Daily login attempt limit reached for ${email} (${recordedFail.used}/${recordedFail.limit} today). Try again at 12:00 AM (in ${recordedFail.waitLabel}).`;
+      saveClientFormRateLimitLock('login', email, { ...lockMeta, message: msg });
+      return {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: msg,
+        rateLimit: lockMeta
+      };
+    }
     return demoUnauthorized('Invalid email or password. Use demo credentials shown below.');
+  }
+
+  if (action === 'checkFormRateLimitStatus' && String(data.formKey || '').trim() === 'login') {
+    const cleanEmail = String(data.subjectKey || '').trim().toLowerCase();
+    const st = checkDemoDailyRateLimit('login', cleanEmail, CLIENT_DAILY_FORM_LIMIT);
+    const unlockVer = getDemoUnlockVersion('login', cleanEmail);
+    return {
+      success: true,
+      data: {
+        locked: !st.allowed,
+        formKey: 'login',
+        subjectKey: cleanEmail,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        scope: 'daily',
+        limit: CLIENT_DAILY_FORM_LIMIT,
+        used: st.allowed ? st.used : CLIENT_DAILY_FORM_LIMIT,
+        remaining: st.allowed ? st.remaining : 0,
+        resetAt: st.allowed ? st.bounds.resetAt : st.response.data.resetAt,
+        retryAfterSeconds: st.allowed ? 0 : st.response.data.retryAfterSeconds,
+        waitLabel: st.allowed ? '' : st.response.data.waitLabel,
+        unlockVersion: unlockVer
+      }
+    };
   }
 
   // Require valid authenticated demo session for every non-login action
@@ -2683,8 +3627,11 @@ function handleLocalDemoCall(action, rawData) {
   if (action === 'updateSettings' && !auth.isAdmin && !demoCallerHasPerm(auth, 'settings') && !demoCallerHasPerm(auth, 'system_configuration')) {
     return demoForbidden('Forbidden: System Settings privileges required.');
   }
-  if (action === 'getAuditLogs' && !auth.isAdmin && !demoCallerHasPerm(auth, 'audit_trail')) {
+  if ((action === 'getAuditLogs' || action === 'getRateLimitAlerts') && !auth.isAdmin && !demoCallerHasPerm(auth, 'audit_trail')) {
     return demoForbidden('Forbidden: Audit Trail privileges required.');
+  }
+  if ((action === 'unlockRateLimit' || action === 'dismissRateLimitAlert') && !auth.isAdmin) {
+    return demoForbidden('Forbidden: Administrator privileges required to manage rate-limit permissions.');
   }
   if (['saveCalendarEvent', 'saveCalendarBatch', 'deleteCalendarEvent', 'saveCalendarConfig'].includes(action) && !auth.isAdmin && !demoCallerHasPerm(auth, 'calendar_management')) {
     return demoForbidden('Forbidden: Calendar Management privileges required.');
@@ -2752,23 +3699,31 @@ function handleLocalDemoCall(action, rawData) {
         a => String(a.empId || '').trim().toUpperCase() === targetIdUpper && normalizeAttendanceDateKey(a.date) === todayStr
       );
       const emp = employees.find(e => String(e.id || '').trim().toUpperCase() === targetIdUpper);
-      // Never trust client-supplied data.allowMultipleLogin; always check stored permission
+      // Never trust client-supplied data.allowMultipleLogin / data.maxDailyLogins; always check stored permission
       const multiAllowed = isUserMultiLoginAllowed(emp || data.empId);
+      const maxDailyLogins = getUserMaxDailyLogins(emp || data.empId);
 
       if (todayRecs.length > 0) {
         const openRec = [...todayRecs].reverse().find(r => !r.checkOutTime || String(r.checkOutTime).trim() === '');
         if (openRec) {
           return {
             success: false,
-            data: buildTodayAttendancePayload(todayRecs, data.empId),
+            data: buildTodayAttendancePayload(todayRecs, data.empId, multiAllowed, maxDailyLogins),
             message: 'You have an active session open today. Please check out before checking in again.'
           };
         }
         if (!multiAllowed) {
           return {
             success: false,
-            data: buildTodayAttendancePayload(todayRecs, data.empId),
+            data: buildTodayAttendancePayload(todayRecs, data.empId, false, maxDailyLogins),
             message: 'You have already checked in today.'
+          };
+        }
+        if (maxDailyLogins >= 2 && todayRecs.length >= maxDailyLogins) {
+          return {
+            success: false,
+            data: buildTodayAttendancePayload(todayRecs, data.empId, true, maxDailyLogins),
+            message: `Daily check-in limit reached (${todayRecs.length}/${maxDailyLogins} sessions completed today).`
           };
         }
       }
@@ -2820,7 +3775,11 @@ function handleLocalDemoCall(action, rawData) {
         date: todayStr,
         sessionNumber,
         sessionCount: sessionNumber,
+        checkInCount: sessionNumber,
         allowMultipleLogin: multiAllowed,
+        maxDailyLogins,
+        remainingLogins: (multiAllowed && maxDailyLogins >= 2) ? Math.max(0, maxDailyLogins - sessionNumber) : null,
+        dailyLimitReached: false,
         checkInTime: timeStr,
         checkInPhotoUrl: data.photoBase64 || '',
         checkInLat: locCheck.lat,
@@ -2895,8 +3854,13 @@ function handleLocalDemoCall(action, rawData) {
       const computedHrs = parseHoursNumeric(null, rec.checkInTime, rec.checkOutTime, rec.checkInServerTime, rec.checkOutServerTime);
       rec.totalHours = computedHrs > 0 ? String(Math.round(computedHrs * 100) / 100) : '0.02';
       rec.allowMultipleLogin = isUserMultiLoginAllowed(emp || data.empId);
+      rec.maxDailyLogins = getUserMaxDailyLogins(emp || data.empId);
       rec.sessionNumber = todayRecs.indexOf(rec) + 1;
       rec.sessionCount = todayRecs.length;
+      rec.checkInCount = todayRecs.length;
+      rec.checkOutCount = todayRecs.filter(r => r.checkOutTime && String(r.checkOutTime).trim() !== '').length;
+      rec.remainingLogins = (rec.allowMultipleLogin && rec.maxDailyLogins >= 2) ? Math.max(0, rec.maxDailyLogins - todayRecs.length) : null;
+      rec.dailyLimitReached = Boolean(rec.allowMultipleLogin && rec.maxDailyLogins >= 2 && todayRecs.length >= rec.maxDailyLogins && rec.checkOutCount >= todayRecs.length);
 
       localStorage.setItem('techy_attendance', JSON.stringify(attendance));
       return { success: true, message: `Check-out recorded successfully (Session #${rec.sessionNumber})!`, data: rec };
@@ -3064,6 +4028,7 @@ function handleLocalDemoCall(action, rawData) {
       }
       const newId = 'EMP' + (employees.length + 1).toString().padStart(3, '0');
       const allowMulti = auth.isAdmin ? Boolean(data.allowMultipleLogin) : false;
+      const maxDaily = auth.isAdmin ? normalizeMaxDailyLogins(data.maxDailyLogins) : 0;
       const leaderId = auth.isAdmin ? String(data.leaderId || '').trim() : auth.empId;
       const newEmp = {
         id: newId,
@@ -3077,12 +4042,14 @@ function handleLocalDemoCall(action, rawData) {
         workMode: data.workMode || 'onsite',
         leaderId: leaderId,
         allowMultipleLogin: allowMulti,
+        maxDailyLogins: maxDaily,
         joiningDate: todayStr,
         status: 'active'
       };
       employees.push(newEmp);
       localStorage.setItem('techy_employees', JSON.stringify(employees));
       setUserMultiLoginPermission(newId, allowMulti);
+      setUserMaxDailyLogins(newId, maxDaily);
       setEmployeeLeaderLocal(newId, leaderId);
       return { success: true, message: 'Employee added successfully', data: sanitizeDemoEmployee(newEmp) };
     }
@@ -3112,7 +4079,7 @@ function handleLocalDemoCall(action, rawData) {
           return { success: false, statusCode: 400, message: 'Invalid Reporting Leader: An employee cannot report to themselves or create a circular reporting loop.' };
         }
       }
-      // Prevent non-admin team leaders from altering role, leaderId, allowMultipleLogin, or status
+      // Prevent non-admin team leaders from altering role, leaderId, allowMultipleLogin, maxDailyLogins, or status
       const safePatch = { ...data };
       delete safePatch._verifiedAuth;
       delete safePatch.token;
@@ -3120,14 +4087,28 @@ function handleLocalDemoCall(action, rawData) {
         delete safePatch.role;
         delete safePatch.leaderId;
         delete safePatch.allowMultipleLogin;
+        delete safePatch.maxDailyLogins;
         delete safePatch.status;
         delete safePatch.password;
       }
       if (auth.isAdmin && data.id && data.allowMultipleLogin !== undefined) {
         setUserMultiLoginPermission(data.id, data.allowMultipleLogin);
       }
+      if (auth.isAdmin && data.id && data.maxDailyLogins !== undefined) {
+        setUserMaxDailyLogins(data.id, data.maxDailyLogins);
+      }
       if (auth.isAdmin && data.id && data.leaderId !== undefined) {
         setEmployeeLeaderLocal(data.id, data.leaderId);
+      }
+      if (!auth.isAdmin) {
+        const profileRate = checkDemoDailyRateLimit('profileUpdate', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+        if (!profileRate.allowed) {
+          return buildDemoBlockedResponse('profileUpdate', auth.empId, profileRate, {
+            userId: auth.empId,
+            userName: auth.name,
+            userRole: auth.role
+          });
+        }
       }
       employees[idx] = {
         ...existingEmp,
@@ -3135,9 +4116,15 @@ function handleLocalDemoCall(action, rawData) {
         leaderId: (auth.isAdmin && data.leaderId !== undefined) ? String(data.leaderId || '').trim() : String(existingEmp.leaderId || '').trim(),
         allowMultipleLogin: (auth.isAdmin && data.allowMultipleLogin !== undefined)
           ? Boolean(data.allowMultipleLogin)
-          : isUserMultiLoginAllowed(existingEmp)
+          : isUserMultiLoginAllowed(existingEmp),
+        maxDailyLogins: (auth.isAdmin && data.maxDailyLogins !== undefined)
+          ? normalizeMaxDailyLogins(data.maxDailyLogins)
+          : getUserMaxDailyLogins(existingEmp)
       };
       localStorage.setItem('techy_employees', JSON.stringify(employees));
+      if (!auth.isAdmin) {
+        recordDemoDailyRateLimit('profileUpdate', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+      }
       return { success: true, message: 'Employee updated', data: sanitizeDemoEmployee(employees[idx]) };
     }
 
@@ -3508,6 +4495,14 @@ function handleLocalDemoCall(action, rawData) {
     }
 
     case 'submitLeave': {
+      const leaveRate = checkDemoDailyRateLimit('submitLeave', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+      if (!leaveRate.allowed) {
+        return buildDemoBlockedResponse('submitLeave', auth.empId, leaveRate, {
+          userId: auth.empId,
+          userName: auth.name,
+          userRole: auth.role
+        });
+      }
       const emp = employees.find(e => e.id === data.empId);
       const newLeave = {
         requestId: 'LR' + (leaves.length + 1).toString().padStart(3, '0'),
@@ -3521,6 +4516,7 @@ function handleLocalDemoCall(action, rawData) {
       };
       leaves.unshift(newLeave);
       localStorage.setItem('techy_leaves', JSON.stringify(leaves));
+      recordDemoDailyRateLimit('submitLeave', auth.empId, CLIENT_DAILY_FORM_LIMIT);
       return { success: true, message: 'Leave application submitted!', data: newLeave };
     }
 
@@ -3589,8 +4585,17 @@ function handleLocalDemoCall(action, rawData) {
       if (emp.password && oldP && emp.password !== oldP) {
         return { success: false, statusCode: 400, message: 'Current password does not match.' };
       }
+      const pwRate = checkDemoDailyRateLimit('changePassword', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+      if (!pwRate.allowed) {
+        return buildDemoBlockedResponse('changePassword', auth.empId, pwRate, {
+          userId: auth.empId,
+          userName: auth.name,
+          userRole: auth.role
+        });
+      }
       emp.password = newP;
       localStorage.setItem('techy_employees', JSON.stringify(employees));
+      recordDemoDailyRateLimit('changePassword', auth.empId, CLIENT_DAILY_FORM_LIMIT);
       return { success: true, message: 'Password changed successfully!' };
     }
 
@@ -3874,6 +4879,16 @@ function handleLocalDemoCall(action, rawData) {
       if (scope.isScoped && !scope.allowedIds.has(String(task.assignedTo || '').trim().toUpperCase())) {
         return demoNotFound('Task not found.');
       }
+      if (!auth.isAdmin) {
+        const taskRate = checkDemoDailyRateLimit('taskUpdate', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+        if (!taskRate.allowed) {
+          return buildDemoBlockedResponse('taskUpdate', auth.empId, taskRate, {
+            userId: auth.empId,
+            userName: auth.name,
+            userRole: auth.role
+          });
+        }
+      }
       if (data.status) task.status = data.status;
       if (data.progress !== undefined) task.progress = Number(data.progress);
       if (data.completionNotes !== undefined) task.completionNotes = data.completionNotes;
@@ -3883,6 +4898,9 @@ function handleLocalDemoCall(action, rawData) {
       }
       task.updatedAt = new Date().toISOString().split('T')[0];
       localStorage.setItem('techy_tasks', JSON.stringify(tasks));
+      if (!auth.isAdmin) {
+        recordDemoDailyRateLimit('taskUpdate', auth.empId, CLIENT_DAILY_FORM_LIMIT);
+      }
       return { success: true, message: 'Task status updated.', data: task };
     }
 
@@ -3936,6 +4954,203 @@ function handleLocalDemoCall(action, rawData) {
         actorRole: auth.role
       });
       return { success: true, data: entry };
+    }
+
+    case 'checkFormRateLimitStatus': {
+      const formKey = String(data.formKey || '').trim();
+      if (!CLIENT_FORM_RATE_LABELS[formKey]) {
+        return { success: false, statusCode: 400, message: 'Invalid rate-limit formKey.' };
+      }
+      const subjectKey = formKey === 'login' ? String(data.subjectKey || '').trim().toLowerCase() : auth.empId;
+      const st = checkDemoDailyRateLimit(formKey, subjectKey, CLIENT_DAILY_FORM_LIMIT);
+      const unlockVer = getDemoUnlockVersion(formKey, subjectKey);
+      return {
+        success: true,
+        data: {
+          locked: !st.allowed,
+          formKey,
+          subjectKey,
+          ...(formKey === 'login' && subjectKey ? { email: subjectKey } : {}),
+          scope: 'daily',
+          limit: CLIENT_DAILY_FORM_LIMIT,
+          used: st.allowed ? st.used : CLIENT_DAILY_FORM_LIMIT,
+          remaining: st.allowed ? st.remaining : 0,
+          resetAt: st.allowed ? st.bounds.resetAt : st.response.data.resetAt,
+          retryAfterSeconds: st.allowed ? 0 : st.response.data.retryAfterSeconds,
+          waitLabel: st.allowed ? '' : st.response.data.waitLabel,
+          unlockVersion: unlockVer
+        }
+      };
+    }
+
+    case 'getRateLimitAlerts': {
+      const bounds = getClientDayBounds();
+      const includeResolved = Boolean(data && data.includeResolved);
+      const rawAlerts = readLocalJsonSafe(DEMO_RATE_ALERTS_KEY, []);
+      const filtered = (Array.isArray(rawAlerts) ? rawAlerts : [])
+        .filter(a => a && (a.dateKey === bounds.dateKey || a.status === 'active'))
+        .filter(a => includeResolved || a.status === 'active')
+        .sort((a, b) => {
+          if (a.status === 'active' && b.status !== 'active') return -1;
+          if (a.status !== 'active' && b.status === 'active') return 1;
+          return String(b.lastBlockedAt || '').localeCompare(String(a.lastBlockedAt || ''));
+        });
+      return { success: true, data: filtered };
+    }
+
+    case 'unlockRateLimit': {
+      const formKey = String(data.formKey || '').trim();
+      const subjectKey = String(data.subjectKey || '').trim().toLowerCase();
+      const altSubjectKey = String(data.altSubjectKey || '').trim().toLowerCase();
+      const isAllForms = formKey === 'all';
+      if ((!isAllForms && !CLIENT_FORM_RATE_LABELS[formKey]) || !subjectKey) {
+        return { success: false, statusCode: 400, message: 'Valid formKey and subjectKey are required.' };
+      }
+      const formsToClear = isAllForms ? Object.keys(CLIENT_FORM_RATE_LABELS) : [formKey];
+      const candidateSubjects = Array.from(new Set([subjectKey, altSubjectKey].filter(Boolean)));
+      const bounds = getClientDayBounds();
+      let unlockVersion = Date.now();
+
+      formsToClear.forEach((fk) => {
+        candidateSubjects.forEach((subj) => {
+          clearDemoDailyRateLimit(fk, subj);
+          clearClientFormRateLimitLock(fk, subj);
+          unlockVersion = Math.max(unlockVersion, bumpDemoUnlockVersion(fk, subj));
+        });
+      });
+
+      const nowIso = new Date(unlockVersion).toISOString();
+      let targetLabel = subjectKey;
+
+      try {
+        const alerts = readLocalJsonSafe(DEMO_RATE_ALERTS_KEY, []);
+        const list = Array.isArray(alerts) ? alerts : [];
+        list.forEach(a => {
+          if (!a) return;
+          const aSubj = String(a.subjectKey || '').toLowerCase();
+          const aEmail = String(a.email || '').toLowerCase();
+          const aUid = String(a.userId || '').toLowerCase();
+          const formMatches = formsToClear.includes(a.formKey);
+          const subjMatches = candidateSubjects.some(s => s === aSubj || (aEmail && s === aEmail) || (aUid && s === aUid));
+          if ((a.dateKey === bounds.dateKey || a.status === 'active') && formMatches && subjMatches) {
+            clearDemoDailyRateLimit(a.formKey, aSubj);
+            clearClientFormRateLimitLock(a.formKey, aSubj);
+            bumpDemoUnlockVersion(a.formKey, aSubj);
+            a.status = 'unlocked';
+            a.resolvedBy = auth.empId;
+            a.resolvedByName = auth.name;
+            a.resolvedAt = nowIso;
+            a.unlockVersion = unlockVersion;
+            if (a.userName) targetLabel = a.userName;
+          }
+        });
+        localStorage.setItem(DEMO_RATE_ALERTS_KEY, JSON.stringify(list));
+      } catch (_) {}
+
+      const empMatch = employees.find(e =>
+        candidateSubjects.includes(String(e.id || '').toLowerCase()) ||
+        candidateSubjects.includes(String(e.email || '').toLowerCase())
+      );
+      if (empMatch && empMatch.name) targetLabel = empMatch.name;
+
+      const resolvedEmail = (empMatch && empMatch.email) || candidateSubjects.find(s => s.includes('@')) || '';
+      const resolvedUid = (empMatch && empMatch.id) || candidateSubjects.find(s => !s.includes('@'))?.toUpperCase() || '';
+      const formLabel = isAllForms ? 'All Login & Form Quotas' : (CLIENT_FORM_RATE_LABELS[formKey] || formKey);
+      const auditEntry = saveLocalAuditLog({
+        logId: generateAuditLogId(),
+        timestamp: nowIso,
+        actorId: auth.empId,
+        actorName: auth.name,
+        actorRole: auth.role,
+        module: 'Rate Limits',
+        action: 'RATE_LIMIT_OVERRIDE_GRANTED',
+        actionLabel: 'Request Permission Granted',
+        severity: 'success',
+        targetType: 'RateLimit',
+        targetId: subjectKey,
+        targetName: `${formLabel} (${targetLabel})`,
+        summary: `${auth.name} reset today's ${formLabel} quota (0/3) for ${targetLabel} to allow requesting again.`,
+        details: {
+          formKey,
+          formLabel,
+          subjectKey,
+          ...(resolvedEmail ? { loginId: resolvedEmail, email: resolvedEmail } : {}),
+          ...(resolvedUid ? { userId: resolvedUid } : {}),
+          ...(empMatch && empMatch.role ? { userRole: empMatch.role } : {}),
+          unlockVersion
+        }
+      });
+
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+      }
+
+      return {
+        success: true,
+        message: 'Permission granted. User quota reset to 0/3 for today.',
+        data: {
+          unlocked: true,
+          formKey,
+          subjectKey,
+          ...(altSubjectKey ? { altSubjectKey } : {}),
+          unlockVersion,
+          resolvedBy: auth.empId,
+          resolvedByName: auth.name,
+          resolvedAt: nowIso,
+          auditLogId: auditEntry ? auditEntry.logId : ''
+        }
+      };
+    }
+
+    case 'dismissRateLimitAlert': {
+      const alertId = String(data.alertId || '').trim();
+      const formKey = String(data.formKey || '').trim();
+      const subjectKey = String(data.subjectKey || '').trim().toLowerCase();
+      const bounds = getClientDayBounds();
+      const nowIso = new Date().toISOString();
+      let dismissedItem = null;
+
+      try {
+        const alerts = readLocalJsonSafe(DEMO_RATE_ALERTS_KEY, []);
+        const list = Array.isArray(alerts) ? alerts : [];
+        list.forEach(a => {
+          const matchId = alertId && a && a.alertId === alertId;
+          const matchKey = formKey && subjectKey && a && a.dateKey === bounds.dateKey && a.formKey === formKey && String(a.subjectKey || '').toLowerCase() === subjectKey;
+          if (matchId || matchKey) {
+            a.status = 'dismissed';
+            a.resolvedBy = auth.empId;
+            a.resolvedByName = auth.name;
+            a.resolvedAt = nowIso;
+            dismissedItem = a;
+          }
+        });
+        localStorage.setItem(DEMO_RATE_ALERTS_KEY, JSON.stringify(list));
+      } catch (_) {}
+
+      if (dismissedItem) {
+        saveLocalAuditLog({
+          logId: generateAuditLogId(),
+          timestamp: nowIso,
+          actorId: auth.empId,
+          actorName: auth.name,
+          actorRole: auth.role,
+          module: 'Rate Limits',
+          action: 'RATE_LIMIT_ALERT_DISMISSED',
+          actionLabel: 'Rate-Limit Alert Dismissed',
+          severity: 'info',
+          targetType: 'RateLimit',
+          targetId: dismissedItem.subjectKey,
+          targetName: `${dismissedItem.formLabel} (${dismissedItem.userName || dismissedItem.subjectKey})`,
+          summary: `${auth.name} dismissed rate-limit alert for ${dismissedItem.userName || dismissedItem.subjectKey}.`,
+          details: { alertId: dismissedItem.alertId, formKey: dismissedItem.formKey }
+        });
+      }
+
+      return {
+        success: true,
+        message: 'Alert dismissed.',
+        data: { dismissed: Boolean(dismissedItem), resolvedBy: auth.empId, resolvedByName: auth.name, resolvedAt: nowIso }
+      };
     }
 
     case 'getCalendarEvents': {
@@ -4105,7 +5320,16 @@ function handleLocalDemoCall(action, rawData) {
 
     case 'logout':
       revokeDemoSessionToken(auth.token);
-      return { success: true, data: null, message: 'Logged out successfully.' };
+      return {
+        success: true,
+        data: {
+          loggedOut: true,
+          userId: auth.empId,
+          userName: auth.name,
+          userRole: auth.role
+        },
+        message: 'Logged out successfully.'
+      };
 
     default:
       return { success: false, message: 'Action not supported: ' + action };
@@ -4128,10 +5352,22 @@ async function addEmployee(data) {
 }
 
 async function updateEmployee(id, data) {
-  if (id && data && data.allowMultipleLogin !== undefined) {
-    setUserMultiLoginPermission(id, data.allowMultipleLogin);
+  const res = await apiCall('updateEmployee', { id, ...data });
+  if (res && res.success && id && data) {
+    if (data.allowMultipleLogin !== undefined) {
+      const resolvedVal = (res.data && res.data.allowMultipleLogin !== undefined)
+        ? (res.data.allowMultipleLogin === true || String(res.data.allowMultipleLogin).trim().toLowerCase() === 'true')
+        : (data.allowMultipleLogin === true || String(data.allowMultipleLogin).trim().toLowerCase() === 'true');
+      setUserMultiLoginPermission(id, resolvedVal);
+    }
+    if (data.maxDailyLogins !== undefined) {
+      const resolvedCap = (res.data && res.data.maxDailyLogins !== undefined)
+        ? normalizeMaxDailyLogins(res.data.maxDailyLogins)
+        : normalizeMaxDailyLogins(data.maxDailyLogins);
+      setUserMaxDailyLogins(id, resolvedCap);
+    }
   }
-  return apiCall('updateEmployee', { id, ...data });
+  return res;
 }
 
 async function deleteEmployee(id) {
@@ -4205,6 +5441,14 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
 
   let serverVerification = null;
   if (!isLocalDemoMode) {
+    if (!token) {
+      return {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: 'Unauthorized: Please sign in first.'
+      };
+    }
     try {
       const res = await fetch('/api/attendance/check-in', {
         method: 'POST',
@@ -4236,8 +5480,23 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
         }
         const remote = (json.remoteResult && typeof json.remoteResult === 'object') ? json.remoteResult : json;
         if (remote && remote.success) {
+          const remoteRaw = remote.data || json.data || {};
+          const hasServerMulti = remoteRaw.allowMultipleLogin !== undefined && remoteRaw.allowMultipleLogin !== null && String(remoteRaw.allowMultipleLogin).trim() !== '';
+          const serverMultiVal = hasServerMulti
+            ? (remoteRaw.allowMultipleLogin === true || String(remoteRaw.allowMultipleLogin).trim().toLowerCase() === 'true')
+            : multiAllowed;
+          if (hasServerMulti) {
+            setUserMultiLoginPermission(empId, serverMultiVal);
+          }
+          const hasServerCap = remoteRaw.maxDailyLogins !== undefined && remoteRaw.maxDailyLogins !== null && String(remoteRaw.maxDailyLogins).trim() !== '';
+          const serverMaxDaily = hasServerCap
+            ? normalizeMaxDailyLogins(remoteRaw.maxDailyLogins)
+            : getUserMaxDailyLogins(empId);
+          if (hasServerCap) {
+            setUserMaxDailyLogins(empId, serverMaxDaily);
+          }
           const mergedData = {
-            ...(remote.data || json.data || {}),
+            ...remoteRaw,
             empId: (remote.data && remote.data.empId) || empId,
             date: normalizeAttendanceDateKey((remote.data && remote.data.date) || getLocalTodayDateString()),
             checkInLat: nLat,
@@ -4247,7 +5506,8 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
             checkInGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkInStatusLabel: serverVerification ? serverVerification.status_label : undefined,
             checkInSource: 'browser_geolocation',
-            allowMultipleLogin: multiAllowed
+            allowMultipleLogin: serverMultiVal,
+            maxDailyLogins: serverMaxDaily
           };
           saveTodayAttendanceMirror(empId, mergedData);
           invalidateApiReadCache('checkIn');
@@ -4259,12 +5519,20 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
           };
         }
 
-        // Handle authoritative backend rejection without double-submitting
+        // Handle authoritative backend rejection without double-submitting or faking local sessions
         const rejectMsg = String((remote && remote.message) || json.message || 'Check-in rejected by server.');
-        if (multiAllowed && rejectMsg.toLowerCase().includes('already checked in')) {
-          return recordLocalMultiSessionCheckIn(serverVerification);
-        }
         const existingData = (remote && remote.data) || json.data || null;
+        if (rejectMsg.toLowerCase().includes('already checked in')) {
+          setUserMultiLoginPermission(empId, false);
+          if (existingData && typeof existingData === 'object') {
+            existingData.allowMultipleLogin = false;
+          }
+        } else if (existingData && existingData.allowMultipleLogin !== undefined) {
+          setUserMultiLoginPermission(empId, existingData.allowMultipleLogin);
+        }
+        if (existingData && existingData.maxDailyLogins !== undefined && existingData.maxDailyLogins !== null && String(existingData.maxDailyLogins).trim() !== '') {
+          setUserMaxDailyLogins(empId, existingData.maxDailyLogins);
+        }
         if (existingData && existingData.checkInTime) {
           saveTodayAttendanceMirror(empId, existingData);
         }
@@ -4299,12 +5567,25 @@ async function checkIn(empId, photoBase64, lat, lng, address, locMeta = {}) {
   });
 
   if (
+    isLocalDemoMode &&
     multiAllowed &&
     directRes &&
     !directRes.success &&
     String(directRes.message || '').toLowerCase().includes('already checked in')
   ) {
     return recordLocalMultiSessionCheckIn(serverVerification);
+  }
+
+  if (directRes && !directRes.success && String(directRes.message || '').toLowerCase().includes('already checked in')) {
+    setUserMultiLoginPermission(empId, false);
+    if (directRes.data && typeof directRes.data === 'object') {
+      directRes.data.allowMultipleLogin = false;
+    }
+  } else if (directRes && directRes.data && directRes.data.allowMultipleLogin !== undefined) {
+    setUserMultiLoginPermission(empId, directRes.data.allowMultipleLogin);
+  }
+  if (directRes && directRes.data && directRes.data.maxDailyLogins !== undefined && directRes.data.maxDailyLogins !== null && String(directRes.data.maxDailyLogins).trim() !== '') {
+    setUserMaxDailyLogins(empId, directRes.data.maxDailyLogins);
   }
 
   if (directRes && directRes.data && directRes.data.checkInTime) {
@@ -4393,17 +5674,27 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
     };
   };
 
-  // If there is an active extra multi-login session open today, complete it first
-  const extraSessions = getExtraDailySessionsForToday(empId);
-  if (extraSessions.some(s => !s.checkOutTime)) {
-    const completed = completeLocalExtraSessionCheckOut(null);
-    if (completed) return completed;
-  }
-
   const isLocalDemoMode = !API_URL || API_URL === 'YOUR_GOOGLE_APPS_SCRIPT_URL' || API_URL.startsWith('YOUR_') || String(token).startsWith('demo-token-');
+
+  // In local demo mode only, if there is an active extra multi-login session open today, complete it first
+  if (isLocalDemoMode) {
+    const extraSessions = getExtraDailySessionsForToday(empId);
+    if (extraSessions.some(s => !s.checkOutTime)) {
+      const completed = completeLocalExtraSessionCheckOut(null);
+      if (completed) return completed;
+    }
+  }
 
   let serverVerification = null;
   if (!isLocalDemoMode) {
+    if (!token) {
+      return {
+        success: false,
+        statusCode: 401,
+        errorCode: 'UNAUTHORIZED',
+        message: 'Unauthorized: Please sign in first.'
+      };
+    }
     try {
       const res = await fetch('/api/attendance/check-out', {
         method: 'POST',
@@ -4435,8 +5726,23 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
         }
         const remote = (json.remoteResult && typeof json.remoteResult === 'object') ? json.remoteResult : json;
         if (remote && remote.success) {
+          const remoteRaw = remote.data || json.data || {};
+          const hasServerMulti = remoteRaw.allowMultipleLogin !== undefined && remoteRaw.allowMultipleLogin !== null && String(remoteRaw.allowMultipleLogin).trim() !== '';
+          const serverMultiVal = hasServerMulti
+            ? (remoteRaw.allowMultipleLogin === true || String(remoteRaw.allowMultipleLogin).trim().toLowerCase() === 'true')
+            : multiAllowed;
+          if (hasServerMulti) {
+            setUserMultiLoginPermission(empId, serverMultiVal);
+          }
+          const hasServerCap = remoteRaw.maxDailyLogins !== undefined && remoteRaw.maxDailyLogins !== null && String(remoteRaw.maxDailyLogins).trim() !== '';
+          const serverMaxDaily = hasServerCap
+            ? normalizeMaxDailyLogins(remoteRaw.maxDailyLogins)
+            : getUserMaxDailyLogins(empId);
+          if (hasServerCap) {
+            setUserMaxDailyLogins(empId, serverMaxDaily);
+          }
           const mergedData = {
-            ...(remote.data || json.data || {}),
+            ...remoteRaw,
             empId: (remote.data && remote.data.empId) || empId,
             date: normalizeAttendanceDateKey((remote.data && remote.data.date) || getLocalTodayDateString()),
             checkOutLat: nLat,
@@ -4446,7 +5752,8 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
             checkOutGpsTime: (serverVerification && serverVerification.location_timestamp) || gpsTimestampIso,
             checkOutStatusLabel: serverVerification ? serverVerification.status_label : undefined,
             checkOutSource: 'browser_geolocation',
-            allowMultipleLogin: multiAllowed
+            allowMultipleLogin: serverMultiVal,
+            maxDailyLogins: serverMaxDaily
           };
           saveTodayAttendanceMirror(empId, mergedData);
           invalidateApiReadCache('checkOut');
@@ -4493,6 +5800,13 @@ async function checkOut(empId, photoBase64, lat, lng, address, locMeta = {}) {
     statusLabel: (serverVerification && serverVerification.status_label) || (locMeta && locMeta.statusLabel) || '',
     serverTime: (serverVerification && serverVerification.server_time) || new Date().toISOString()
   });
+
+  if (directOutRes && directOutRes.data && directOutRes.data.allowMultipleLogin !== undefined) {
+    setUserMultiLoginPermission(empId, directOutRes.data.allowMultipleLogin);
+  }
+  if (directOutRes && directOutRes.data && directOutRes.data.maxDailyLogins !== undefined && directOutRes.data.maxDailyLogins !== null && String(directOutRes.data.maxDailyLogins).trim() !== '') {
+    setUserMaxDailyLogins(empId, directOutRes.data.maxDailyLogins);
+  }
 
   if (directOutRes && directOutRes.data && directOutRes.data.checkInTime) {
     saveTodayAttendanceMirror(empId, directOutRes.data);
@@ -4839,6 +6153,7 @@ const AUDIT_LOGS_STORAGE_KEY = 'techy_audit_logs';
 const AUDIT_LOGS_MAX_ENTRIES = 1000;
 
 const AUDITABLE_ACTIONS = new Set([
+  'login', 'logout',
   'addEmployee', 'updateEmployee', 'deleteEmployee', 'assignUserRole', 'assignTeamMembers',
   'createTask', 'updateTask', 'updateTaskStatus', 'deleteTask',
   'createRole', 'updateRole', 'updateRolePermissions', 'deleteRole',
@@ -5122,6 +6437,52 @@ function buildAuditEventsForAction(action, d, result, prev) {
   };
 
   switch (action) {
+    case 'login': {
+      const u = (result && result.data) || {};
+      const uid = u.id || actor.actorId || 'USER';
+      const uName = u.name || uid;
+      const uRole = u.role || 'trainee';
+      return [{
+        logId: u.auditLogId || generateAuditLogId(),
+        timestamp: now,
+        actorId: uid,
+        actorName: uName,
+        actorRole: uRole,
+        module: 'Authentication',
+        action: 'USER_LOGIN',
+        actionLabel: 'User Logged In',
+        severity: 'success',
+        targetType: 'Session',
+        targetId: uid,
+        targetName: uName,
+        summary: `${uName} (${uid}) logged in (${uRole}).`,
+        details: { userId: uid, email: u.email || d.email || '', role: uRole, department: u.department || '' }
+      }];
+    }
+
+    case 'logout': {
+      const outData = (result && result.data) || {};
+      const uid = outData.userId || actor.actorId || 'USER';
+      const uName = outData.userName || actor.actorName || uid;
+      const uRole = outData.userRole || actor.actorRole || 'trainee';
+      return [{
+        logId: outData.auditLogId || generateAuditLogId(),
+        timestamp: now,
+        actorId: uid,
+        actorName: uName,
+        actorRole: uRole,
+        module: 'Authentication',
+        action: 'USER_LOGOUT',
+        actionLabel: 'User Logged Out',
+        severity: 'info',
+        targetType: 'Session',
+        targetId: uid,
+        targetName: uName,
+        summary: `${uName} (${uid}) logged out (${uRole}).`,
+        details: { userId: uid, role: uRole }
+      }];
+    }
+
     case 'addEmployee': {
       const created = (result && result.data) || d || {};
       const targetId = created.id || d.id || '';
@@ -5651,10 +7012,11 @@ function buildAuditEventsForAction(action, d, result, prev) {
   }
 }
 
-function sendRemoteAuditLogAsync(entry) {
+function sendRemoteAuditLogAsync(entry, overrideToken) {
   try {
     const session = (typeof getSession === 'function') ? getSession() : null;
-    const token = (session && session.userToken) ||
+    const token = overrideToken ||
+      (session && session.userToken) ||
       (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
       (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
     if (!token || String(token).startsWith('demo-token-')) return;
@@ -5663,9 +7025,16 @@ function sendRemoteAuditLogAsync(entry) {
     const directUrl = getActiveDirectUrl();
     const useDirectOverride = (typeof localStorage !== 'undefined' && localStorage.getItem('techy_backend_mode') === 'direct' && directUrl);
     const targetUrl = useDirectOverride ? directUrl : API_URL;
+    const isSameOriginProxy = typeof targetUrl === 'string' && targetUrl.startsWith('/');
 
     fetch(targetUrl, {
       method: 'POST',
+      ...(isSameOriginProxy ? {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        }
+      } : {}),
       body: JSON.stringify({
         action: 'logAuditEvent',
         token,
@@ -5679,11 +7048,13 @@ function sendRemoteAuditLogAsync(entry) {
 function recordAuditForMutation(action, enrichedData, result, prevSnapshot, shouldSyncRemote) {
   if (!AUDITABLE_ACTIONS.has(action)) return;
   try {
+    const alreadyLoggedOnServer = Boolean(result && result.data && result.data.auditLogId);
+    const overrideToken = (action === 'login' && result && result.data && result.data.token) ? result.data.token : undefined;
     const events = buildAuditEventsForAction(action, enrichedData, result, prevSnapshot);
     events.forEach(ev => {
       const saved = saveLocalAuditLog(ev);
-      if (shouldSyncRemote && saved) {
-        sendRemoteAuditLogAsync(saved);
+      if (shouldSyncRemote && !alreadyLoggedOnServer && saved) {
+        sendRemoteAuditLogAsync(saved, overrideToken);
       }
     });
   } catch (e) {
@@ -5715,6 +7086,62 @@ async function logAuditEvent(entry) {
   return { success: true, data: saved };
 }
 
+async function getRateLimitAlerts(includeResolved = false) {
+  return apiCall('getRateLimitAlerts', { includeResolved: Boolean(includeResolved) });
+}
+
+async function unlockRateLimit(formKey, subjectKey, extra = {}) {
+  const altSubjectKey = extra && extra.altSubjectKey ? String(extra.altSubjectKey).trim() : '';
+  const payload = { formKey, subjectKey, ...(altSubjectKey ? { altSubjectKey } : {}) };
+  const res = await apiCall('unlockRateLimit', payload);
+  if (res && res.success) {
+    const forms = formKey === 'all' ? Object.keys(CLIENT_FORM_RATE_LABELS) : [formKey];
+    forms.forEach((fk) => {
+      clearClientFormRateLimitLock(fk, subjectKey);
+      if (altSubjectKey) clearClientFormRateLimitLock(fk, altSubjectKey);
+    });
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated'));
+    }
+  }
+  return res;
+}
+
+async function dismissRateLimitAlert(alertId, formKey, subjectKey) {
+  return apiCall('dismissRateLimitAlert', { alertId, formKey, subjectKey });
+}
+
+async function checkFormRateLimitStatus(formKey, subjectKey) {
+  return apiCall('checkFormRateLimitStatus', { formKey, subjectKey });
+}
+
+async function syncFormRateLimitLock(formKey, subjectKey, formOrContainer, submitBtn) {
+  const saved = getClientFormRateLimitLock(formKey, subjectKey);
+  if (!saved) return { locked: false };
+  try {
+    const res = await checkFormRateLimitStatus(formKey, subjectKey);
+    if (res && res.success && res.data) {
+      const unlockedByServer = !res.data.locked || Number(res.data.unlockVersion || 0) > Number(saved.unlockVersion || 0);
+      if (unlockedByServer) {
+        clearClientFormRateLimitLock(formKey, subjectKey);
+        if (formOrContainer) {
+          clearFormRateLimitBanner(formOrContainer, submitBtn);
+        }
+        return { locked: false, unlocked: true, unlockVersion: res.data.unlockVersion || 0 };
+      }
+    }
+  } catch (_) {}
+  return { locked: true, lock: saved };
+}
+
+if (typeof window !== 'undefined') {
+  window.getRateLimitAlerts = getRateLimitAlerts;
+  window.unlockRateLimit = unlockRateLimit;
+  window.dismissRateLimitAlert = dismissRateLimitAlert;
+  window.checkFormRateLimitStatus = checkFormRateLimitStatus;
+  window.syncFormRateLimitLock = syncFormRateLimitLock;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Super Admin Dynamic Backend Configuration
 // ─────────────────────────────────────────────────────────────
@@ -5742,10 +7169,16 @@ function getAuthInfoForConfig() {
 
 async function getBackendConfigStatus() {
   const { token, empId } = getAuthInfoForConfig();
+  if (!token) {
+    return { success: false, statusCode: 401, message: 'Unauthorized: Please sign in first.' };
+  }
   try {
     const res = await fetch(getBackendConfigEndpoint(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
       body: JSON.stringify({ action: 'get', token, empId })
     });
     if (res.ok) {
@@ -5756,7 +7189,7 @@ async function getBackendConfigStatus() {
       }
       return json;
     }
-    if (res.status === 403) {
+    if (res.status === 401 || res.status === 403) {
       return await res.json();
     }
   } catch (_) {}
@@ -5805,12 +7238,18 @@ async function testBackendCandidate(rawUrlOrId, directOnly = false) {
   if (!directOnly) {
     try {
       const { token, empId } = getAuthInfoForConfig();
+      if (!token) {
+        return { success: false, statusCode: 401, message: 'Unauthorized: Please sign in first.' };
+      }
       const res = await fetch(getBackendConfigEndpoint(), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
         body: JSON.stringify({ action: 'test', url: norm.url, token, empId })
       });
-      if (res.ok || res.status === 400 || res.status === 403) {
+      if (res.ok || res.status === 400 || res.status === 401 || res.status === 403) {
         return await res.json();
       }
     } catch (_) {}
@@ -5862,11 +7301,17 @@ async function saveBackendConfigRemote(rawUrlOrId, label = '', force = false) {
   }
 
   const { token, empId } = getAuthInfoForConfig();
+  if (!token) {
+    return { success: false, statusCode: 401, message: 'Unauthorized: Please sign in first.' };
+  }
   let serverHandled = false;
   try {
     const res = await fetch(getBackendConfigEndpoint(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
       body: JSON.stringify({ action: 'save', url: norm.url, label, force, token, empId })
     });
     if (res.ok) {
@@ -5890,7 +7335,7 @@ async function saveBackendConfigRemote(rawUrlOrId, label = '', force = false) {
       }
       return json;
     }
-    if (res.status === 400 || res.status === 403) {
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
       return await res.json();
     }
   } catch (_) {}
@@ -5956,10 +7401,16 @@ async function saveBackendConfigRemote(rawUrlOrId, label = '', force = false) {
 
 async function resetBackendConfigRemote() {
   const { token, empId } = getAuthInfoForConfig();
+  if (!token) {
+    return { success: false, statusCode: 401, message: 'Unauthorized: Please sign in first.' };
+  }
   try {
     const res = await fetch(getBackendConfigEndpoint(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
       body: JSON.stringify({ action: 'reset', token, empId })
     });
     if (res.ok) {
@@ -5981,7 +7432,7 @@ async function resetBackendConfigRemote() {
       }
       return json;
     }
-    if (res.status === 403) {
+    if (res.status === 401 || res.status === 403) {
       return await res.json();
     }
   } catch (_) {}

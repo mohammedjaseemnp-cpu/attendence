@@ -10,19 +10,30 @@ import {
   classifyBrowserLocationAccuracy,
   normalizeLocationTimestamp,
 } from '../../../../lib/officeIpVerify.ts';
+import {
+  buildRateLimitResponse,
+  checkBurstRateLimit,
+  extractClientIp,
+} from '../../../../lib/rateLimit.ts';
 
 /**
  * ============================================================
  * Check-Out Backend Route Handler
  * POST /api/attendance/check-out
  * ============================================================
- * 1. Validates request body with Zod (AttendanceSubmissionSchema).
- * 2. Requires a session token and blocks non-admin empId spoofing.
- * 3. Forwards the check-out record to Google Apps Script and maps
- *    authoritative HTTP 401/403/404/200 status codes back to client.
+ * 1. Enforces anti-flood burst protection before parsing payloads.
+ * 2. Validates request body with Zod (AttendanceSubmissionSchema).
+ * 3. Requires a session token and blocks non-admin empId spoofing.
+ * 4. Forwards the check-out record to Google Apps Script and maps
+ *    authoritative HTTP 401/403/404/429/200 status codes back to client.
  */
 
 export async function POST(req: Request) {
+  const burstCheck = checkBurstRateLimit(extractClientIp(req), 'write');
+  if (!burstCheck.allowed) {
+    return buildRateLimitResponse(burstCheck);
+  }
+
   let rawBody: unknown;
   try {
     const rawText = await req.text();

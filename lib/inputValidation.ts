@@ -34,7 +34,7 @@ const VALID_ASSET_STATUSES = new Set(['available', 'assigned', 'damaged', 'lost'
 const VALID_TASK_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
 const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'review', 'completed']);
 const VALID_CALENDAR_TYPES = new Set(['holiday', 'working', 'half_day', 'event']);
-const VALID_GEOFENCE_MODES = new Set(['flag', 'block', 'off']);
+const VALID_GEOFENCE_MODES = new Set(['flag', 'block', 'enforce', 'off']);
 const VALID_DATA_SCOPES = new Set(['all', 'team', 'own']);
 
 export const ALLOWED_SETTING_KEYS = new Set([
@@ -346,6 +346,16 @@ export function validateApiActionPayload(
           return { valid: false, message: 'Joining date must be a valid YYYY-MM-DD date.' };
         }
       }
+      if (f.maxDailyLogins !== undefined && f.maxDailyLogins !== null && String(f.maxDailyLogins).trim() !== '') {
+        const rawCap = String(f.maxDailyLogins).trim();
+        const parsedCap = /^\d+$/.test(rawCap) ? parseInt(rawCap, 10) : NaN;
+        if (!Number.isInteger(parsedCap) || (parsedCap !== 0 && (parsedCap < 2 || parsedCap > 20))) {
+          return {
+            valid: false,
+            message: 'Max daily check-ins must be Unlimited (0) or a whole number between 2 and 20.',
+          };
+        }
+      }
       const fieldErr =
         checkText(f.department, 100, 'Department') ||
         checkText(f.branch, 100, 'Branch') ||
@@ -362,11 +372,12 @@ export function validateApiActionPayload(
       }
       const newPwCheck = validatePasswordChars(newPw, 'New password');
       if (!newPwCheck.valid) return newPwCheck;
-      if (f.currentPassword !== undefined) {
-        if (String(f.currentPassword).length > 128) {
+      const curPw = f.currentPassword ?? f.oldPassword ?? f.oldPass;
+      if (curPw !== undefined) {
+        if (String(curPw).length > 128) {
           return { valid: false, message: 'Invalid current password.' };
         }
-        const curPwCheck = validatePasswordChars(f.currentPassword, 'Current password');
+        const curPwCheck = validatePasswordChars(curPw, 'Current password');
         if (!curPwCheck.valid) return curPwCheck;
       }
       return { valid: true };
@@ -729,6 +740,47 @@ export function validateApiActionPayload(
         checkMaxLen(f.targetName, 200, 'Target name') ||
         checkMaxLen(f.summary, 1000, 'Summary');
       if (lenErr) return lenErr;
+      return { valid: true };
+    }
+
+    case 'unlockRateLimit': {
+      const formKey = String(f.formKey || '').trim();
+      const subjectKey = String(f.subjectKey || '').trim();
+      const altSubjectKey = String(f.altSubjectKey || '').trim();
+      const validForms = new Set(['all', 'login', 'submitLeave', 'changePassword', 'profileUpdate', 'taskUpdate']);
+      if (!validForms.has(formKey)) {
+        return { valid: false, message: 'Invalid rate-limit formKey.' };
+      }
+      if (!subjectKey || subjectKey.length > 254 || altSubjectKey.length > 254) {
+        return { valid: false, message: 'Valid subjectKey (1–254 characters) is required.' };
+      }
+      return { valid: true };
+    }
+
+    case 'dismissRateLimitAlert': {
+      const alertId = String(f.alertId || '').trim();
+      const formKey = String(f.formKey || '').trim();
+      const subjectKey = String(f.subjectKey || '').trim();
+      const validForms = new Set(['login', 'submitLeave', 'changePassword', 'profileUpdate', 'taskUpdate']);
+      if (!alertId && (!validForms.has(formKey) || !subjectKey)) {
+        return { valid: false, message: 'Alert ID or formKey and subjectKey are required.' };
+      }
+      if (alertId.length > 120 || subjectKey.length > 254) {
+        return { valid: false, message: 'Alert identifier exceeds maximum length.' };
+      }
+      return { valid: true };
+    }
+
+    case 'checkFormRateLimitStatus': {
+      const formKey = String(f.formKey || '').trim();
+      const subjectKey = String(f.subjectKey || '').trim();
+      const validForms = new Set(['login', 'submitLeave', 'changePassword', 'profileUpdate', 'taskUpdate']);
+      if (!validForms.has(formKey)) {
+        return { valid: false, message: 'Invalid rate-limit formKey.' };
+      }
+      if (subjectKey.length > 254) {
+        return { valid: false, message: 'subjectKey exceeds maximum length.' };
+      }
       return { valid: true };
     }
 

@@ -160,23 +160,29 @@ export default function CompanyCalendarView({ portal }: { portal: 'admin' | 'stu
   const [savingWeekends, setSavingWeekends] = useState<boolean>(false);
 
   const syncPermissions = useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return false;
     const w = window as any;
     const session = typeof w.getSession === 'function' ? w.getSession() : null;
-    if (!session) {
+    if (!session || !session.userToken) {
       if (typeof w.checkAuth === 'function') w.checkAuth();
-      return;
+      return false;
     }
     setCanManage(typeof w.canManageCalendar === 'function' ? Boolean(w.canManageCalendar()) : false);
     setCanDelegate(
       typeof w.canDelegateCalendarAccess === 'function' ? Boolean(w.canDelegateCalendarAccess()) : false
     );
     setCurrentRoleLabel(String(session.userRole || '').replace(/[_-]+/g, ' '));
+    return true;
   }, []);
 
   const loadCalendarData = useCallback(async () => {
     if (typeof window === 'undefined') return;
     const w = window as any;
+    const session = typeof w.getSession === 'function' ? w.getSession() : null;
+    if (!session || !session.userToken) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [evRes, cfgRes] = await Promise.all([
@@ -205,7 +211,11 @@ export default function CompanyCalendarView({ portal }: { portal: 'admin' | 'stu
 
   const handleScriptsReady = useCallback(() => {
     setScriptsReady(true);
-    syncPermissions();
+    const hasValidSession = syncPermissions();
+    if (!hasValidSession) {
+      setLoading(false);
+      return;
+    }
     loadCalendarData();
     if (typeof window !== 'undefined' && typeof (window as any).getRoles === 'function') {
       (window as any).getRoles().then(() => syncPermissions()).catch(() => {});

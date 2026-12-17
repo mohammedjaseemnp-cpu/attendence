@@ -10,10 +10,13 @@
 
 let allAuditLogs = [];
 let filteredAuditLogs = [];
+let allRateLimitAlerts = [];
+let showResolvedRateAlerts = false;
 let auditCurrentTab = 'all';
 let auditCurrentPage = 1;
 const AUDIT_PAGE_SIZE = 25;
 let auditLiveListenerBound = false;
+let auditAlertsDelegationBound = false;
 
 async function initAuditTrailPage() {
   const session = typeof checkAdmin === 'function' ? checkAdmin() : null;
@@ -36,10 +39,123 @@ async function initAuditTrailPage() {
     });
   }
 
+  if (!auditAlertsDelegationBound) {
+    const alertsContainer = document.getElementById('auditAlertsList');
+    if (alertsContainer) {
+      auditAlertsDelegationBound = true;
+      alertsContainer.addEventListener('click', (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-alert-action]') : null;
+        if (!btn) return;
+        const actionType = btn.getAttribute('data-alert-action');
+        const formKey = btn.getAttribute('data-form-key') || '';
+        const subjectKey = btn.getAttribute('data-subject-key') || '';
+        const altSubjectKey = btn.getAttribute('data-alt-subject-key') || '';
+        const alertId = btn.getAttribute('data-alert-id') || '';
+        if (actionType === 'allow') {
+          handleUnlockRateLimitFromUi(formKey, subjectKey, btn, altSubjectKey);
+        } else if (actionType === 'dismiss') {
+          handleDismissRateLimitAlertFromUi(alertId, formKey, subjectKey, btn);
+        }
+      });
+    }
+  }
+
   auditCurrentTab = 'all';
   auditCurrentPage = 1;
   updateAuditQuickTabsUI();
   await loadAuditTrailData(false);
+}
+
+function isCurrentAuditUserAdmin() {
+  const session = typeof getSession === 'function' ? getSession() : null;
+  if (!session) return false;
+  const uid = String(session.userId || '').trim().toUpperCase();
+  const cleanRole = String(session.userRole || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const tier = typeof getRoleTier === 'function' ? getRoleTier(session.userRole) : 99;
+  return uid === 'EMP001' || cleanRole === 'superadmin' || cleanRole === 'admin' || cleanRole === 'administrator' || tier <= 2;
+}
+
+function normalizeRateLimitAlertsList(rawList) {
+  const list = Array.isArray(rawList) ? rawList : [];
+  const byKey = new Map();
+  list.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const dateKey = String(item.dateKey || '').slice(0, 10);
+    const formKey = String(item.formKey || '').trim();
+    const subjectKey = String(item.subjectKey || '').trim().toLowerCase();
+    const key = String(item.alertId || `${dateKey}:${formKey}:${subjectKey}`);
+    if (!key) return;
+    const prev = byKey.get(key);
+    if (!prev || Number(item.blockedAttempts || 0) >= Number(prev.blockedAttempts || 0)) {
+      byKey.set(key, {
+        ...item,
+        dateKey,
+        formKey,
+        subjectKey,
+        status: String(item.status || 'active').toLowerCase()
+      });
+    }
+  });
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.status === 'active' && b.status !== 'active') return -1;
+    if (a.status !== 'active' && b.status === 'active') return 1;
+    return String(b.lastBlockedAt || '').localeCompare(String(a.lastBlockedAt || ''));
+  });
+}
+
+function getCachedEmployeesForAuditLookup() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('techy_employees') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function resolveRateAlertIdentity(alert) {
+  const safe = alert && typeof alert === 'object' ? alert : {};
+  const formKey = String(safe.formKey || '').trim();
+  const isLogin = formKey === 'login';
+  const rawSubject = String(safe.subjectKey || '').trim();
+  const cleanSubject = rawSubject.toLowerCase();
+  const rawUserId = String(safe.userId || '').trim();
+  const rawEmail = String(safe.email || (isLogin ? rawSubject : '') || '').trim().toLowerCase();
+
+  const emps = getCachedEmployeesForAuditLookup();
+  const matchedEmp = emps.find((e) => {
+    if (!e) return false;
+    const eid = String(e.id || '').trim().toLowerCase();
+    const eEmail = String(e.email || '').trim().toLowerCase();
+    return (
+      (rawUserId && eid === rawUserId.toLowerCase()) ||
+      (rawEmail && eEmail === rawEmail) ||
+      (cleanSubject && (eid === cleanSubject || eEmail === cleanSubject))
+    );
+  }) || null;
+
+  const userId = rawUserId || (matchedEmp && matchedEmp.id ? String(matchedEmp.id).trim() : '') || (!isLogin && rawSubject ? rawSubject.toUpperCase() : '');
+  const loginEmail = rawEmail || (matchedEmp && matchedEmp.email ? String(matchedEmp.email).trim().toLowerCase() : '') || (isLogin ? rawSubject : '');
+  const role = String((matchedEmp && matchedEmp.role) || safe.userRole || '').trim();
+
+  let displayName = '';
+  if (matchedEmp && matchedEmp.name) {
+    displayName = String(matchedEmp.name).trim();
+  } else if (safe.userName && (!loginEmail || String(safe.userName).trim().toLowerCase() !== loginEmail.toLowerCase())) {
+    displayName = String(safe.userName).trim();
+  } else if (isLogin) {
+    displayName = loginEmail ? `Unregistered Login (${loginEmail})` : 'Unknown Login User';
+  } else {
+    displayName = userId || rawSubject || 'Unknown User';
+  }
+
+  return {
+    isLogin,
+    userId,
+    loginEmail,
+    role,
+    displayName,
+    matchedEmp,
+  };
 }
 
 async function refreshAuditTrail() {
@@ -80,18 +196,34 @@ async function loadAuditTrailData(silent) {
       await Promise.all(warmCalls);
     }
 
-    const res = typeof getAuditLogs === 'function'
-      ? await getAuditLogs({ limit: 500 })
-      : { success: true, data: [] };
+    const [auditRes, alertsRes] = await Promise.all([
+      typeof getAuditLogs === 'function'
+        ? getAuditLogs({ limit: 500 }).catch(() => ({ success: false, data: [] }))
+        : Promise.resolve({ success: true, data: [] }),
+      typeof getRateLimitAlerts === 'function'
+        ? getRateLimitAlerts(true).catch(() => ({ success: false, data: [] }))
+        : Promise.resolve({ success: true, data: [] })
+    ]);
 
-    if (res && res.success && Array.isArray(res.data)) {
-      allAuditLogs = res.data;
+    if (auditRes && auditRes.success && Array.isArray(auditRes.data)) {
+      allAuditLogs = auditRes.data;
     } else if (typeof mergeAndNormalizeAuditLogs === 'function') {
       allAuditLogs = mergeAndNormalizeAuditLogs([]);
     } else {
       allAuditLogs = [];
     }
 
+    allRateLimitAlerts = alertsRes && alertsRes.success && Array.isArray(alertsRes.data)
+      ? normalizeRateLimitAlertsList(alertsRes.data)
+      : [];
+
+    const activeCount = allRateLimitAlerts.filter((a) => a.status === 'active').length;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('techy_rate_alerts_updated', { detail: { activeCount } }));
+    }
+
+    populateManualResetUserOptions();
+    renderRateLimitAlertsPanel();
     populateAuditActorFilter();
     updateAuditKpis();
     renderAuditTrailTable(1);
@@ -151,7 +283,9 @@ function updateAuditKpis() {
     l.action === 'TASK_DELETED' ||
     l.action === 'ROLE_DELETED' ||
     l.action === 'BRANCH_DELETED' ||
-    l.action === 'ASSET_DELETED'
+    l.action === 'ASSET_DELETED' ||
+    l.action === 'RATE_LIMIT_REPEAT_BLOCKED' ||
+    l.action === 'RATE_LIMIT_LOGIN_LOCKED'
   ).length;
 
   const setTxt = (id, val) => {
@@ -164,12 +298,314 @@ function updateAuditKpis() {
   setTxt('auditStatTasks', taskActions);
   setTxt('auditStatCritical', criticalActions);
 
+  const activeAlertsCount = allRateLimitAlerts.filter((a) => a.status === 'active').length;
+  const tabBadge = document.getElementById('auditAlertsTabCount');
+  if (tabBadge) {
+    tabBadge.textContent = String(activeAlertsCount);
+    tabBadge.style.display = activeAlertsCount > 0 ? 'inline-flex' : 'none';
+  }
+
   const uniqueActors = new Set(allAuditLogs.map((l) => l.actorId).filter(Boolean)).size;
   const subEl = document.getElementById('auditStatTotalSub');
   if (subEl) {
-    subEl.textContent = uniqueActors > 0
-      ? `Across ${uniqueActors} active ${uniqueActors === 1 ? 'administrator' : 'administrators'}`
+    const actorSummary = uniqueActors > 0
+      ? `Across ${uniqueActors} active ${uniqueActors === 1 ? 'user' : 'users'}`
       : 'All tracked modules';
+    subEl.textContent = activeAlertsCount > 0
+      ? `${actorSummary} · ${activeAlertsCount} rate-limit ${activeAlertsCount === 1 ? 'alert' : 'alerts'}`
+      : actorSummary;
+  }
+}
+
+function toggleShowResolvedRateAlerts() {
+  showResolvedRateAlerts = !showResolvedRateAlerts;
+  renderRateLimitAlertsPanel();
+}
+
+function populateManualResetUserOptions() {
+  const sel = document.getElementById('auditManualResetSelect');
+  if (!sel) return;
+  const bar = document.getElementById('auditManualResetBar');
+  const callerIsAdmin = isCurrentAuditUserAdmin();
+  if (bar) {
+    bar.style.display = callerIsAdmin ? 'flex' : 'none';
+  }
+  if (!callerIsAdmin) return;
+
+  const prevVal = sel.value || '';
+  const emps = getCachedEmployeesForAuditLookup().slice().sort((a, b) => {
+    const ra = String(a?.role || '').toLowerCase();
+    const rb = String(b?.role || '').toLowerCase();
+    const aAdm = ra === 'superadmin' || ra === 'admin' ? 0 : 1;
+    const bAdm = rb === 'superadmin' || rb === 'admin' ? 0 : 1;
+    if (aAdm !== bAdm) return aAdm - bAdm;
+    return String(a?.name || a?.id || '').localeCompare(String(b?.name || b?.id || ''));
+  });
+
+  sel.innerHTML = '<option value="">-- Select User or Admin --</option>';
+  emps.forEach((emp) => {
+    if (!emp || (!emp.email && !emp.id)) return;
+    const primaryKey = String(emp.email || emp.id).trim();
+    const roleLabel = String(emp.role || 'user').trim();
+    const idPart = emp.id ? String(emp.id).trim() : '';
+    const emailPart = emp.email ? String(emp.email).trim() : '';
+    const opt = document.createElement('option');
+    opt.value = primaryKey;
+    opt.textContent = `${emp.name || primaryKey} (${roleLabel}${idPart ? ` · ${idPart}` : ''}${emailPart ? ` · ${emailPart}` : ''})`;
+    sel.appendChild(opt);
+  });
+
+  if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+    sel.value = prevVal;
+  }
+}
+
+async function handleManualResetFromUi() {
+  if (!isCurrentAuditUserAdmin()) {
+    if (typeof showToast === 'function') {
+      showToast('Only Admins or Super Admins can reset user or admin rate limits.', 'error');
+    }
+    return;
+  }
+  const selectEl = document.getElementById('auditManualResetSelect');
+  const inputEl = document.getElementById('auditManualResetInput');
+  const scopeEl = document.getElementById('auditManualResetScope');
+  const btn = document.getElementById('auditManualResetBtn');
+
+  const rawTarget = String((inputEl && inputEl.value) || (selectEl && selectEl.value) || '').trim();
+  const formKey = String((scopeEl && scopeEl.value) || 'all').trim();
+  if (!rawTarget) {
+    if (typeof showToast === 'function') {
+      showToast('Please select a user/admin or enter a Login ID / Employee ID.', 'warning');
+    }
+    if (inputEl) inputEl.focus();
+    return;
+  }
+
+  const emps = getCachedEmployeesForAuditLookup();
+  const cleanTarget = rawTarget.toLowerCase();
+  const matchedEmp = emps.find((e) =>
+    e && (
+      String(e.id || '').trim().toLowerCase() === cleanTarget ||
+      String(e.email || '').trim().toLowerCase() === cleanTarget
+    )
+  ) || null;
+
+  let altSubjectKey = '';
+  if (matchedEmp) {
+    const eid = String(matchedEmp.id || '').trim();
+    const ee = String(matchedEmp.email || '').trim().toLowerCase();
+    altSubjectKey = cleanTarget === ee ? eid : ee;
+  }
+
+  const ok = await handleUnlockRateLimitFromUi(formKey, rawTarget, btn, altSubjectKey);
+  if (ok && inputEl) {
+    inputEl.value = '';
+    if (selectEl) selectEl.value = '';
+  }
+}
+
+function renderRateLimitAlertsPanel() {
+  const panel = document.getElementById('auditAlertsPanel');
+  const listEl = document.getElementById('auditAlertsList');
+  const countEl = document.getElementById('auditAlertsCountText');
+  const toggleBtn = document.getElementById('auditAlertsHistoryToggle');
+  if (!listEl) return;
+
+  const activeAlerts = allRateLimitAlerts.filter((a) => a.status === 'active');
+  const resolvedAlerts = allRateLimitAlerts.filter((a) => a.status !== 'active');
+  const visibleAlerts = showResolvedRateAlerts ? allRateLimitAlerts : activeAlerts;
+
+  if (panel) {
+    panel.classList.toggle('has-active', activeAlerts.length > 0);
+  }
+  if (countEl) {
+    countEl.textContent = activeAlerts.length === 0
+      ? (resolvedAlerts.length > 0 ? `0 active · ${resolvedAlerts.length} resolved today` : '0 active alerts')
+      : `${activeAlerts.length} active ${activeAlerts.length === 1 ? 'alert' : 'alerts'}`;
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = showResolvedRateAlerts
+      ? 'Active Only'
+      : (resolvedAlerts.length > 0 ? `Show Resolved (${resolvedAlerts.length})` : 'Show Resolved');
+  }
+
+  const esc = typeof escapeHtml === 'function'
+    ? escapeHtml
+    : (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  if (visibleAlerts.length === 0) {
+    const checkSvg = typeof lucideIcon === 'function' ? lucideIcon('check-circle', 16) : '';
+    listEl.innerHTML = `
+      <div class="audit-alerts-empty">
+        <span class="audit-alerts-empty-msg">
+          <span class="audit-alerts-empty-check" aria-hidden="true">${checkSvg}</span>
+          <span>No active rate-limit locks or violations require permission right now.</span>
+        </span>
+      </div>
+    `;
+    return;
+  }
+
+  const callerIsAdmin = isCurrentAuditUserAdmin();
+  const unlockSvg = typeof lucideIcon === 'function' ? lucideIcon('unlock', 14) : '';
+  const xSvg = typeof lucideIcon === 'function' ? lucideIcon('x', 14) : '';
+  const alertSvg = typeof lucideIcon === 'function' ? lucideIcon('shield-alert', 14) : '';
+
+  listEl.innerHTML = `<div class="audit-alerts-list">${visibleAlerts.map((alert) => {
+    const isActive = alert.status === 'active';
+    const identity = resolveRateAlertIdentity(alert);
+    const displayName = identity.displayName;
+    const repeatNum = Math.max(0, Number(alert.repeatCount || 0));
+    const lastTs = formatAuditTimestampParts(alert.lastBlockedAt || alert.firstBlockedAt);
+    const cleanRole = String(identity.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+    const isTargetAdmin = cleanRole === 'superadmin' || cleanRole === 'admin' || cleanRole === 'administrator';
+    const altSubjectKey = identity.isLogin ? (identity.userId || '') : (identity.loginEmail || '');
+
+    const idBadgeHtml = identity.isLogin && identity.loginEmail
+      ? `<span class="audit-alert-login-id">Trying Login ID: <strong>${esc(identity.loginEmail)}</strong></span>`
+      : (identity.userId
+          ? `<span class="audit-alert-login-id">Account ID: <strong>${esc(identity.userId)}</strong></span>`
+          : '');
+
+    const rolePillHtml = identity.role && identity.role !== 'guest'
+      ? `<span class="audit-alert-role-pill${isTargetAdmin ? ' is-admin' : ''}">${esc(identity.role)}</span>`
+      : (identity.isLogin && !identity.matchedEmp
+          ? `<span class="audit-alert-role-pill is-unregistered">Unregistered Login</span>`
+          : '');
+
+    const metaParts = [
+      alert.formLabel || alert.formKey || 'Protected Form',
+      identity.isLogin && identity.userId ? `Emp ID: ${identity.userId}` : '',
+      !identity.isLogin && identity.loginEmail ? `Login ID: ${identity.loginEmail}` : '',
+    ].filter(Boolean);
+
+    const retrySummaryText = repeatNum > 0
+      ? `${repeatNum} blocked ${repeatNum === 1 ? 'retry' : 'retries'} after 3/day limit`
+      : '3/3 failed logins reached today — Login locked';
+
+    let actionsHtml = '';
+    if (isActive) {
+      if (callerIsAdmin) {
+        actionsHtml = `
+          <button
+            type="button"
+            class="audit-alert-btn-allow"
+            data-alert-action="allow"
+            data-form-key="${esc(alert.formKey)}"
+            data-subject-key="${esc(alert.subjectKey)}"
+            data-alt-subject-key="${esc(altSubjectKey)}"
+          >
+            ${unlockSvg}<span>Reset &amp; Allow Again</span>
+          </button>
+          <button
+            type="button"
+            class="audit-alert-btn-dismiss"
+            data-alert-action="dismiss"
+            data-alert-id="${esc(alert.alertId)}"
+            data-form-key="${esc(alert.formKey)}"
+            data-subject-key="${esc(alert.subjectKey)}"
+          >
+            ${xSvg}<span>Dismiss</span>
+          </button>
+        `;
+      } else {
+        actionsHtml = `<span class="audit-alert-resolved-note is-dismissed">Admin permission required</span>`;
+      }
+    } else {
+      const resolvedParts = formatAuditTimestampParts(alert.resolvedAt);
+      const actorLabel = alert.resolvedByName || alert.resolvedBy || 'Admin';
+      const statusText = alert.status === 'unlocked'
+        ? `Reset & allowed by ${actorLabel}${resolvedParts.timeText ? ` · ${resolvedParts.timeText}` : ''}`
+        : `Dismissed by ${actorLabel}${resolvedParts.timeText ? ` · ${resolvedParts.timeText}` : ''}`;
+      actionsHtml = `<span class="audit-alert-resolved-note ${alert.status === 'dismissed' ? 'is-dismissed' : ''}">${esc(statusText)}</span>`;
+    }
+
+    return `
+      <div class="audit-alert-row${isActive ? '' : ' is-resolved'}">
+        <div class="audit-alert-user">
+          <div class="audit-alert-user-name">${esc(displayName)} ${rolePillHtml}</div>
+          <div class="audit-alert-meta">
+            ${idBadgeHtml}
+            ${idBadgeHtml && metaParts.length > 0 ? '<span aria-hidden="true">·</span>' : ''}
+            ${metaParts.map((part) => `<span>${esc(part)}</span>`).join('<span aria-hidden="true">·</span>')}
+          </div>
+        </div>
+        <div class="audit-alert-metrics">
+          <div class="audit-alert-retries">${alertSvg}<span>${esc(retrySummaryText)}</span></div>
+          <div class="audit-alert-time">Last attempt: ${esc(lastTs.dateText)} ${esc(lastTs.timeText)}${lastTs.relativeText ? ` · ${esc(lastTs.relativeText)}` : ''}</div>
+        </div>
+        <div class="audit-alert-actions">
+          ${actionsHtml}
+        </div>
+      </div>
+    `;
+  }).join('')}</div>`;
+}
+
+async function handleUnlockRateLimitFromUi(formKey, subjectKey, triggerBtn, altSubjectKey) {
+  if (!formKey || !subjectKey) return;
+  if (!isCurrentAuditUserAdmin()) {
+    if (typeof showToast === 'function') {
+      showToast('Only Admins or Super Admins can reset user or admin rate limits.', 'error');
+    }
+    return;
+  }
+
+  const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = 'Resetting...';
+  }
+  try {
+    const extra = altSubjectKey ? { altSubjectKey } : {};
+    const res = typeof unlockRateLimit === 'function'
+      ? await unlockRateLimit(formKey, subjectKey, extra)
+      : { success: false, message: 'Unlock API is unavailable.' };
+    if (res && res.success) {
+      if (typeof showToast === 'function') {
+        showToast(res.message || 'Permission granted: quota reset to 0/3 for today.', 'success');
+      }
+      await loadAuditTrailData(true);
+      return true;
+    } else {
+      if (typeof showToast === 'function') {
+        showToast((res && res.message) || 'Failed to reset rate limit.', 'error');
+      }
+      return false;
+    }
+  } finally {
+    if (triggerBtn && document.body.contains(triggerBtn)) {
+      triggerBtn.disabled = false;
+      triggerBtn.innerHTML = origHtml;
+    }
+  }
+}
+
+async function handleDismissRateLimitAlertFromUi(alertId, formKey, subjectKey, triggerBtn) {
+  if (!isCurrentAuditUserAdmin()) {
+    if (typeof showToast === 'function') {
+      showToast('Only Admins or Super Admins can dismiss rate-limit alerts.', 'error');
+    }
+    return;
+  }
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = typeof dismissRateLimitAlert === 'function'
+      ? await dismissRateLimitAlert(alertId, formKey, subjectKey)
+      : { success: false, message: 'Dismiss API is unavailable.' };
+    if (res && res.success) {
+      if (typeof showToast === 'function') {
+        showToast('Rate-limit alert dismissed.', 'info');
+      }
+      await loadAuditTrailData(true);
+    } else if (typeof showToast === 'function') {
+      showToast((res && res.message) || 'Could not dismiss alert.', 'error');
+    }
+  } finally {
+    if (triggerBtn && document.body.contains(triggerBtn)) {
+      triggerBtn.disabled = false;
+    }
   }
 }
 
@@ -225,7 +661,12 @@ function getAuditActionBadgeHtml(log) {
     : String(log.actionLabel || action);
 
   let iconName = 'activity';
-  if (action.includes('DELETED')) iconName = 'trash-2';
+  if (action === 'USER_LOGIN') iconName = 'log-in';
+  else if (action === 'USER_LOGOUT') iconName = 'log-out';
+  else if (action === 'RATE_LIMIT_REPEAT_BLOCKED' || action === 'RATE_LIMIT_LOGIN_LOCKED') iconName = 'shield-alert';
+  else if (action === 'RATE_LIMIT_OVERRIDE_GRANTED') iconName = 'unlock';
+  else if (action === 'RATE_LIMIT_ALERT_DISMISSED') iconName = 'bell-off';
+  else if (action.includes('DELETED')) iconName = 'trash-2';
   else if (action.includes('DEACTIVATED')) iconName = 'user-x';
   else if (action.includes('CREATED') || action.includes('ADDED') || action.includes('ACTIVATED')) iconName = 'plus-circle';
   else if (action.includes('ASSIGNED')) iconName = 'user-check';
@@ -267,6 +708,8 @@ function renderAuditTrailTable(pageOverride) {
 
   filteredAuditLogs = allAuditLogs.filter((log) => {
     // Quick segmented tab filter
+    if (auditCurrentTab === 'auth' && log.module !== 'Authentication' && log.action !== 'USER_LOGIN' && log.action !== 'USER_LOGOUT') return false;
+    if (auditCurrentTab === 'alerts' && log.module !== 'Rate Limits' && !String(log.action || '').startsWith('RATE_LIMIT_')) return false;
     if (auditCurrentTab === 'users' && log.module !== 'Users') return false;
     if (auditCurrentTab === 'tasks' && log.module !== 'Tasks') return false;
     if (auditCurrentTab === 'roles' && log.module !== 'Roles') return false;
@@ -275,7 +718,9 @@ function renderAuditTrailTable(pageOverride) {
         log.severity === 'danger' ||
         log.action === 'USER_DEACTIVATED' ||
         log.action === 'BRANCH_STATUS_UPDATED' ||
-        log.action === 'ROLE_PERMISSIONS_UPDATED';
+        log.action === 'ROLE_PERMISSIONS_UPDATED' ||
+        log.action === 'RATE_LIMIT_REPEAT_BLOCKED' ||
+        log.action === 'RATE_LIMIT_LOGIN_LOCKED';
       if (!isCrit) return false;
     }
 
@@ -378,6 +823,21 @@ function renderAuditTrailTable(pageOverride) {
     const ts = formatAuditTimestampParts(log.timestamp);
     const initials = getAuditInitials(log.actorName);
     const actionBadge = getAuditActionBadgeHtml(log);
+    const detailsObj = log.details && typeof log.details === 'object' ? log.details : {};
+    const loginIdVal = String(
+      detailsObj.loginId ||
+      detailsObj.email ||
+      (detailsObj.formKey === 'login' ? (detailsObj.subjectKey || log.targetId) : '') ||
+      ''
+    ).trim();
+    const showLoginIdLine = Boolean(
+      loginIdVal &&
+      (
+        log.action === 'USER_LOGIN' ||
+        log.action === 'USER_LOGOUT' ||
+        String(log.action || '').startsWith('RATE_LIMIT_')
+      )
+    );
     const targetHeadline = log.targetName
       ? `${esc(log.targetName)}${log.targetId ? ` <span class="audit-target-id">${esc(log.targetId)}</span>` : ''}`
       : (log.targetId ? `<span class="audit-target-id">${esc(log.targetId)}</span>` : '—');
@@ -405,6 +865,7 @@ function renderAuditTrailTable(pageOverride) {
         </td>
         <td>
           <div class="audit-target-title">${targetHeadline}</div>
+          ${showLoginIdLine ? `<div class="audit-login-id-note">Login ID: <strong>${esc(loginIdVal)}</strong></div>` : ''}
           <div class="audit-summary-text" title="${esc(log.summary)}">${esc(log.summary || '—')}</div>
         </td>
         <td>
@@ -494,6 +955,33 @@ function openAuditDetailModal(logId) {
     }
   }
 
+  const modalUnlockBtn = document.getElementById('auditModalUnlockBtn');
+  if (modalUnlockBtn) {
+    let matchingAlert = null;
+    if ((log.action === 'RATE_LIMIT_REPEAT_BLOCKED' || log.action === 'RATE_LIMIT_LOGIN_LOCKED') && isCurrentAuditUserAdmin()) {
+      const detailsObj = log.details && typeof log.details === 'object' ? log.details : {};
+      const detAlertId = String(detailsObj.alertId || '').trim();
+      const detFormKey = String(detailsObj.formKey || '').trim();
+      const detSubjectKey = String(detailsObj.subjectKey || log.targetId || '').trim().toLowerCase();
+      matchingAlert = allRateLimitAlerts.find(
+        (a) => a && a.status === 'active' && (
+          (detAlertId && a.alertId === detAlertId) ||
+          (detFormKey && detSubjectKey && a.formKey === detFormKey && String(a.subjectKey || '').toLowerCase() === detSubjectKey)
+        )
+      ) || null;
+    }
+    if (matchingAlert) {
+      modalUnlockBtn.style.display = 'inline-flex';
+      modalUnlockBtn.onclick = async () => {
+        const ok = await handleUnlockRateLimitFromUi(matchingAlert.formKey, matchingAlert.subjectKey, modalUnlockBtn);
+        if (ok) closeAuditDetailModal();
+      };
+    } else {
+      modalUnlockBtn.style.display = 'none';
+      modalUnlockBtn.onclick = null;
+    }
+  }
+
   const modal = document.getElementById('auditDetailModal');
   if (modal) modal.style.display = 'flex';
 }
@@ -580,4 +1068,8 @@ if (typeof window !== 'undefined') {
   window.openAuditDetailModal = openAuditDetailModal;
   window.closeAuditDetailModal = closeAuditDetailModal;
   window.exportAuditTrailCsv = exportAuditTrailCsv;
+  window.toggleShowResolvedRateAlerts = toggleShowResolvedRateAlerts;
+  window.handleUnlockRateLimitFromUi = handleUnlockRateLimitFromUi;
+  window.handleDismissRateLimitAlertFromUi = handleDismissRateLimitAlertFromUi;
+  window.handleManualResetFromUi = handleManualResetFromUi;
 }

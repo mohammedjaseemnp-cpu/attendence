@@ -5,9 +5,11 @@ import {
   Activity,
   Download,
   History,
+  LogIn,
   RefreshCw,
   Search,
   ShieldAlert,
+  Unlock,
   UserCog,
   CheckSquare,
   X,
@@ -97,15 +99,92 @@ export default function AdminAuditTrailPage() {
 
         <div className="audit-kpi-card">
           <div className="audit-kpi-top">
-            <span className="audit-kpi-label">Deactivations &amp; Deletions</span>
+            <span className="audit-kpi-label">Security &amp; Deletions</span>
             <span className="audit-kpi-icon danger" aria-hidden="true">
               <ShieldAlert size={16} strokeWidth={2.2} />
             </span>
           </div>
           <div className="audit-kpi-value" id="auditStatCritical">0</div>
-          <div className="audit-kpi-meta">High-sensitivity administrative actions</div>
+          <div className="audit-kpi-meta">Repeat rate blocks, deactivations &amp; deletions</div>
         </div>
       </div>
+
+      {/* Active Rate-Limit Alerts & Reset Panel */}
+      <section className="audit-alerts-panel" id="auditAlertsPanel" aria-label="Rate-Limit Violation Alerts & Admin Reset">
+        <div className="audit-alerts-header">
+          <div className="audit-alerts-title-wrap">
+            <span className="audit-alerts-icon" aria-hidden="true">
+              <ShieldAlert size={16} strokeWidth={2.2} />
+            </span>
+            <div>
+              <h2 className="audit-alerts-title">Rate-Limit Alerts &amp; Admin Reset</h2>
+              <p className="audit-alerts-subtitle">
+                Alerts appear when a login limit (3/3) is exceeded or a user repeatedly submits after hitting the 3/day cap. Admins can reset any user or admin account below.
+              </p>
+            </div>
+          </div>
+          <div className="audit-alerts-header-actions">
+            <span className="audit-alerts-count-text" id="auditAlertsCountText">0 active alerts</span>
+            <button
+              type="button"
+              className="audit-alerts-toggle-btn"
+              id="auditAlertsHistoryToggle"
+              onClick={() => (window as any).toggleShowResolvedRateAlerts?.()}
+            >
+              Show Resolved
+            </button>
+          </div>
+        </div>
+
+        <div className="audit-manual-reset-bar" id="auditManualResetBar">
+          <span className="audit-manual-reset-label">Reset User / Admin Limit:</span>
+          <select
+            id="auditManualResetSelect"
+            className="audit-manual-reset-select"
+            aria-label="Select user or admin account to reset"
+            onChange={(ev) => {
+              const inp = document.getElementById('auditManualResetInput') as HTMLInputElement | null;
+              if (inp && ev.target.value) inp.value = ev.target.value;
+            }}
+          >
+            <option value="">-- Select User or Admin --</option>
+          </select>
+          <input
+            type="text"
+            id="auditManualResetInput"
+            className="audit-manual-reset-input"
+            placeholder="Or enter Login ID (email) or Emp ID..."
+            aria-label="Login ID or Employee ID to reset"
+          />
+          <select
+            id="auditManualResetScope"
+            className="audit-manual-reset-scope"
+            aria-label="Select rate limit scope to reset"
+          >
+            <option value="all">All Login &amp; Forms (0/3)</option>
+            <option value="login">Login Attempts Only</option>
+            <option value="submitLeave">Leave Requests Only</option>
+            <option value="changePassword">Password Changes Only</option>
+            <option value="profileUpdate">Profile Updates Only</option>
+            <option value="taskUpdate">Task Updates Only</option>
+          </select>
+          <button
+            type="button"
+            id="auditManualResetBtn"
+            className="audit-manual-reset-btn"
+            onClick={() => (window as any).handleManualResetFromUi?.()}
+          >
+            <Unlock size={14} strokeWidth={2.2} aria-hidden="true" />
+            <span>Reset Limit</span>
+          </button>
+        </div>
+
+        <div id="auditAlertsList">
+          <div className="audit-alerts-empty">
+            <span className="audit-alerts-empty-msg">Checking rate-limit alerts...</span>
+          </div>
+        </div>
+      </section>
 
       <div className="audit-segmented-tabs" role="tablist" aria-label="Audit Trail Category Views">
         <button
@@ -116,6 +195,25 @@ export default function AdminAuditTrailPage() {
         >
           <Activity size={14} strokeWidth={2.2} aria-hidden="true" />
           <span>All Activity</span>
+        </button>
+        <button
+          type="button"
+          className="audit-seg-tab"
+          data-audit-tab="auth"
+          onClick={() => (window as any).setAuditQuickTab?.('auth')}
+        >
+          <LogIn size={14} strokeWidth={2.2} aria-hidden="true" />
+          <span>Login &amp; Logout</span>
+        </button>
+        <button
+          type="button"
+          className="audit-seg-tab"
+          data-audit-tab="alerts"
+          onClick={() => (window as any).setAuditQuickTab?.('alerts')}
+        >
+          <ShieldAlert size={14} strokeWidth={2.2} aria-hidden="true" />
+          <span>Rate-Limit Alerts</span>
+          <span id="auditAlertsTabCount" className="audit-tab-count" style={{ display: 'none' }}>0</span>
         </button>
         <button
           type="button"
@@ -171,6 +269,8 @@ export default function AdminAuditTrailPage() {
               onChange={() => (window as any).renderAuditTrailTable?.(1)}
             >
               <option value="all">All Modules</option>
+              <option value="Authentication">Authentication</option>
+              <option value="Rate Limits">Rate Limits</option>
               <option value="Users">Users</option>
               <option value="Tasks">Tasks</option>
               <option value="Roles">Roles</option>
@@ -188,6 +288,12 @@ export default function AdminAuditTrailPage() {
               onChange={() => (window as any).renderAuditTrailTable?.(1)}
             >
               <option value="all">All Actions</option>
+              <option value="USER_LOGIN">User Logged In</option>
+              <option value="USER_LOGOUT">User Logged Out</option>
+              <option value="RATE_LIMIT_LOGIN_LOCKED">Login Limit Reached (3/3)</option>
+              <option value="RATE_LIMIT_REPEAT_BLOCKED">Repeat Limit Violation</option>
+              <option value="RATE_LIMIT_OVERRIDE_GRANTED">Request Permission Granted</option>
+              <option value="RATE_LIMIT_ALERT_DISMISSED">Rate-Limit Alert Dismissed</option>
               <option value="TASK_ASSIGNED">Assigned Task</option>
               <option value="TASK_UPDATED">Updated Task</option>
               <option value="TASK_STATUS_UPDATED">Updated Task Status</option>
@@ -354,10 +460,20 @@ export default function AdminAuditTrailPage() {
             <div id="auditModalDetailsTable" className="audit-details-kv-list"></div>
           </div>
 
-          <div className="modal-actions" style={{ marginTop: '1.25rem' }}>
+          <div className="modal-actions" style={{ marginTop: '1.25rem', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              id="auditModalUnlockBtn"
+              className="audit-alert-btn-allow"
+              style={{ display: 'none' }}
+            >
+              <Unlock size={15} strokeWidth={2.2} aria-hidden="true" />
+              <span>Allow Request Again</span>
+            </button>
             <button
               type="button"
               className="btn btn-secondary"
+              style={{ marginLeft: 'auto' }}
               onClick={() => (window as any).closeAuditDetailModal?.()}
             >
               Close

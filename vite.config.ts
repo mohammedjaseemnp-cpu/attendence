@@ -17,6 +17,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
+    chunkSizeWarningLimit: 700,
   },
   server: {
     hmr: false,

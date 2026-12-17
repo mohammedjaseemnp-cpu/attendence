@@ -55,8 +55,9 @@ export default function UpcomingCalendarCard({ portal }: { portal: 'admin' | 'st
       setItems(w.getUpcomingCalendarEvents(5));
     }
 
-    // Background sync with backend
-    if (typeof w.getCalendarEvents === 'function') {
+    // Background sync with backend (only when authenticated)
+    const activeSession = typeof w.getSession === 'function' ? w.getSession() : null;
+    if (activeSession && activeSession.userToken && typeof w.getCalendarEvents === 'function') {
       try {
         await w.getCalendarEvents();
         if (typeof w.getUpcomingCalendarEvents === 'function') {

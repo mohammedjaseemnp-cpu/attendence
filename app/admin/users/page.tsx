@@ -402,41 +402,138 @@ export default function AdminUsersPage() {
                   borderRadius: '8px',
                   border: '1px solid #DDD6FE',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
+                  flexDirection: 'column',
+                  gap: '10px',
                 }}
               >
-                <div>
-                  <label
-                    htmlFor="userFormAllowMultipleLogin"
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    <label
+                      htmlFor="userFormAllowMultipleLogin"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontWeight: 700,
+                        fontSize: '0.88rem',
+                        color: '#4C1D95',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Repeat size={15} strokeWidth={2.2} aria-hidden="true" /> Multiple Daily Logins Permission
+                    </label>
+                    <span style={{ fontSize: '0.78rem', color: '#6D28D9', display: 'block', marginTop: '2px' }}>
+                      Allow this employee to check in and check out multiple times in a day
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="userFormAllowMultipleLogin"
+                    onChange={() => (window as any).syncUserFormMultiLoginLimitVisibility?.()}
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      fontWeight: 700,
-                      fontSize: '0.88rem',
-                      color: '#4C1D95',
+                      width: '20px',
+                      height: '20px',
+                      accentColor: '#7C3AED',
                       cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  />
+                </div>
+
+                <div
+                  id="userFormMaxDailyLoginsWrap"
+                  style={{
+                    display: 'none',
+                    paddingTop: '10px',
+                    borderTop: '1px solid #DDD6FE',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      marginBottom: '8px',
                     }}
                   >
-                    <Repeat size={15} strokeWidth={2.2} aria-hidden="true" /> Multiple Daily Logins Permission
-                  </label>
-                  <span style={{ fontSize: '0.78rem', color: '#6D28D9', display: 'block', marginTop: '2px' }}>
-                    Allow this employee to check in and check out multiple times in a day
-                  </span>
+                    <label
+                      htmlFor="userFormMaxDailyLogins"
+                      style={{
+                        fontWeight: 600,
+                        fontSize: '0.82rem',
+                        color: '#4C1D95',
+                      }}
+                    >
+                      Daily Check-In Limit (Sessions / Day)
+                    </label>
+                    <div
+                      id="userFormMaxDailyLoginsPresets"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}
+                    >
+                      {[
+                        { label: 'Unlimited', value: '' },
+                        { label: '2', value: '2' },
+                        { label: '3', value: '3' },
+                        { label: '4', value: '4' },
+                        { label: '5', value: '5' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          data-max-login-preset={preset.value}
+                          onClick={() => (window as any).setUserFormMaxDailyLoginsPreset?.(preset.value)}
+                          style={{
+                            padding: '3px 9px',
+                            fontSize: '0.74rem',
+                            fontWeight: 600,
+                            borderRadius: '6px',
+                            border: '1px solid #C4B5FD',
+                            background: '#FFFFFF',
+                            color: '#5B21B6',
+                            cursor: 'pointer',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <input
+                      type="number"
+                      id="userFormMaxDailyLogins"
+                      min={2}
+                      max={20}
+                      step={1}
+                      placeholder="Unlimited"
+                      onInput={() => (window as any).syncUserFormMultiLoginLimitPresetState?.()}
+                      style={{
+                        width: '130px',
+                        padding: '6px 10px',
+                        border: '1px solid #C4B5FD',
+                        borderRadius: '6px',
+                        background: '#FFFFFF',
+                        color: '#1F2937',
+                        fontSize: '0.84rem',
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    />
+                    <span style={{ fontSize: '0.76rem', color: '#6D28D9', flex: 1, minWidth: '180px' }}>
+                      Leave blank for Unlimited, or enter 2–20 to cap daily check-ins.
+                    </span>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  id="userFormAllowMultipleLogin"
-                  style={{
-                    width: '20px',
-                    height: '20px',
-                    accentColor: '#7C3AED',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                  }}
-                />
               </div>
 
               <div

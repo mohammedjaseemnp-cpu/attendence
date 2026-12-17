@@ -11,6 +11,7 @@ import * as geolocationRoute from './app/api/geolocation/route.ts';
 import * as mapsConfigRoute from './app/api/maps-config/route.ts';
 import * as placeSearchRoute from './app/api/place-search/route.ts';
 import * as reverseGeocodeRoute from './app/api/reverse-geocode/route.ts';
+import { checkBurstRateLimit, extractClientIp } from './lib/rateLimit.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -64,12 +65,15 @@ function adaptWebHandler(handler: WebHandler) {
 
       const headers = new Headers();
       for (const [key, val] of Object.entries(req.headers)) {
+        if (key.toLowerCase() === 'x-techy-client-ip') continue;
         if (typeof val === 'string') {
           headers.set(key, val);
         } else if (Array.isArray(val)) {
           headers.set(key, val.join(', '));
         }
       }
+      const trustedIp = extractClientIp(req.headers as Record<string, string | string[] | undefined>, req.ip);
+      headers.set('x-techy-client-ip', trustedIp);
 
       const method = req.method.toUpperCase();
       let body: BodyInit | undefined;
@@ -124,6 +128,23 @@ async function startServer() {
     next();
   });
 
+  // Serve /favicon.ico cleanly so browsers never log a 404 console error
+  app.get('/favicon.ico', (_req, res) => {
+    const iconCandidates = [
+      path.resolve(__dirname, 'public', 'assets', 'logo.png'),
+      path.join(distDir, 'assets', 'logo.png'),
+    ];
+    for (const iconPath of iconCandidates) {
+      if (fs.existsSync(iconPath)) {
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.sendFile(iconPath);
+        return;
+      }
+    }
+    res.status(204).end();
+  });
+
   // Legacy route redirects matching previous rewrites (Express 5 compatible)
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
@@ -136,6 +157,45 @@ async function startServer() {
     if (adminHtml) return res.redirect(302, `/admin/${adminHtml[1]}`);
     const studentHtml = /^\/student\/([^/]+)\.html$/.exec(p);
     if (studentHtml) return res.redirect(302, `/student/${studentHtml[1]}`);
+    return next();
+  });
+
+  // Universal anti-flood burst protection for all /api/* routes before reading bodies
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'OPTIONS') return next();
+    // /api POST, /api/attendance/check-in, and /api/attendance/check-out run granular action-aware burst checks inside their handlers
+    const p = req.path || '/';
+    if (
+      (req.method === 'POST' && (p === '/' || p === '' || p === '/attendance/check-in' || p === '/attendance/check-out'))
+    ) {
+      return next();
+    }
+    const clientIp = extractClientIp(req.headers as Record<string, string | string[] | undefined>, req.ip);
+    const category = req.method === 'GET' || req.method === 'HEAD' ? 'read' : 'write';
+    const check = checkBurstRateLimit(clientIp, category);
+    res.setHeader('X-RateLimit-Limit', String(check.limit));
+    res.setHeader('X-RateLimit-Remaining', String(check.remaining));
+    res.setHeader('X-RateLimit-Reset', check.resetAt);
+    if (!check.allowed) {
+      res.setHeader('Retry-After', String(check.retryAfterSeconds));
+      res.status(429).json({
+        success: false,
+        statusCode: 429,
+        errorCode: 'RATE_LIMITED',
+        message: check.message,
+        data: {
+          rateLimited: true,
+          scope: check.scope,
+          limit: check.limit,
+          used: check.used,
+          remaining: 0,
+          resetAt: check.resetAt,
+          retryAfterSeconds: check.retryAfterSeconds,
+          waitLabel: check.waitLabel,
+        },
+      });
+      return;
+    }
     return next();
   });
 
@@ -160,6 +220,11 @@ async function startServer() {
   app.get('/api/place-search', adaptWebHandler(placeSearchRoute.GET));
   app.get('/api/reverse-geocode', adaptWebHandler(reverseGeocodeRoute.GET));
 
+  // Return clean JSON 404 for unknown /api/* routes in both dev and production
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ success: false, message: 'API route not found.' });
+  });
+
   if (isDev) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -170,10 +235,6 @@ async function startServer() {
   } else {
     app.use(express.static(distDir, { index: false }));
     app.use((req, res, next) => {
-      if (req.path.startsWith('/api')) {
-        res.status(404).json({ success: false, message: 'API route not found.' });
-        return;
-      }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         next();
         return;

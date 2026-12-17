@@ -12,13 +12,15 @@ function buildAdminSidebar(activePage) {
   const page = activePage || __currentActivePage;
 
   if (typeof window !== 'undefined' && window.__REACT_ROUTER_SIDEBAR_ACTIVE__) {
+    let isAllowed = true;
     if (typeof enforcePagePermission === 'function') {
-      enforcePagePermission(page);
+      isAllowed = Boolean(enforcePagePermission(page));
     }
     if (typeof window.__refreshReactSidebar === 'function') {
       window.__refreshReactSidebar(page);
     }
-    if (typeof getRoles === 'function' && !window.__rolesSyncStarted) {
+    const activeSession = typeof getSession === 'function' ? getSession() : null;
+    if (isAllowed && activeSession && activeSession.userToken && typeof getRoles === 'function' && !window.__rolesSyncStarted) {
       window.__rolesSyncStarted = true;
       getRoles()
         .then((res) => {
@@ -132,6 +134,7 @@ function buildAdminSidebar(activePage) {
         <a href="audit-trail.html" class="nav-sub-item${page === 'audit-trail' ? ' active' : ''}" title="Audit Trail & Activity Logs">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>
           Audit Trail
+          <span id="sidebarAuditAlertCount" class="nav-alert-count" style="display:none;">0</span>
         </a>
       `;
     }
@@ -275,6 +278,14 @@ window.addEventListener('techy_roles_updated', function() {
   if (__currentActivePage) {
     buildAdminSidebar(__currentActivePage);
   }
+});
+
+window.addEventListener('techy_rate_alerts_updated', function(ev) {
+  const el = document.getElementById('sidebarAuditAlertCount');
+  if (!el) return;
+  const count = ev && ev.detail && typeof ev.detail.activeCount === 'number' ? ev.detail.activeCount : 0;
+  el.textContent = String(count);
+  el.style.display = count > 0 ? 'inline-flex' : 'none';
 });
 
 function toggleNavGroup(groupId) {

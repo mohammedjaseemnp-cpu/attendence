@@ -785,6 +785,23 @@ function openTrackTaskModal(taskId) {
 
   modal.dataset.currentTaskId = taskId;
   modal.dataset.isUpdatingOwn = isUpdatingOwnTask ? '1' : '0';
+
+  if (typeof clearFormRateLimitBanner === 'function') {
+    clearFormRateLimitBanner(modal, saveBtn);
+  }
+  const sessionObj = typeof getSession === 'function' ? getSession() : null;
+  const roleClean = String((sessionObj && sessionObj.userRole) || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const isAdminExempt = roleClean === 'superadmin' || roleClean === 'admin' || roleClean === 'administrator';
+  if (isUpdatingOwnTask && !isAdminExempt && myId && typeof getClientFormRateLimitLock === 'function' && typeof renderFormRateLimitBanner === 'function') {
+    const existingTaskLock = getClientFormRateLimitLock('taskUpdate', myId);
+    if (existingTaskLock) {
+      renderFormRateLimitBanner(modal, existingTaskLock, saveBtn);
+      if (typeof syncFormRateLimitLock === 'function') {
+        syncFormRateLimitLock('taskUpdate', myId, modal, saveBtn);
+      }
+    }
+  }
+
   modal.style.display = 'flex';
   modal.classList.add('active');
 }
@@ -851,6 +868,9 @@ async function handleSaveTrackStatus() {
     showToast(isUpdatingOwn ? 'Saving task progress...' : 'Sending reply...', 'info');
     const res = await updateTaskStatus(taskId, status, progress, completionNotes, adminReply);
     if (res && res.success) {
+      if (typeof clearFormRateLimitBanner === 'function') {
+        clearFormRateLimitBanner(modal, btn);
+      }
       // Immediately update local cache & UI
       const idx = allTasksList.findIndex(t => t.taskId === taskId);
       if (idx !== -1) {
@@ -870,13 +890,28 @@ async function handleSaveTrackStatus() {
       showToast(isUpdatingOwn ? 'Task progress & status updated!' : 'Reply sent to employee!', 'success');
       closeTrackTaskModal();
     } else {
+      if (typeof isRateLimitResponse === 'function' && isRateLimitResponse(res)) {
+        const meta = typeof extractRateLimitMeta === 'function' ? extractRateLimitMeta(res, 'taskUpdate') : null;
+        if (meta) {
+          const sessionObj = typeof getSession === 'function' ? getSession() : null;
+          const subj = (sessionObj && sessionObj.userId) || 'self';
+          if (meta.scope !== 'burst' && typeof saveClientFormRateLimitLock === 'function') {
+            saveClientFormRateLimitLock('taskUpdate', subj, meta);
+          }
+          if (typeof renderFormRateLimitBanner === 'function') {
+            renderFormRateLimitBanner(modal, meta, btn);
+          }
+        }
+      }
       showToast((res && res.message) || 'Failed to update task.', 'error');
     }
   } catch (err) {
     console.error('Error updating task:', err);
     showToast('Error: ' + err.message, 'error');
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+    }
   }
 }
 

@@ -50,6 +50,14 @@ function saveSession(user) {
   localStorage.setItem('userToken', user.token || '');
   localStorage.setItem('userDataScope', scope);
   localStorage.setItem('loginTime', new Date().toISOString());
+
+  // 3. Sync authoritative multi-login permission & daily cap from login response
+  if (user && user.id && user.allowMultipleLogin !== undefined && typeof setUserMultiLoginPermission === 'function') {
+    setUserMultiLoginPermission(user.id, user.allowMultipleLogin);
+  }
+  if (user && user.id && user.maxDailyLogins !== undefined && typeof setUserMaxDailyLogins === 'function') {
+    setUserMaxDailyLogins(user.id, user.maxDailyLogins);
+  }
 }
 
 /**
@@ -88,6 +96,9 @@ function clearSession() {
     sessionStorage.removeItem(key);
     localStorage.removeItem(key);
   });
+  if (typeof invalidateApiReadCache === 'function') {
+    invalidateApiReadCache();
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -113,7 +124,10 @@ if (typeof window !== 'undefined') {
 function checkAuth() {
   const session = getSession();
 
-  if (!session) {
+  if (!session || !session.userToken) {
+    if (session && !session.userToken) {
+      clearSession();
+    }
     appNavigate('/');
     return null;
   }

@@ -314,8 +314,18 @@ export function resolveHttpStatusFromBackendPayload(parsed: any): number {
   if (errCode === 'UNAUTHORIZED') return 401;
   if (errCode === 'FORBIDDEN') return 403;
   if (errCode === 'NOT_FOUND') return 404;
+  if (errCode === 'RATE_LIMITED' || errCode === 'TOO_MANY_REQUESTS') return 429;
 
   const msg = String(parsed.message || '').toLowerCase();
+  if (
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('too many failed login') ||
+    msg.includes('daily submission limit reached') ||
+    msg.includes('daily login attempt limit reached')
+  ) {
+    return 429;
+  }
   if (
     msg.includes('unauthorized') ||
     msg.includes('invalid or expired session') ||
@@ -340,10 +350,17 @@ export function resolveHttpStatusFromBackendPayload(parsed: any): number {
   return 400;
 }
 
-export function stripSpoofableClientFields(obj: Record<string, any> | null | undefined): Record<string, any> {
+export function stripSpoofableClientFields(
+  obj: Record<string, any> | null | undefined,
+  action?: string
+): Record<string, any> {
   const clean: Record<string, any> = {};
   if (!obj || typeof obj !== 'object') return clean;
-  const blocked = new Set(['_auth', 'callerId', 'callerRole', 'allowMultipleLogin']);
+  const blocked = new Set(['_auth', 'callerId', 'callerRole']);
+  if (action !== 'addEmployee' && action !== 'updateEmployee') {
+    blocked.add('allowMultipleLogin');
+    blocked.add('maxDailyLogins');
+  }
   for (const [k, v] of Object.entries(obj)) {
     if (!blocked.has(k)) {
       clean[k] = v;

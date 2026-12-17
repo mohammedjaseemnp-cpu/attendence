@@ -53,11 +53,15 @@ async function loadCodeGsSource() {
     const token = (session && session.userToken) ||
       (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('userToken')) ||
       (typeof localStorage !== 'undefined' && localStorage.getItem('userToken')) || '';
+    if (!token) {
+      if (badge) badge.textContent = 'Auth Required';
+      return;
+    }
     const res = await fetch('/api/backend-config', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+        Authorization: `Bearer ${token}`
       },
       body: JSON.stringify({ action: 'getCodeGs', token })
     });
